@@ -43,7 +43,20 @@ print(len(primes))      // 9592
 
 More in [`examples/`](examples): FizzBuzz, BFS, Dijkstra, word count, Josephus, types and methods, errors and decimals.
 
-## Install and run
+## Install
+
+One command (Termux, Linux, macOS; on Termux/macOS it builds from source and needs a C compiler: `pkg install clang make`):
+
+```
+curl -fsSL https://polka-we.github.io/prismflow-lang/install.sh | sh
+prismflow program.pr
+```
+
+It installs `prismflow` (the interpreter) and `prismcheck` (the static checker). Linux x86_64 and aarch64 get a prebuilt binary
+from the latest release; everything else is built locally. Uninstall: delete both files from the install directory
+(the script prints it). Or build by hand with `make -C c install PREFIX=~/.local`.
+
+## Run from source
 
 ```sh
 cd c && make                 # builds ./prism (also copied to ./prismflow)

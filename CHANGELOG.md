@@ -2,6 +2,7 @@
 
 ## 0.10.0 — 2026-11-29
 A large update since 0.9.0: JIT compiler, prismcheck, richer language and error messages. Everything below is new relative to 0.9.0.
+- Install: `curl -fsSL https://polka-we.github.io/prismflow-lang/install.sh | sh` (prebuilt binaries for Linux x86_64/aarch64, build from source elsewhere, incl. Termux); `make install [PREFIX=…]` / `make uninstall`; the release workflow now builds and tests both Linux architectures and attaches `prismflow-linux-*` / `prismcheck-linux-*`.
 - JIT (C engine), more loops compile and run faster: inner loops with a runtime or negative step (`i in a to b step k`); arrays produced by `map`/`to_list` are compacted to typed arrays on entry; array parameters and statement calls (`swap(x, i, j)`) inside inlined functions; `ord(s[i])` in character loops; the undo log is now heap-allocated (128K entries) so long iterations no longer deopt on log overflow. x64 and ARM64 backends updated (ARM64 verified on an emulator only).
   Examples (interpreter → JIT): knapsack 623 → 36 ms, bubble sort 571 → 17 ms, array-function loop 436 → 31 ms, sieve 205 → 43 ms.
 - JIT fuzz (`tests/jit/fuzz.sh`) ignores the best-effort caret line of error context; new `tests/jit/genarr.py` fuzzes array code.
