@@ -15,4 +15,5 @@ for f in examples/*.pr tests/cases/*.pr tests/parity/*.pr tests/io/*.pr; do
 done
 rm -f /tmp/prism_out.$$
 echo "$((total-fail)) из $total прошли"
+[ -x ./prismcheck ] && { sh tests/check/run.sh || fail=$((fail+1)); }
 [ $fail -eq 0 ]

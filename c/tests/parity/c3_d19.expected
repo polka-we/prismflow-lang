@@ -1,2 +1,4 @@
 9
 RuntimeError (line 3): array has no method .index
+3 | print(x.any(_ > 2), x.all(_ > 0), x.find(_ > 1), x.index(2))
+  |                                                   ^

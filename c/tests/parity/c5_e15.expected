@@ -1,1 +1,2 @@
 RuntimeError (line 4): "n" is a constant (declared with =)
+4 |     n := n + 1

@@ -1,0 +1,39 @@
+n = 3000000
+s := 0
+range(n)::i -> s += i * i
+print(s)
+c := 0
+range(1, n + 1)::i ->
+    is i % 3 == 0 or i % 5 == 0 ->
+        c += i
+    else -> none
+print(c)
+a := 0
+b := 100
+t := 7
+range(0, n, 3)::i ->
+    a += 3 * i + 1
+    is i % 4 == 1 and i > 1000 -> b -= i - 2
+    else -> none
+    t += 1
+print(a, b, t)
+q := 0
+range(10)::i -> q += i
+print(q)
+w := 0
+range(1000000)::i -> w += i
+print(w)
+x := 5
+range(200)::i -> x += x
+print(x)
+y := 0
+range(100000)::i ->
+    y += i
+    is y > 1000 -> y += 1
+    else -> none
+print(y)
+cnt := 0
+range(5000000)::i ->
+    is i * i % 7 == 2 -> cnt += 1
+    else -> none
+print(cnt)

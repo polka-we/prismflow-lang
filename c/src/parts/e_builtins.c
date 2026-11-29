@@ -23,12 +23,14 @@ static Value nat_range(VM *vm, Value *a, int n) {
     if (v[2] == 0) rt(vm, 0, "range: step cannot be 0");
     return mk_range(vm, v[0], v[1], v[2], hasE);
 }
+static int jit_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value *out);
+static int closed_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value *out);
 static Value nat_len(VM *vm, Value *a, int n) {
     if (n < 1) rt(vm, 0, "len: missing argument");
     Value v = a[0];
-    if (v.t == T_STR) return V_int(u8_count(v.u.s->s, v.u.s->len));
+    if (v.t == T_STR) return V_int(str_nchars(v.u.s));
     if (v.t == T_ARR) return V_int(v.u.a->n);
-    if (v.t == T_STREAM) return V_int(stream_materialize(vm, v).u.a->n);
+    if (v.t == T_STREAM) { Value jr; if (closed_term_try(vm, v, "count", NULL, 0, &jr)) return jr; if (jit_term_try(vm, v, "count", NULL, 0, &jr)) return jr; return V_int(stream_materialize(vm, v).u.a->n); }
     if (v.t == T_OBJ) return V_int(v.u.o->n);
     rt(vm, 0, "len: not supported for %s", type_of(v));
     return V_none();
@@ -73,7 +75,7 @@ static Value nat_floor(VM *vm, Value *a, int n) { return m1(vm, a, n, "floor", 2
 static Value nat_ceil(VM *vm, Value *a, int n) { return m1(vm, a, n, "ceil", 3); }
 static Value minmax(VM *vm, Value *a, int n, int sign, const char *name) {
     Value *xs = a; int cnt = n;
-    if (n == 1 && a[0].t == T_ARR) { xs = a[0].u.a->v; cnt = a[0].u.a->n; }
+    if (n == 1 && a[0].t == T_ARR) { xs = AV(vm, a[0].u.a); cnt = a[0].u.a->n; }
     if (!cnt) return V_none();
     for (int i = 0; i < cnt; i++) if (!is_num(xs[i])) rt(vm, 0, "%s: expected number, got %s", name, type_of(xs[i]));
     Value m = xs[0];
@@ -149,12 +151,26 @@ static Value nat_random(VM *vm, Value *a, int n) {
 static int read_line(VM *vm, Str **out) {
     if (vm->wid) rt(vm, vm->curline, "request.* cannot be used inside ::par");
     if (!vm->in) return 0;
-    char buf[65536];
-    int k = vm->in(buf, sizeof buf, vm->inud);
-    if (k < 0) return 0;
-    if (k > (int)sizeof buf) k = (int)sizeof buf;
-    while (k > 0 && (buf[k - 1] == '\n' || buf[k - 1] == '\r')) k--;
-    *out = mkstr(vm, buf, k);
+    /* строка любой длины: fgets-подобный обратный вызов отдаёт куски по <=64 КБ, склеиваем до '\n' */
+    char sbuf[65536]; char *buf = sbuf; size_t cap = sizeof sbuf, len = 0; int got = 0;
+    for (;;) {
+        int k = vm->in(buf + len, cap - len, vm->inud);
+        if (k < 0) break;
+        got = 1;
+        if ((size_t)k > cap - len) k = (int)(cap - len);
+        len += (size_t)k;
+        if (k == 0 || buf[len - 1] == '\n') break;
+        if (len + 1 >= cap) {
+            size_t nc = cap * 2; char *nb = (char *)malloc(nc);
+            if (!nb) break;
+            memcpy(nb, buf, len); if (buf != sbuf) free(buf);
+            buf = nb; cap = nc;
+        }
+    }
+    if (!got) { if (buf != sbuf) free(buf); return 0; }
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) len--;
+    *out = mkstr(vm, buf, (int)len);
+    if (buf != sbuf) free(buf);
     return 1;
 }
 static Value nat_req_line(VM *vm, Value *a, int n) { (void)a; (void)n; Str *s; return read_line(vm, &s) ? V_str(s) : V_none(); }
@@ -182,7 +198,7 @@ static Value nat_round2(VM *vm, Value *a, int n) {
 #define MATHF(NAME, EXPR) static Value nat_##NAME(VM *vm, Value *a, int n) { \
     if (n != 1 || !is_num(a[0])) rt(vm, 0, #NAME ": expected one number, got %s", n == 1 ? type_of(a[0]) : "wrong argument count"); \
     double x = as_f(a[0]); return V_flt(EXPR); }
-MATHF(sin, sin(x)) MATHF(cos, cos(x)) MATHF(tan, tan(x)) MATHF(atan, atan(x)) MATHF(exp, exp(x)) MATHF(log2, log2(x)) MATHF(log10, log10(x))
+MATHF(sin, sin(x)) MATHF(cos, cos(x)) MATHF(tan, tan(x)) MATHF(atan, atan(x)) MATHF(asin, asin(x)) MATHF(acos, acos(x)) MATHF(exp, exp(x)) MATHF(log2, log2(x)) MATHF(log10, log10(x))
 static Value nat_log(VM *vm, Value *a, int n) {
     if (n < 1 || n > 2 || !is_num(a[0]) || (n == 2 && !is_num(a[1]))) rt(vm, 0, "log(x) or log(x, base) requires numbers");
     return V_flt(n == 1 ? log(as_f(a[0])) : log(as_f(a[0])) / log(as_f(a[1])));
@@ -221,7 +237,7 @@ static Value nat_divmod(VM *vm, Value *a, int n) {
     return V_arr(r);
 }
 static Value nat_ord(VM *vm, Value *a, int n) {
-    if (n < 1 || a[0].t != T_STR || u8_count(a[0].u.s->s, a[0].u.s->len) != 1) rt(vm, 0, "ord(c) requires a one-character string");
+    if (n < 1 || a[0].t != T_STR || str_nchars(a[0].u.s) != 1) rt(vm, 0, "ord(c) requires a one-character string");
     int adv; return V_int((int64_t)u8_dec(a[0].u.s->s, &adv));
 }
 static Value nat_chr(VM *vm, Value *a, int n) {
@@ -377,9 +393,10 @@ static void setup_globals(VM *vm) {
         {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
-        {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
+        {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
         {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
+    (void)ascii1(0);
     Obj *rq = obj_new(vm);
     obj_set(vm, rq, S(vm, "line"), V_nat(reg_nat(vm, "line", nat_req_line)));
     obj_set(vm, rq, S(vm, "lines"), V_nat(reg_nat(vm, "lines", nat_req_lines)));
@@ -407,35 +424,41 @@ static Value nat_sum(VM *vm, Value *a, int n) {
     while (iter_next(vm, it, &x)) s = add_values(vm, s, x, 0);
     return s;
 }
-static int cmp_key(VM *vm, Value key, int haskey, Value a, Value b, int line) {
-    Value x = haskey ? call1(vm, key, a, line) : a, y = haskey ? call1(vm, key, b, line) : b;
-    int c = order_vals(vm, x, y);
-    if (c != 2) return c;
-    rt(vm, line, "cannot compare %s and %s while sorting", type_of(x), type_of(y));
-    return 0;
-}
 static Value sort_arr(VM *vm, Arr *src, Value key, int haskey, int line) {
+    /* ключ считается один раз на элемент (а не дважды на каждое сравнение); сортировка слиянием устойчива */
     int n = src->n;
-    Value *a = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)), *b = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1));
-    memcpy(a, src->v, sizeof(Value) * (size_t)n);
+    Value *v = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)), *ks = v;
+    memcpy(v, AV(vm, src), sizeof(Value) * (size_t)n);
+    if (haskey) { ks = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)); for (int i = 0; i < n; i++) ks[i] = call1(vm, key, v[i], line); }
+    int *a = (int *)amalloc(vm, sizeof(int) * (size_t)(n + 1)), *b = (int *)amalloc(vm, sizeof(int) * (size_t)(n + 1));
+    int allint = 1;
+    for (int i = 0; i < n; i++) { a[i] = i; if (ks[i].t != T_INT) allint = 0; }
     for (int w = 1; w < n; w *= 2) {
         for (int i = 0; i < n; i += 2 * w) {
             int m = i + w < n ? i + w : n, e = i + 2 * w < n ? i + 2 * w : n, p = i, q = m, k = i;
-            while (p < m && q < e) b[k++] = cmp_key(vm, key, haskey, a[q], a[p], line) < 0 ? a[q++] : a[p++];
+            if (allint) {
+                while (p < m && q < e) b[k++] = ks[a[q]].u.i < ks[a[p]].u.i ? a[q++] : a[p++];
+            } else {
+                while (p < m && q < e) {
+                    int c = order_vals(vm, ks[a[q]], ks[a[p]]);
+                    if (c == 2) rt(vm, line, "cannot compare %s and %s while sorting", type_of(ks[a[q]]), type_of(ks[a[p]]));
+                    b[k++] = c < 0 ? a[q++] : a[p++];
+                }
+            }
             while (p < m) b[k++] = a[p++];
             while (q < e) b[k++] = a[q++];
         }
-        Value *t = a; a = b; b = t;
+        int *t = a; a = b; b = t;
     }
     Arr *r = arr_new(vm, n);
-    for (int i = 0; i < n; i++) arr_push(vm, r, a[i]);
+    for (int i = 0; i < n; i++) arr_push(vm, r, v[a[i]]);
     return V_arr(r);
 }
 
 /* ---------------------------------------------------------------- потоки (ленивые, поэлементные) */
 struct Stream { int kind, line, stateful, arrchain, hasE; Value up, f, other; int64_t k, s, e, st; };
 /* вызов лямбды с одним параметром и выражением в теле; окружение переиспользуется между элементами */
-static Value call1r(VM *vm, Iter *it, Value x) {
+static void call1r_prep(Iter *it) {
     if (!it->fk) {   /* один раз на итератор: подходит ли лямбда под быстрый путь */
         it->fk = 2;
         Value fv = it->f;
@@ -448,6 +471,9 @@ static Value call1r(VM *vm, Iter *it, Value x) {
             }
         }
     }
+}
+static Value call1r(VM *vm, Iter *it, Value x) {
+    call1r_prep(it);
     if (it->fk == 1) {
         Clause *c = it->fc;
         Env *env = it->renv; it->renv = NULL;
@@ -465,6 +491,9 @@ static Value call1r(VM *vm, Iter *it, Value x) {
     return call1(vm, it->f, x, it->line);
 }
 static int predr(VM *vm, Iter *it, Value x) {
+    /* окружение для быстрого пути создаётся ДО отметки арены: иначе mk_pop освободит его, а it->renv останется висеть (падало на предикатах с большими числами) */
+    call1r_prep(it);
+    if (it->fk == 1 && !it->renv) it->renv = env_new(vm, it->fenv, 0);
     int mk = mk_push(vm);
     Value r = call1r(vm, it, x);
     if (mk) mk_pop(vm);   /* результат — bool, мусор предиката освобождается */
@@ -512,6 +541,17 @@ static Iter *iter_new(VM *vm, Value v, int line) {
     if (d->kind == SK_UNIQUE || d->kind == SK_WINDOW) it->seen = arr_new(vm, 4);
     return it;
 }
+static uint64_t uniq_hash(Value v) {   /* согласован с val_eq: 1 и 1.0 равны, значит и хеш один */
+    uint64_t h;
+    switch (v.t) {
+        case T_INT: h = (uint64_t)v.u.i; break;
+        case T_FLT: if (v.u.f == floor(v.u.f) && fabs(v.u.f) < 9e18) h = (uint64_t)(int64_t)v.u.f; else memcpy(&h, &v.u.f, 8); break;
+        case T_BOOL: h = v.u.b ? 0x9E37u : 0x7F4Au; break;
+        case T_STR: { h = 1469598103934665603ULL; for (int i = 0; i < v.u.s->len; i++) h = (h ^ (unsigned char)v.u.s->s[i]) * 1099511628211ULL; return h ^ (h >> 29); }
+        default: h = 0xABCDu; break;
+    }
+    h *= 0x9E3779B97F4A7C15ULL; return h ^ (h >> 32);
+}
 static Arr *stream_to_arr(VM *vm, Value v) {
     if (v.t == T_ARR) return v.u.a;
     Arr *r = arr_new(vm, 8);
@@ -542,7 +582,7 @@ static int iter_next(VM *vm, Iter *it, Value *out);
 __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out) {
     Value x;
     switch (it->kind) {
-        case SK_ARR: if (it->i < it->a->n) { *out = it->a->v[it->i++]; return 1; } return 0;
+        case SK_ARR: if (it->i < it->a->n) { *out = arr_at(it->a, it->i++); return 1; } return 0;
         case SK_RANGE:
             if (it->done) return 0;
             if (it->st > 0 ? (it->hasE && it->i >= it->e) : (it->hasE && it->i <= it->e)) return 0;
@@ -553,7 +593,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
         case SK_WORDS: case SK_INTS:
             for (;;) {
                 if (it->a && it->i < it->a->n) {
-                    Str *w = it->a->v[it->i++].u.s;
+                    Str *w = arr_at(it->a, it->i++).u.s;
                     if (it->kind == SK_WORDS) { *out = V_str(w); return 1; }
                     Value r = parse_int_str(vm, w);
                     if (r.t == T_ERR) rt(vm, it->line, "request.ints(): invalid integer \"%.200s\"", w->s);
@@ -597,7 +637,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
         case SK_EXPANDB: {
             if (!it->a) { it->a = arr_new(vm, 8); while (iter_next(vm, it->up, &x)) if (fresh_once(vm, it, x)) arr_push(vm, it->a, x); it->i = 0; }
             if (it->i >= it->a->n) return 0;
-            Value cur = it->a->v[it->i++];
+            Value cur = arr_at(it->a, it->i++);
             Value kids = call1(vm, it->f, cur, it->line);
             if (kids.t != T_NONE) {
                 if (kids.t != T_ARR && kids.t != T_STREAM) {
@@ -625,7 +665,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
             if (!it->a->n) return 0;
             if (it->i >= it->a->n) { it->i = 0; it->e++; }
             if (it->kind == SK_REPEAT && it->e >= it->k) return 0;
-            *out = it->a->v[it->i++]; return 1;
+            *out = arr_at(it->a, it->i++); return 1;
         case SK_FROM:
             if (!it->flag) it->flag = 1; else it->x = call1(vm, it->f, it->x, it->line);
             *out = it->x; return 1;
@@ -656,7 +696,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
         case SK_ENUM: { if (!iter_next(vm, it->up, &x)) return 0; Arr *p = arr_new(vm, 2); arr_push(vm, p, V_int(it->i++)); arr_push(vm, p, x); *out = V_arr(p); return 1; }
         case SK_FLAT:
             for (;;) {
-                if (it->a) { if (it->i < it->a->n) { *out = it->a->v[it->i++]; return 1; } it->a = NULL; }
+                if (it->a) { if (it->i < it->a->n) { *out = arr_at(it->a, it->i++); return 1; } it->a = NULL; }
                 if (!iter_next(vm, it->up, &x)) return 0;
                 if (x.t == T_ARR) { it->a = x.u.a; it->i = 0; continue; }
                 *out = x; return 1;
@@ -670,7 +710,22 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
         case SK_PAR: return iter_next(vm, it->up, out);
         case SK_UNIQUE:
             while (iter_next(vm, it->up, &x)) {
-                int seen = 0; for (int j = 0; j < it->seen->n && !seen; j++) if (val_eq(it->seen->v[j], x)) seen = 1;
+                int seen = 0;
+                int hashable = it->flag == 0 && (x.t == T_INT || x.t == T_STR || x.t == T_BOOL || x.t == T_NONE || (x.t == T_FLT && x.u.f == x.u.f));
+                if (!hashable) it->flag = 1;   /* BIG/DEC/массивы/объекты/NaN: дальше линейный поиск */
+                if (hashable) {   /* множество на открытой адресации: индексы в it->seen */
+                    if (it->ucap == 0 || (it->seen->n + 1) * 2 > it->ucap) {
+                        int nc = it->ucap ? it->ucap * 2 : 64; int32_t *nh = (int32_t *)amalloc(vm, sizeof(int32_t) * (size_t)nc);
+                        for (int j = 0; j < nc; j++) nh[j] = -1;
+                        for (int j = 0; j < it->seen->n; j++) { size_t h = (size_t)uniq_hash(arr_at(it->seen, j)) & (size_t)(nc - 1); while (nh[h] >= 0) h = (h + 1) & (size_t)(nc - 1); nh[h] = j; }
+                        it->uh = nh; it->ucap = nc;
+                    }
+                    size_t h = (size_t)uniq_hash(x) & (size_t)(it->ucap - 1);
+                    while (it->uh[h] >= 0) { if (val_eq(arr_at(it->seen, it->uh[h]), x)) { seen = 1; break; } h = (h + 1) & (size_t)(it->ucap - 1); }
+                    if (!seen) { it->uh[h] = it->seen->n; arr_push(vm, it->seen, x); *out = x; return 1; }
+                    continue;
+                }
+                for (int j = 0; j < it->seen->n && !seen; j++) if (val_eq(arr_at(it->seen, j), x)) seen = 1;
                 if (!seen) { arr_push(vm, it->seen, x); *out = x; return 1; }
             }
             return 0;
@@ -683,7 +738,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
         case SK_WINDOW:
             while (iter_next(vm, it->up, &x)) {
                 arr_push(vm, it->seen, x);
-                if (it->seen->n > it->k) { memmove(it->seen->v, it->seen->v + 1, sizeof(Value) * (size_t)(it->seen->n - 1)); it->seen->n--; }
+                if (it->seen->n > it->k) { memmove(AV(vm, it->seen), AV(vm, it->seen) + 1, sizeof(Value) * (size_t)(it->seen->n - 1)); it->seen->n--; }
                 if (it->seen->n == it->k) { *out = shallow_copy(vm, V_arr(it->seen)); return 1; }
             }
             return 0;
@@ -694,7 +749,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
 static int iter_next(VM *vm, Iter *it, Value *out) {
     Value x;
     switch (it->kind) {
-        case SK_ARR: if (it->i < it->a->n) { *out = it->a->v[it->i++]; return 1; } return 0;
+        case SK_ARR: if (it->i < it->a->n) { *out = arr_at(it->a, it->i++); return 1; } return 0;
         case SK_RANGE:
             if (it->done) return 0;
             if (it->st > 0 ? (it->hasE && it->i >= it->e) : (it->hasE && it->i <= it->e)) return 0;
@@ -735,9 +790,33 @@ static Value chain(VM *vm, Value src, int kind, Value f, int64_t k, int line) {
 }
 
 /* методы, общие для массивов и потоков; found=0 — такого метода нет */
+/* конвейер range|числовой массив → map/filter → терминал: собирается для JIT (только цепочки из map/filter) */
+static int jp_from_stream(VM *vm, Value src, JPipe *p) {
+    Value chain[JP_MAXST], cur = src; int ns = 0;
+    while (cur.t == T_STREAM && (cur.u.sm->kind == SK_MAP || cur.u.sm->kind == SK_FILTER)) {
+        if (ns >= JP_MAXST || cur.u.sm->f.t != T_FN) return 0;
+        chain[ns++] = cur; cur = cur.u.sm->up;
+    }
+    if (cur.t == T_STREAM && cur.u.sm->kind == SK_RANGE) { Stream *s = cur.u.sm; if (!s->hasE || s->st <= 0) return 0; p->base = 0; p->lo = s->s; p->hi = s->e; p->step = s->st; }
+    else if (cur.t == T_ARR) { Arr *a = cur.u.a; if (a->kind != AK_INT && a->kind != AK_FLT && a->kind != AK_BOOL) return 0; p->base = a->kind; p->arr = a; p->lo = 0; p->hi = a->n; p->step = 1; }
+    else return 0;
+    p->ns = ns;
+    for (int q = 0; q < ns; q++) { Stream *s = chain[ns - 1 - q].u.sm; p->st[q].kind = s->kind; p->st[q].f = s->f.u.fn; }
+    (void)vm; return 1;
+}
+static int jit_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value *out) {
+    if (src.t != T_STREAM || vm->jit == 0) return 0;
+    JPipe p; memset(&p, 0, sizeof p);
+    p.term = !strcmp(m, "sum") ? JP_SUM : !strcmp(m, "count") ? JP_COUNT : !strcmp(m, "avg") ? JP_AVG : !strcmp(m, "min") ? JP_MIN : !strcmp(m, "max") ? JP_MAX : -1;
+    if (p.term < 0 || (p.term != JP_COUNT && n != 0) || n > 1 || (n == 1 && a[0].t != T_FN)) return 0;
+    if (!jp_from_stream(vm, src, &p)) return 0;
+    if (n == 1) { if (p.ns >= JP_MAXST) return 0; p.st[p.ns].kind = SK_FILTER; p.st[p.ns++].f = a[0].u.fn; }
+    return jit_pipe_term(vm, &p, out);
+}
 static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, int *found) {
     const char *m = nm->s; *found = 1;
     Value x;
+    { Value jr; if (closed_term_try(vm, src, m, a, n, &jr)) return jr; if (jit_term_try(vm, src, m, a, n, &jr)) return jr; }
     if (!strcmp(m, "map")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_MAP, a[0], 0, line); }
     if (!strcmp(m, "filter")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_FILTER, a[0], 0, line); }
     if (!strcmp(m, "expand") || !strcmp(m, "expand_bfs") || !strcmp(m, "expand_once") || !strcmp(m, "expand_bfs_once")) {
@@ -797,7 +876,7 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     }
     if (!strcmp(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || pred(vm, a[0], x, line)) c++; return V_int(c); }
     if (!strcmp(m, "first")) { ITER(); return iter_next(vm, it, &x) ? x : V_none(); }
-    if (!strcmp(m, "to_list")) { Arr *r = arr_new(vm, 8); ITER(); while (iter_next(vm, it, &x)) arr_push(vm, r, x); return V_arr(r); }
+    if (!strcmp(m, "to_list")) { Arr *r = arr_new(vm, 8); ITER(); int first = 1; while (iter_next(vm, it, &x)) { if (first) { first = 0; int k = ak_of(x); if (k && vm->wid == 0) r = arr_new_k(vm, 8, k); } arr_push(vm, r, x); } return V_arr(r); }
     if (!strcmp(m, "sum")) { Value s = V_int(0); ITER(); while (iter_next(vm, it, &x)) s = add_values(vm, s, x, line); return s; }
     if (!strcmp(m, "avg")) {
         Value s = V_int(0); int64_t c = 0; ITER();
@@ -834,7 +913,7 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
 /* методы, которым нужен готовый массив (поток сначала превращается в массив) */
 static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *callee, Env *env, int line, int *found, int fromStream) {
     const char *m = nm->s; *found = 1;
-    int N = arr->n; Value *v = arr->v; Arr *r;
+    int N = arr->n; Value *v = AV(vm, arr); Arr *r;
     if (!strcmp(m, "copy")) return shallow_copy(vm, V_arr(arr));
     if (!strcmp(m, "dcopy")) return deep_copy(vm, V_arr(arr));
     if (!strcmp(m, "len")) return V_int(N);
@@ -873,7 +952,7 @@ static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *c
         if (i < 0 || i > N) rt(vm, line, "index %lld out of range for array of length %d", (long long)a[0].u.i, N);
         arr_push(vm, arr, V_none());
         if (vm->nmk && is_ptr_val(a[1])) esc_container(vm, arr);
-        memmove(arr->v + i + 1, arr->v + i, sizeof(Value) * (size_t)(N - i)); arr->v[i] = a[1];
+        memmove(AV(vm, arr) + i + 1, AV(vm, arr) + i, sizeof(Value) * (size_t)(N - i)); AV(vm, arr)[i] = a[1];
         return V_none();
     }
     *found = 0; return V_none();
@@ -887,7 +966,7 @@ static int str_find(Str *s, Str *sub) {
 }
 static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int line, int *found) {
     const char *m = nm->s; *found = 1;
-    int L = u8_count(s->s, s->len);
+    int L = str_nchars(s);
     Arr *r;
     if (!strcmp(m, "len")) return V_int(L);
     if (!strcmp(m, "first")) return s->len ? str_slice(vm, s, 0, 1) : V_none();
@@ -914,8 +993,18 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         return V_str(res);
     }
     if (!strcmp(m, "upper") || !strcmp(m, "lower")) {
-        SB sb; sb_init(vm, &sb); int up = m[0] == 'u';
-        for (int i = 0; i < s->len;) { int adv; uint32_t c = u8_dec(s->s + i, &adv); char b[4]; int k = u8_enc(case_map(c, up), b); sb_add(&sb, b, k); i += adv; }
+        SB sb; sb_init(vm, &sb); int up = m[0] == 'u'; uint32_t prev = 0;
+        for (int i = 0; i < s->len;) {
+            int adv; uint32_t c = u8_dec(s->s + i, &adv); char b[4]; i += adv;
+            const char *mu = c >= 0x80 ? case_multi(c, up) : NULL;
+            if (mu) { sb_add(&sb, mu, (int)strlen(mu)); prev = c; continue; }
+            uint32_t r;
+            if (!up && c == 0x3A3) {   /* Σ в конце слова — ς (как в JS): после буквы и не перед буквой */
+                int nx = 0; if (i < s->len) { int a2; nx = case_cased(u8_dec(s->s + i, &a2)); }
+                r = (prev && case_cased(prev) && !nx) ? 0x3C2 : 0x3C3;
+            } else r = case_map(c, up);
+            int k = u8_enc(r, b); sb_add(&sb, b, k); prev = c;
+        }
         return V_str(sb_str(&sb));
     }
     if (!strcmp(m, "json")) return json_parse_str(vm, s);
@@ -984,12 +1073,59 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     if (!strcmp(m, "pad_left") || !strcmp(m, "pad_right")) {
         if (n < 1 || a[0].t != T_INT) rt(vm, line, "%s(n, c): n must be int", m);
         Str *c = n > 1 ? (a[1].t == T_STR ? a[1].u.s : NULL) : cstr(vm, " ");
-        if (!c || u8_count(c->s, c->len) != 1) rt(vm, line, "%s(n, c): c must be a one-character string", m);
-        int64_t k = a[0].u.i - u8_count(s->s, s->len); if (k <= 0) return V_str(s);
+        if (!c || str_nchars(c) != 1) rt(vm, line, "%s(n, c): c must be a one-character string", m);
+        int64_t k = a[0].u.i - str_nchars(s); if (k <= 0) return V_str(s);
         SB sb; sb_init(vm, &sb);
         if (m[4] == 'l') { for (int64_t i = 0; i < k; i++) sb_add(&sb, c->s, c->len); sb_add(&sb, s->s, s->len); }
         else { sb_add(&sb, s->s, s->len); for (int64_t i = 0; i < k; i++) sb_add(&sb, c->s, c->len); }
         return V_str(sb_str(&sb));
+    }
+    if (!strcmp(m, "count")) {
+        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1);
+        if (!x->len) rt(vm, line, "count(sub): sub must not be empty");
+        int64_t c = 0; int st = 0;
+        for (;;) { const char *p = mem_find(s->s + st, s->len - st, x->s, x->len); if (!p) break; c++; st = (int)(p - s->s) + x->len; }
+        return V_int(c);
+    }
+    if (!strcmp(m, "last_index_of")) {
+        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1); int best = -1, st = 0;
+        for (;;) { const char *p = mem_find(s->s + st, s->len - st, x->s, x->len); if (!p) break; best = (int)(p - s->s); st = best + 1; if (st > s->len) break; }
+        return best < 0 ? V_none() : V_int(u8_count(s->s, best));
+    }
+    if (!strcmp(m, "split_once")) {
+        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1);
+        if (!x->len) rt(vm, line, "split_once(sep): sep must not be empty");
+        const char *p = mem_find(s->s, s->len, x->s, x->len); if (!p) return V_none();
+        r = arr_new(vm, 2); int o = (int)(p - s->s);
+        arr_push(vm, r, V_str(mkstr(vm, s->s, o))); arr_push(vm, r, V_str(mkstr(vm, s->s + o + x->len, s->len - o - x->len)));
+        return V_arr(r);
+    }
+    if (!strcmp(m, "is_digit") || !strcmp(m, "is_alpha")) {
+        int dg = m[3] == 'd'; if (!s->len) return V_bool(0);
+        for (int i = 0; i < s->len; i++) { unsigned char ch = (unsigned char)s->s[i]; if (dg ? !(ch >= '0' && ch <= '9') : !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return V_bool(0); }
+        return V_bool(1);
+    }
+    if (!strcmp(m, "capitalize")) {
+        if (!s->len) return V_str(s);
+        int fl = u8_len((unsigned char)s->s[0]); int fo; int pf;
+        Str *head = mkstr(vm, s->s, fl), *tail = mkstr(vm, s->s + fl, s->len - fl); (void)fo; (void)pf;
+        Value hv = str_method(vm, head, cstr(vm, "upper"), NULL, 0, env, line, found), tv = str_method(vm, tail, cstr(vm, "lower"), NULL, 0, env, line, found);
+        *found = 1; SB sb; sb_init(vm, &sb); sb_add(&sb, hv.u.s->s, hv.u.s->len); sb_add(&sb, tv.u.s->s, tv.u.s->len); return V_str(sb_str(&sb));
+    }
+    if (!strcmp(m, "center")) {
+        if (n < 1 || a[0].t != T_INT) rt(vm, line, "center(n, c): n must be int");
+        Str *c = n > 1 ? (a[1].t == T_STR ? a[1].u.s : NULL) : cstr(vm, " ");
+        if (!c || str_nchars(c) != 1) rt(vm, line, "center(n, c): c must be a one-character string");
+        int64_t k = a[0].u.i - str_nchars(s); if (k <= 0) return V_str(s);
+        int64_t lf = k / 2; SB sb; sb_init(vm, &sb);
+        for (int64_t i = 0; i < lf; i++) sb_add(&sb, c->s, c->len); sb_add(&sb, s->s, s->len); for (int64_t i = 0; i < k - lf; i++) sb_add(&sb, c->s, c->len);
+        return V_str(sb_str(&sb));
+    }
+    if (!strcmp(m, "strip_prefix") || !strcmp(m, "strip_suffix")) {
+        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1);
+        if (x->len > s->len) return V_str(s);
+        if (m[6] == 'p') return !memcmp(s->s, x->s, (size_t)x->len) ? V_str(mkstr(vm, s->s + x->len, s->len - x->len)) : V_str(s);
+        return !memcmp(s->s + s->len - x->len, x->s, (size_t)x->len) ? V_str(mkstr(vm, s->s, s->len - x->len)) : V_str(s);
     }
     if (!strcmp(m, "to_int")) return parse_int_str(vm, s);
     if (!strcmp(m, "to_float")) return parse_flt_str(vm, s);
@@ -1004,6 +1140,7 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
 
 static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     const char *m = nm->s; *found = 1;
+    if (!strcmp(m, "keys") || !strcmp(m, "values")) obj_norm(o);
     if (!strcmp(m, "keys")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, V_str(o->k[i])); return V_arr(r); }
     if (!strcmp(m, "values")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, o->v[i]); return V_arr(r); }
     if (!strcmp(m, "has")) { if (n < 1) return V_bool(0); return V_bool(obj_find(o, key_str(vm, a[0])) >= 0); }
@@ -1030,7 +1167,7 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 }
 
 static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
-static const char *const STR_METHODS[] = { "chars", "contains", "ends_with", "first", "index_of", "insert", "interpret", "json", "last", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "starts_with", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
+static const char *const STR_METHODS[] = { "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
@@ -1088,6 +1225,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                 Value st = mk_stream(vm, SK_FROM, V_none(), recv, line, 1, 0);
                 st.u.sm->other = n ? a[0] : V_none(); return st;
             }
+            r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             rt(vm, line, "function has only .from(value)"); break;
     }
     *found = 0; return V_none();
@@ -1095,20 +1233,20 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
 
 /* o.name без вызова: поле объекта (иначе none); у ошибки — message */
 static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
-    (void)env;
     int line = n ? n->line : 0;
-    if (o.t == T_NONE) rt(vm, line, "cannot access \".%s\" of none", name->s);
+    int gc = n ? n->col : -1;
+    if (o.t == T_NONE) rtc(vm, gc, line, "cannot access \".%s\" of none", name->s);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, name); return j >= 0 ? o.u.o->v[j] : V_none(); }
     if (o.t == T_ERR && !strcmp(name->s, "message")) return V_str(o.u.s);
     if (o.t == T_ARR && !strcmp(name->s, "len")) return V_int(o.u.a->n);
-    if (o.t == T_STR && !strcmp(name->s, "len")) return V_int(u8_count(o.u.s->s, o.u.s->len));
-    if ((o.t == T_FN || o.t == T_NAT) && strcmp(name->s, "from")) rt(vm, line, "function has only .from(value)");
-    if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
+    if (o.t == T_STR && !strcmp(name->s, "len")) return V_int(str_nchars(o.u.s));
+    if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT)) rtc(vm, gc, line, "function has only .from(value)"); }
+    if (o.t == T_FN || o.t == T_NAT || o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));
         b->name = name; b->mname = name; b->bline = line;
         b->target = (Value *)amalloc(vm, sizeof(Value)); *b->target = o;
         Value v = V_none(); v.t = T_FN; v.u.fn = b; return v;
     }
-    rt(vm, line, "%s has no field .%s", type_of(o), name->s);
+    rtc(vm, gc, line, "%s has no field .%s", type_of(o), name->s);
     return V_none();
 }

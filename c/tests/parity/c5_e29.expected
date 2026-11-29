@@ -1,1 +1,2 @@
-SyntaxError (line 1): expected parameter name after @
+SyntaxError (line 1): unexpected end of file
+1 | @

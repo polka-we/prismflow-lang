@@ -1,0 +1,10 @@
+print([3, 1, 2, 1.5, 2].sort().to_list(), ["b", "a", "c"].sort().to_list(), [[2, 1], [1, 5], [1, 2]].sort().to_list())
+print(["bb", "a", "ccc", "dd", "e"].sort(len(_)).to_list(), [5, 3, 9].sort(-_).to_list())
+calls := 0
+r := range(1000).map(_ * 7 % 101).to_list().sort(_ % 10)
+print(r.take(5).to_list(), len(r))
+big := [:]
+range(3000)::i -> big[str(i * 7919 % 3001)] := i
+print(len(big.keys()), big.keys().take(5).to_list(), big["5"])
+big2 := range(20000).map(str(_ * 31 % 20011)).unique().len()
+print(big2)

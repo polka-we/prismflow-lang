@@ -1,1 +1,2 @@
 RuntimeError (line 1): cannot compare array and int with <
+1 | print([1] < 1)

@@ -1,1 +1,2 @@
 RuntimeError (line 1): repeat count must be int >= 0
+1 | print("x" * 0, "x" * -1)

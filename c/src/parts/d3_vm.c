@@ -211,7 +211,7 @@ L_LOADO: {
         R[ip->a] = b ? b->v : ev_slow(vm, nd, cenv);
         NEXT;
     }
-L_LINE: vm->curline = ip->imm; NEXT;
+L_LINE: vm->curline = ip->imm; vm->curcol = -1; NEXT;
 L_FLT: R[ip->a] = ev_flt(vm, code->nodes[ip->nd], cenv); NEXT;
 L_CHKC: {
         Node *nd = code->nodes[ip->nd];
@@ -260,12 +260,14 @@ L_CALL: {
         Value f = b ? b->v : ev_slow(vm, callee, cenv);
         int na = ip->c, line = ip->imm;
         Value r;
-        vm->curline = line;
+        vm->curline = line; vm->curcol = code->nodes[ip->nd]->col;
         if (f.t == T_FN) {
             Fn *fn = f.u.fn; Clause *cl = &fn->cl[0];
-            if (!fn->multi && !fn->target && !cl->async) {
+            if ((!fn->multi || (fn->onlysyn && na == cl->np)) && !fn->target && !cl->async) {
                 if (!cl->simple) clause_classify(cl);
                 if (cl->simple == 1) {
+                    if (cl->mstate != 2 && vm->wid == 0 && na == cl->np && memo_ok(vm, cl, fn)) { r = memo_call(vm, cl, fn, &R[ip->b], na); goto have_result; }
+                    if (cl->fstate != 2 && vm->jit != 0) { Value jr; if (jit_try_fn(vm, cl, fn, &R[ip->b], na, &jr)) { r = jr; goto have_result; } }
                     if (!cl->vmstate && vm->wid == 0) vm_try_compile(vm, cl, fn->env);
                     if (cl->vmstate == 1 && VM_OK(cl, 0)) {
                         vm->inl = 0;

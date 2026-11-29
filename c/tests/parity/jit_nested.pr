@@ -1,0 +1,44 @@
+// вложенные циклы: матрицы, треугольные границы, next/stop во внутреннем цикле, откат (переполнение), журнал отката
+m = 40
+a := [[0.0] * m] * m
+b := [[0.0] * m] * m
+c := [[0.0] * m] * m
+range(m)::i ->
+    range(m)::j ->
+        a[i][j] := (i * j % 10) * 0.5
+        b[i][j] := (i + j % 7) * 0.25
+range(m)::i ->
+    range(m)::j ->
+        x := 0.0
+        range(m)::k ->
+            x += a[i][k] * b[k][j]
+        c[i][j] := x
+cs := 0.0
+range(m)::i ->
+    range(m)::j ->
+        cs += c[i][j]
+print(cs)
+t := 0
+range(60)::i ->
+    range(i)::j ->
+        t += j
+print(t)
+u := 0
+range(50)::i ->
+    range(100)::j ->
+        is j > i -> stop
+        is j % 2 == 0 -> next
+        u += j
+print(u)
+cnt := [0] * 8
+range(40)::i ->
+    range(3000)::j ->
+        cnt[j % 8] += 1
+print(cnt)
+big := 1
+w := [0] * 4
+range(40)::i ->
+    range(3)::j ->
+        big *= 7
+        w[j] += i
+print(big % 1000003, w)

@@ -1,0 +1,8 @@
+s = "banana split"
+print(s.count("an"), s.count("a"), "aaaa".count("aa"))
+print(s.last_index_of("a"), s.last_index_of("z"), "héllo wörld".last_index_of("l"))
+print("key=value=x".split_once("="), "novalue".split_once("="))
+print("12345".is_digit(), "12a".is_digit(), "".is_digit(), "abc".is_alpha(), "ab1".is_alpha())
+print("hELLO wORLD".capitalize(), "".capitalize())
+print("[" + "ab".center(7, "*") + "]", "[" + "abc".center(2) + "]", "[" + "x".center(4) + "]")
+print("prefix-body".strip_prefix("prefix-"), "file.txt".strip_suffix(".txt"), "abc".strip_prefix("z"), "abc".strip_suffix(""))

@@ -1,1 +1,2 @@
 RuntimeError (line 1): index must be int, got string
+1 | print([1,2]["a"])

@@ -1,0 +1,47 @@
+bfs g =
+    h := len(g)
+    w := len(g[0])
+    dist := [-1] * (h * w)
+    q := [0]
+    dist[0] := 0
+    head := 0
+    range(h * w)::_ ->
+        is head < len(q) ->
+            c := q[head]
+            head += 1
+            y := div(c, w)
+            x := c % w
+            [[1, 0], [-1, 0], [0, 1], [0, -1]]::d ->
+                ny := y + d[0]
+                nx := x + d[1]
+                is ny >= 0 and ny < h and nx >= 0 and nx < w ->
+                    is g[ny][nx] == "." and dist[ny * w + nx] == -1 ->
+                        dist[ny * w + nx] := dist[c] + 1
+                        q += ny * w + nx
+                    else -> none
+                else -> none
+        else -> none
+    [len(q), dist]
+
+print(bfs(["..#.", "...#", "#...", "..#."]))
+rows := []
+range(40)::i ->
+    rows += (range(37).map(is _ * i % 7 == 3 -> "#" else -> ".")).join("")
+r := bfs(rows)
+print(r[0], r[1].max(), r[1].sum())
+print(bfs(["..", ".é"]))
+print(bfs(["...", "...", "..."]))
+t := 0
+range(100)::i ->
+    [1, 2, 3, 4]::k ->
+        is k == 2 -> next
+        else -> none
+        is k == 4 and i % 2 == 0 -> stop
+        else -> none
+        t += k * i
+print(t)
+s := 0
+range(64)::i ->
+    [[1, -2], [3, 4], [-5, 6]]::p ->
+        s += p[0] * i - p[1]
+print(s)

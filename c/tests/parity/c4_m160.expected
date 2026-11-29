@@ -1,1 +1,2 @@
 RuntimeError (line 1): cannot iterate over int
+1 | print([].zip(5))

@@ -2,3 +2,4 @@
 4950
 12
 RuntimeError (line 14): cannot assign to outer variable "w" inside ::par
+14 | range(6):: par x -> w += x

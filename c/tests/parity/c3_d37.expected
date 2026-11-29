@@ -1,1 +1,2 @@
 RuntimeError (line 2): "n" is already declared as a constant
+2 | n = n + 1

@@ -19,17 +19,19 @@ struct Clause {
     Node *expr;               /* выражение (если не блок) */
     int isBlock;
     int simple;               /* 0 — не проверено, 1 — все параметры простые имена, 2 — нет */
-    struct VCode *code; int vmstate, vmw;   /* байткод тела: vmstate 0 — не пробовали, 1 — скомпилировано, 2 — не подходит */
+    struct VCode *code; int vmstate, vmw; void *jk; int jstate, jdeopt; void *fk; int fstate, fdeopt; void *memo; int mstate;
+    Node **defs;              /* значения параметров по умолчанию (по одному на параметр, NULL — нет) */
+    int synth;                /* 1 — служебная клауза, дописанная для вызова с меньшим числом аргументов */   /* байткод тела: vmstate 0 — не пробовали, 1 — скомпилировано, 2 — не подходит */
 };
 
 enum {
     N_INT, N_FLT, N_STR, N_ISTR, N_BOOL, N_NONE, N_IDENT, N_ARR, N_OBJ, N_SPREAD, N_LAMBDA, N_CALL, N_MEMBER,
     N_INDEX, N_SLICE, N_BIN, N_UN, N_CHAIN, N_IS, N_MATCH, N_ARM, N_FOREACH, N_AS, N_ASSIGN, N_RETURN, N_CTL,
-    N_FNDECL, N_TYPEDECL, N_DESTR, N_PROP, N_IFMT, N_BLOCK, N_BIND, N_WHEN, N_AWAIT
+    N_FNDECL, N_TYPEDECL, N_DESTR, N_PROP, N_IFMT, N_BLOCK, N_BIND, N_WHEN, N_AWAIT, N_NCALL   /* N_NCALL: вызов с именованными аргументами или ...obj; names[i] = имя, NULL (позиционный) или "..." (spread) */
 };
 
 struct Node {
-    int type, line, op, flag, n, fold, chops, cidx, pure;
+    int type, line, col, op, flag, n, fold, chops, cidx, pure;
     Value dv;   /* N_FLT: готовое десятичное значение (вне арены) */
     Var *cv; Env *cte; unsigned cgen, cep; int ccr, chit, cfail;   /* кэш поиска имени (см. env_find_cxo) */
     Value (*fn)(VM *, struct Node *, Env *);   /* специализированный вычислитель узла (выбирается при первом выполнении) */
@@ -61,11 +63,14 @@ typedef struct Parser {
     int noArrow; int sidN; int arm;
     Slot *slots[64]; int nslots;
     char dbuf[160];
+    Node *hdefs[64]; int hdefn;
 } Parser;
 
 static Node *mknode(Parser *p, int type, int line) {
     Node *n = (Node *)amalloc(p->vm, sizeof(Node));
-    n->type = type; n->line = line; return n;
+    n->type = type; n->line = line;
+    n->col = -1;
+    return n;
 }
 static Str *pi(Parser *p, const char *s) { return intern(p->vm, s, (int)strlen(s)); }
 
@@ -84,12 +89,13 @@ static const char *desc(Parser *p, Tok *t) {
         case TK_ID: case TK_KW: snprintf(p->dbuf, sizeof p->dbuf, "\"%.100s\"", t->str->s); return p->dbuf;
         case TK_INT: snprintf(p->dbuf, sizeof p->dbuf, "\"%lld\"", (long long)t->i); return p->dbuf;
         case TK_FLT: snprintf(p->dbuf, sizeof p->dbuf, "\"%g\"", t->f); return p->dbuf;
+        case TK_COP: snprintf(p->dbuf, sizeof p->dbuf, "\"%s%s\"", t->str->s, t->i ? "=" : ""); return p->dbuf;
         default: snprintf(p->dbuf, sizeof p->dbuf, "\"%s\"", t->o); return p->dbuf;
     }
 }
 static void pfail(Parser *p, Tok *t, const char *fmt, ...) {
     char tmp[300]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof tmp, fmt, ap); va_end(ap);
-    synerr(p->vm, (t ? t : peek(p, 0))->line, "%s", tmp);
+    { Tok *et = t ? t : peek(p, 0); p->vm->errcol = et->t == TK_EOF ? -1 : et->col; synerr(p->vm, et->line, "%s", tmp); }
 }
 static void expectOp(Parser *p, const char *v) {
     if (!isOp(p, v, 0)) {
@@ -346,19 +352,49 @@ static Pat *headParam(Parser *p, int inParens) {
     pfail(p, t, "function header: expected parameter name, literal or pattern, got %s", desc(p, t));
     return NULL;
 }
+static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int mode);
 static Node *parseHead(Parser *p, int mode) {
     Tok *t = next(p);
     Pat *params[64]; int np = 0;
+    p->hdefn = 0;
     if (mode == 1) {
         next(p); skipNl(p);
         while (!isOp(p, ")", 0)) {
             if (np >= 64) pfail(p, NULL, "too many parameters");
-            params[np++] = headParam(p, 1); skipNl(p);
+            params[np++] = headParam(p, 1); p->hdefs[np - 1] = NULL;
+            if (isOp(p, ":", 0)) { next(p); skipNl(p); p->hdefs[np - 1] = parseExpr(p); p->hdefn++; }
+            skipNl(p);
             if (isOp(p, ",", 0)) { next(p); skipNl(p); }
             else if (!isOp(p, ")", 0)) pfail(p, NULL, "expected \",\" or \")\", got %s", desc(p, peek(p, 0)));
         }
         expectOp(p, ")");
     } else while (!isOp(p, "=", 0) && !isOp(p, "{", 0)) { if (np >= 64) pfail(p, NULL, "too many parameters"); params[np++] = headParam(p, 0); }
+    return headTail(p, t->str, t->line, params, np, mode);
+}
+static Str *patName(Pat *x) { return x->k == P_ID ? x->name : (x->k == P_TYPED && x->sub && x->sub->k == P_ID) ? x->sub->name : NULL; }
+static Node *applyDefaults(Parser *p, Node *n, Str *name, int line, Node **defs) {
+    Clause *c = n->cl; int np = c->np, first = -1;
+    for (int i = 0; i < np; i++) {
+        if (defs[i]) { if (first < 0) first = i; }
+        else if (first >= 0) pfail(p, NULL, "a parameter without a default value cannot follow one with a default value");
+    }
+    for (int i = 0; i < first; i++) if (!patName(c->params[i])) pfail(p, NULL, "parameters before one with a default value must be plain names");
+    int extra = np - first;
+    Clause *nc = (Clause *)amalloc(p->vm, sizeof(Clause) * (size_t)(1 + extra));
+    nc[0] = *c; nc[0].defs = (Node **)amalloc(p->vm, sizeof(Node *) * (size_t)(np + 1)); memcpy(nc[0].defs, defs, sizeof(Node *) * (size_t)np);
+    for (int k = np - 1; k >= first; k--) {
+        Clause *sc = &nc[1 + (np - 1 - k)]; memset(sc, 0, sizeof *sc);
+        sc->np = k; sc->synth = 1; sc->params = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(k + 1)); memcpy(sc->params, c->params, sizeof(Pat *) * (size_t)k);
+        Node *call = mknode(p, N_CALL, line); Node *id = mknode(p, N_IDENT, line); id->name = name; call->a = id; call->n = k + 1;   /* по одному значению за шаг: следующее значение по умолчанию видит предыдущие */
+        call->list = (Node **)amalloc(p->vm, sizeof(Node *) * (size_t)(k + 2));
+        for (int i = 0; i < k; i++) { Node *a = mknode(p, N_IDENT, line); a->name = patName(c->params[i]); call->list[i] = a; }
+        call->list[k] = defs[k];
+        sc->expr = call; sc->isBlock = 0;
+    }
+    n->cl = nc; n->ncl = 1 + extra; return n;
+}
+static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int mode) {
+    Node *ldefs[64]; int ldn = p->hdefn; if (ldn) memcpy(ldefs, p->hdefs, sizeof(Node *) * (size_t)np); p->hdefn = 0;
     Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
     c->params = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(np + 1)); memcpy(c->params, params, sizeof(Pat *) * (size_t)np); c->np = np;
     if (isOp(p, "{", 0)) {
@@ -368,13 +404,13 @@ static Node *parseHead(Parser *p, int mode) {
         c->body = parseBlock(p, &c->nbody); c->isBlock = 1;
         if (zero) popSlot(p);
         if (zero && col.n) {
-            Node *lam = mkLambdaFromSlot(p, &col, NULL, c->body, c->nbody, 1, t->line);
-            Node *n = mknode(p, N_FNDECL, t->line); n->name = t->str; n->flag = 1; n->cl = lam->cl; n->ncl = 1; return n;
+            Node *lam = mkLambdaFromSlot(p, &col, NULL, c->body, c->nbody, 1, line);
+            Node *n = mknode(p, N_FNDECL, line); n->name = name; n->flag = 1; n->cl = lam->cl; n->ncl = 1; return n;
         }
         if (zero) {
-            Node *blk = mknode(p, N_BLOCK, t->line); blk->list = c->body; blk->n = c->nbody;
-            Node *id = mknode(p, N_IDENT, t->line); id->name = t->str;
-            Node *as = mknode(p, N_ASSIGN, t->line); as->a = id; as->b = blk; as->op = 0; return as;
+            Node *blk = mknode(p, N_BLOCK, line); blk->list = c->body; blk->n = c->nbody;
+            Node *id = mknode(p, N_IDENT, line); id->name = name;
+            Node *as = mknode(p, N_ASSIGN, line); as->a = id; as->b = blk; as->op = 0; return as;
         }
     }
     else {
@@ -386,7 +422,8 @@ static Node *parseHead(Parser *p, int mode) {
         if (col.n) body = mkLambdaFromSlot(p, &col, body, NULL, 0, 0, body->line);
         c->expr = body; c->isBlock = 0;
     }
-    Node *n = mknode(p, N_FNDECL, t->line); n->name = t->str; n->flag = 1; n->cl = c; n->ncl = 1;
+    Node *n = mknode(p, N_FNDECL, line); n->name = name; n->flag = 1; n->cl = c; n->ncl = 1;
+    if (ldn) return applyDefaults(p, n, name, line, ldefs);
     return n;
 }
 
@@ -419,7 +456,7 @@ static Node *parseTypeDecl(Parser *p) {
         Tok *f = peek(p, 0);
         if (f->t != TK_ID) pfail(p, NULL, "type: expected field name, got %s", desc(p, f));
         next(p); Node *def = NULL;
-        if (isOp(p, "=", 0)) { next(p); skipNl(p); int sv = p->noArrow; p->noArrow = 0; def = parseExpr(p); p->noArrow = sv; }
+        if (isOp(p, "=", 0) || isOp(p, ":", 0)) { next(p); skipNl(p); int sv = p->noArrow; p->noArrow = 0; def = parseExpr(p); p->noArrow = sv; }
         if (n >= 64) pfail(p, NULL, "too many fields");
         fields[n] = f->str; defs[n] = def; n++;
         int sep = 0;
@@ -433,19 +470,57 @@ static Node *parseTypeDecl(Parser *p) {
     return nd;
 }
 
+
+/* ---------------------------------------------------------------- пользовательские операторы */
+static int copPrec(const Tok *t) {   /* приоритет по первому символу, как в Scala */
+    switch (t->str->s[0]) {
+        case '*': case '/': case '%': return 10;
+        case '+': case '-': return 9;
+        case '<': case '>': return 8;
+        case '&': return 7;
+        case '^': return 6;
+        case '|': return 5;
+        case '=': case '!': return 4;
+        default: return 12;   /* @ ~ ? $ . : */
+    }
+}
+static Str *copName(Parser *p, const Tok *t, int prefix) {
+    char b[40]; snprintf(b, sizeof b, "%s%s", prefix == 1 ? "prefix " : prefix == 2 ? "postfix " : "", t->str->s); return pi(p, b);
+}
+static Node *mkOpCall(Parser *p, Str *name, int line, Node *a, Node *b) {
+    Node *id = mknode(p, N_IDENT, line); id->name = name;
+    Node *c = mknode(p, N_CALL, line); c->a = id; c->n = b ? 2 : 1;
+    c->list = (Node **)amalloc(p->vm, sizeof(Node *) * 2); c->list[0] = a; if (b) c->list[1] = b; return c;
+}
+/* объявление оператора: `a <+> b = …` (1), `~ a = …` (2); 0 - не объявление */
+static int headParamEnd(Parser *p, int k) {   /* индекс токена после одного параметра, начиная с k; -1 если не параметр */
+    Tok *t = peek(p, k);
+    if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || kw_is(t, "true") || kw_is(t, "false") || kw_is(t, "none")) return k + 1;
+    if (op_is(t, "[") || op_is(t, "{")) { int c = findClose(p, p->pos + k); return c < 0 ? -1 : c - p->pos + 1; }
+    return -1;
+}
+static int opDeclMode(Parser *p) {
+    Tok *t = peek(p, 0);
+    if (t->t == TK_COP && !t->i) { int e = headParamEnd(p, 1); return e > 0 && isOp(p, "=", e) ? 2 : 0; }
+    int e = headParamEnd(p, 0); if (e < 0) return 0;
+    Tok *o = peek(p, e); if (o->t != TK_COP || o->i) return 0;
+    if (isOp(p, "=", e + 1) || isOp(p, "{", e + 1)) return 3;   /* постфиксный: a ! = … */
+    int e2 = headParamEnd(p, e + 1); if (e2 < 0) return 0;
+    return (isOp(p, "=", e2) || isOp(p, "{", e2)) ? 1 : 0;
+}
 static Node *parseStatement(Parser *p) {
     Tok *t = peek(p, 0);
     if (t->t == TK_ID && id_is(t, "type") && peek(p, 1)->t == TK_ID && isOp(p, "{", 2)) return parseTypeDecl(p);
     if (kw_is(t, "is")) return parseIsExpr(p, 1);
+    { int om = opDeclMode(p);
+      if (om) {
+          Pat *ps[2]; int np = 0; Str *nm; int line = t->line;
+          if (om == 3) { ps[np++] = headParam(p, 0); Tok *o = next(p); nm = copName(p, o, 2); }
+          else if (om == 2) { Tok *o = next(p); nm = copName(p, o, 1); ps[np++] = headParam(p, 0); }
+          else { ps[np++] = headParam(p, 0); Tok *o = next(p); nm = copName(p, o, 0); ps[np++] = headParam(p, 0); }
+          return headTail(p, nm, line, ps, np, 0);
+      } }
     { int hm = headMode(p); if (hm) return parseHead(p, hm); }
-    if (kw_is(t, "fn") && peek(p, 1)->t == TK_ID) {
-        next(p); Str *name = next(p)->str; expectOp(p, "(");
-        Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
-        c->params = parseParamList(p, ")", &c->np);
-        parseFnBody(p, c);
-        Node *n = mknode(p, N_FNDECL, t->line); n->name = name; n->cl = c; n->ncl = 1;
-        return n;
-    }
     if (kw_is(t, "return")) {
         next(p); Tok *e = peek(p, 0);
         Node *n = mknode(p, N_RETURN, t->line); n->flag = p->arm > 0;
@@ -470,7 +545,7 @@ static Node *parseExpr(Parser *p) {
     int line = peek(p, 0)->line;
     Node *left = parseUnary(p);
     int ak = nlCount(p); Tok *at = peek(p, ak);
-    if (at->t == TK_OP && is_assign_op(at) && (left->type == N_IDENT || left->type == N_MEMBER || left->type == N_INDEX)) {
+    if (((at->t == TK_OP && is_assign_op(at)) || (at->t == TK_COP && at->i)) && (left->type == N_IDENT || left->type == N_MEMBER || left->type == N_INDEX)) {
         p->pos += ak; Tok *op = next(p); skipNl(p);
         Node *value;
         if (left->type == N_IDENT && (!strcmp(op->o, "=") || !strcmp(op->o, ":="))) {
@@ -484,6 +559,7 @@ static Node *parseExpr(Parser *p) {
         } else value = parseExpr(p);
         Node *n = mknode(p, N_ASSIGN, line);
         n->a = left; n->b = value;
+        if (op == at && at->t == TK_COP) { n->op = 1; n->b = mkOpCall(p, copName(p, at, 0), line, left, value); return n; }
         n->op = !strcmp(op->o, "=") ? 0 : !strcmp(op->o, ":=") ? 1 : !strcmp(op->o, "+=") ? 2 : !strcmp(op->o, "-=") ? 3 : !strcmp(op->o, "*=") ? 4 : 5;
         return n;
     }
@@ -506,6 +582,18 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
     for (;;) {
         int k = nlCount(p); Tok *t = peek(p, k);
         const char *os = NULL;
+        if (t->t == TK_COP && !t->i && k == 0) {   /* постфиксный оператор: после него конец выражения; привязывается к ближайшему операнду */
+            Tok *nx = peek(p, 1);
+            if (nx->t == TK_NL || nx->t == TK_EOF || (nx->t == TK_OP && (!strcmp(nx->o, ")") || !strcmp(nx->o, "]") || !strcmp(nx->o, "}") || !strcmp(nx->o, ",") || !strcmp(nx->o, "->") || !strcmp(nx->o, "{") || (strcmp(nx->o, "-") && binPrec(nx->o) >= 0))) || (nx->t == TK_KW && (kw_is(nx, "and") || kw_is(nx, "or") || kw_is(nx, "in")))) {
+                next(p); left = mkOpCall(p, copName(p, t, 2), t->line, left, NULL); continue;
+            }
+        }
+        if (t->t == TK_COP && !t->i) {
+            int pr = copPrec(t); if (k > 0 || pr < min) break;
+            p->pos += k; next(p); skipNl(p);
+            Node *right = parseBinary(p, pr + 1);
+            left = mkOpCall(p, copName(p, t, 0), t->line, left, right); continue;
+        }
         if (t->t == TK_OP && binPrec(t->o) >= 0) os = t->o;
         else if (t->t == TK_KW && (kw_is(t, "and") || kw_is(t, "or") || kw_is(t, "in") || kw_is(t, "is"))) os = t->str->s;
         if (!os) break;
@@ -529,7 +617,7 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
             nl[left->n] = right; no[left->n - 1] = op;
             left->list = nl; left->ops = no; left->n++;
         } else {
-            Node *b = mknode(p, N_BIN, t->line); b->op = op; b->a = left; b->b = right;
+            Node *b = mknode(p, N_BIN, t->line); b->col = t->col; b->op = op; b->a = left; b->b = right;
             if ((op == OP_ADD || op == OP_SUB) && right->type == N_INT && right->v.t == T_INT) {
                 /* цепочка «x ± 1 ± 2 …» с целыми литералами: считаем одной операцией */
                 Node *base = NULL; int m = 0; Node **ls = NULL; int *os2 = NULL;
@@ -561,8 +649,9 @@ static Node *parseUnary(Parser *p) {
     Tok *t = peek(p, 0);
     if (kw_is(t, "is")) return parseIsExpr(p, 0);
     if (kw_is(t, "await")) { next(p); Node *n = mknode(p, N_AWAIT, t->line); n->a = parseUnary(p); return n; }
-    if (op_is(t, "-")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->op = OP_NEG; n->a = parseBinary(p, 11); return n; }
-    if (kw_is(t, "not")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->op = OP_NOT; n->a = parseBinary(p, 4); return n; }
+    if (op_is(t, "-")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->col = t->col; n->op = OP_NEG; n->a = parseBinary(p, 11); return n; }
+    if (t->t == TK_COP && !t->i) { next(p); skipNl(p); Node *a = parseBinary(p, 11); return mkOpCall(p, copName(p, t, 1), t->line, a, NULL); }
+    if (kw_is(t, "not")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->col = t->col; n->op = OP_NOT; n->a = parseBinary(p, 4); return n; }
     return parsePostfix(p, parsePrimary(p));
 }
 
@@ -587,8 +676,11 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 int sv = p->noArrow; p->noArrow = 0;
                 NV args = { 0 }; skipNl(p);
                 int isMethod = e->type == N_MEMBER;
+                Str *anm[64]; int anyNamed = 0;
                 while (!isOp(p, ")", 0)) {
-                    Node *x;
+                    Node *x; Str *an = NULL;
+                    if (peek(p, 0)->t == TK_ID && op_is(peek(p, 1), ":") && !(op_is(peek(p, 2), "(") && !peek(p, 2)->sp)) { an = next(p)->str; next(p); skipNl(p); anyNamed = 1; }
+                    else if (isOp(p, "...", 0)) { next(p); an = pi(p, "..."); anyNamed = 1; }
                     if (isMethod) {
                         Slot col; pushSlot(p, &col, 'm');
                         x = parseExpr(p); popSlot(p);
@@ -608,6 +700,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                             }
                         }
                     }
+                    if (args.n < 64) anm[args.n] = an; else if (anyNamed) pfail(p, NULL, "too many arguments in a call with named arguments");
                     nv_push(p->vm, &args, x);
                     skipNl(p);
                     if (isOp(p, ",", 0)) { next(p); skipNl(p); }
@@ -615,7 +708,9 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 }
                 p->noArrow = sv;
                 expectOp(p, ")");
-                Node *c = mknode(p, N_CALL, t->line); c->a = e; c->list = args.v; c->n = args.n; e = c; continue;
+                Node *c = mknode(p, anyNamed ? N_NCALL : N_CALL, t->line); c->col = (e->col >= 0 && e->line == t->line) ? e->col : t->col; c->a = e; c->list = args.v; c->n = args.n;
+                if (anyNamed) { c->names = (Str **)amalloc(p->vm, sizeof(Str *) * (size_t)(args.n + 1)); memcpy(c->names, anm, sizeof(Str *) * (size_t)args.n); }
+                e = c; continue;
             }
             if (!strcmp(t->o, ":") && t->adj) {
                 next(p); next(p);
@@ -640,11 +735,11 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 skipNl(p);
                 p->noArrow = sv;
                 expectOp(p, "]");
-                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->a = e; n->b = a; n->c = b; e = n; continue;
+                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->col = t->col; n->a = e; n->b = a; n->c = b; e = n; continue;
             }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = expectId(p);
-                Node *n = mknode(p, N_MEMBER, t->line); n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n; continue;
+                Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n; continue;
             }
             if (!strcmp(t->o, "::")) {
                 next(p); skipNl(p);
@@ -675,7 +770,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                     p->noArrow = sv;
                 } else {
                     int save = p->pos; Slot ptmp; pushSlot(p, &ptmp, 'm'); Node *probe = parsePostfix(p, parsePrimary(p)); popSlot(p); Tok *at = peek(p, 0);   /* пробный разбор: дырки `_` в цели (p[_] := …) не должны быть ошибкой */
-                    if (at->t == TK_OP && is_assign_op(at) && (probe->type == N_IDENT || probe->type == N_MEMBER || probe->type == N_INDEX)) {
+                    if (((at->t == TK_OP && is_assign_op(at)) || (at->t == TK_COP && at->i)) && (probe->type == N_IDENT || probe->type == N_MEMBER || probe->type == N_INDEX)) {
                         /* xs:: total += _ — тело-присваивание в одну строку */
                         p->pos = save;
                         Slot col; pushSlot(p, &col, 'm');
@@ -767,13 +862,6 @@ static Node *parsePrimary(Parser *p) {
             n->a = parseExpr(p); return n;
         }
         if (kw_is(t, "next") || kw_is(t, "stop")) { next(p); Node *n = mknode(p, N_CTL, t->line); n->flag = kw_is(t, "stop") ? 2 : 1; return n; }
-        if (kw_is(t, "fn")) {
-            next(p); expectOp(p, "(");
-            Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
-            c->params = parseParamList(p, ")", &c->np);
-            parseFnBody(p, c);
-            Node *n = mknode(p, N_LAMBDA, t->line); n->cl = c; n->ncl = 1; return n;
-        }
         pfail(p, t, "unexpected token \"%s\"", t->str->s);
     }
     if (t->t == TK_ID) {
@@ -804,19 +892,9 @@ static Node *parsePrimary(Parser *p) {
             return n;
         }
         next(p);
-        Node *n = mknode(p, N_IDENT, t->line); n->name = t->str; return n;
+        Node *n = mknode(p, N_IDENT, t->line); n->col = t->col; n->name = t->str; return n;
     }
     if (t->t == TK_OP) {
-        if (!strcmp(t->o, "@")) { /* старая запись параметра: @имя */
-            next(p);
-            Tok *nt = peek(p, 0);
-            if (nt->t != TK_ID) pfail(p, NULL, "expected parameter name after @");
-            next(p);
-            Slot *slot = p->nslots ? p->slots[p->nslots - 1] : NULL;
-            if (!slot) pfail(p, nt, "@%s is only valid inside a method argument or a :: body", nt->str->s, nt->str->s);
-            slotAdd(slot, nt->str);
-            Node *n = mknode(p, N_IDENT, nt->line); n->name = nt->str; return n;
-        }
         if (!strcmp(t->o, "(")) {
             if (arrowAfterGroup(p)) return parseLambdaHere(p);
             next(p);

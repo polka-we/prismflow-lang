@@ -1,1 +1,2 @@
 RuntimeError (line 3): "x" is a mutable variable of an outer scope
+3 |     x = 2

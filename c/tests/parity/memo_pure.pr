@@ -1,0 +1,43 @@
+fib n =
+    is n < 2 -> n
+    else -> fib(n - 1) + fib(n - 2)
+print(fib(26), fib(10), fib(0), fib(1))
+paths r c =
+    is r == 0 or c == 0 -> 1
+    else -> paths(r - 1, c) + paths(r, c - 1)
+print(paths(9, 9), paths(0, 5), paths(3, 3))
+tak x y z =
+    is y < x -> tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+    else -> z
+print(tak(14, 8, 3))
+cnt n =
+    is n <= 1 -> 1
+    else -> cnt(div(n, 2)) + cnt(div(n + 1, 2)) + n
+print(cnt(1000), cnt(77777))
+base := 1
+bump n =
+    is n < 2 -> base
+    else -> bump(n - 1) + bump(n - 2)
+print(bump(15))
+base := 2
+print(bump(15))
+loud n =
+    is n < 2 -> n
+    else ->
+        print("call", n)
+        loud(n - 1) + loud(n - 2)
+print(loud(4))
+collatz n =
+    is n == 1 -> 0
+    is n % 2 == 0 -> 1 + collatz(div(n, 2))
+    else -> 1 + collatz(3 * n + 1)
+print(collatz(27))
+big n =
+    is n < 2 -> n
+    else -> big(n - 1) + big(n - 2)
+print(big(25), big(27) % 1000007)
+mix a b =
+    is a <= 0 -> b
+    else -> mix(a - 1, b + 1) + mix(a - 2, b)
+print(mix(14, 3))
+print(range(20).map(fib(_)).sum())

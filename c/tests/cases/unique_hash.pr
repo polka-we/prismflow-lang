@@ -1,0 +1,2 @@
+print([1, 2, 1.0, 2.5, 2.5, "a", "a", true, true, none, none, 3, [1], [1], 0.1d, 1].unique().to_list())
+print(["b", "a", "b"].unique().to_list(), range(10).map(_ % 3).unique().to_list())

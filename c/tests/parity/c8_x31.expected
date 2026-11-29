@@ -1,1 +1,2 @@
-SyntaxError (line 1): unexpected ">"
+RuntimeError (line 1): operator "=>" is not declared
+1 | print([0].expand(adj => 1))

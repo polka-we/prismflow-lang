@@ -1,0 +1,5 @@
+print("élan vital ÿ".upper(), "ÉLAN VITAL Ÿ".lower())
+print("Привет, Мир".upper(), "ПРИВЕТ, МИР".lower(), "ёлка".capitalize())
+print("straße".upper(), "ΣΑΣ ΑΣ".lower(), "ǆ".upper(), "Ǆ".lower())
+print("ὀδυσσεύς".upper(), "ԱԲԳ".lower(), "ａｂｃ".upper())
+print("ŉ".upper(), "ﬁ".upper(), "İ".lower().len())

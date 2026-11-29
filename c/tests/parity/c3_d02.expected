@@ -1,1 +1,3 @@
 SyntaxError (line 3): unexpected "->" after expression
+3 |         n < 0 -> -1
+  |               ^

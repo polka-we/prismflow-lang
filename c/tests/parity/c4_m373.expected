@@ -1,1 +1,2 @@
 RuntimeError (line 1): index must be int, got float
+1 | print([1,2][1.0])

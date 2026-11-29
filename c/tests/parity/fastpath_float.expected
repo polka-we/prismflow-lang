@@ -1,0 +1,10 @@
+3.75 0.26666666666666666 3.5 4.0 error("division by zero") error("division by zero")
+1.5 0.5 -0.5 0.0 error("division by zero")
+true true false true false
+5.0
+true
+25 1.0
+false true true
+RuntimeError (line 24): and requires bool on the left, got int
+24 | print((1 and true) ?? "x")
+   |          ^

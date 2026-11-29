@@ -1,0 +1,51 @@
+a := [false] * 5
+a[2] := true
+print(a, len(a), a[-1], a[2], a[9])
+b := [0] * 4
+b[1] := 7
+b[3] += 5
+b += 9
+print(b, b == [0, 7, 0, 5, 9], b.sum(), b.max())
+c := [1.5] * 3
+c[0] := 2.5
+c += 4
+print(c, c[0] + c[3])
+d := [0] * 3
+d[1] := "x"
+d += true
+print(d, d[1], len(d))
+e := [true] * 3
+e[0] := 1
+print(e)
+m := [[0] * 3] * 2
+m[0][1] := 5
+print(m)
+cp := b.copy()
+cp[0] := 100
+print(b[0], cp[0], b.dcopy() == b)
+l := range(5).to_list()
+l[0] := 10
+print(l, l.reverse(), l.sort(), 3 in l, 99 in l)
+s := [true] * 6
+range(2, 6):: i
+    s[i] := false
+print(s, s.count(_ == true))
+g := [0] * 5
+range(5):: i
+    g[i] := i * i
+print(g, g.map(_ + 1).to_list(), g.filter(_ > 3).to_list())
+total := 0
+range(3):: k
+    t := [0] * 3
+    t[k] := k + 1
+    total += t.sum()
+print(total)
+h := [1] * 3
+range(2):: k
+    h[0] := "s"
+    h += k
+print(h)
+p := [0] * 4
+q = p[1..3]
+print(q, p[..2], p[2..])
+print([] * 3, [0] * 0, ([0] * 2) + 1)

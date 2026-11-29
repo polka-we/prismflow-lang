@@ -1,1 +1,2 @@
 RuntimeError (line 3): "k" is a constant (declared with =)
+3 |     k := x

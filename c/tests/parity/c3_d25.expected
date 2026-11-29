@@ -1,1 +1,3 @@
-SyntaxError (line 1): unexpected character "?"
+SyntaxError (line 1): unexpected ":" after expression
+1 | f(n) = n < 1 ? 0 : n + f(n - 1)
+  |                  ^

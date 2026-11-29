@@ -1,0 +1,24 @@
+x := 7.5
+y := 2
+print(x / y, y / x, 7 / 2, 8 / 2, 1 / 0, 1.5 / 0)
+print(x % 2, -x % 2, x % -2, 5 % 2.5, 5.5 % 0)
+print(x == 7.5, 3 == 3.0, 3.0 != 3, y == 2.0, 0.5 != 0.5)
+f := 1.0
+f += 0.5
+f *= 4
+f -= 1
+print(f)
+g := 2.5
+g := 3.5
+g := true
+print(g)
+n := 100
+steps := 0
+range(60):: _i
+    is n == 1 -> stop
+    is n % 2 == 0 -> n := n / 2
+    else -> n := 3 * n + 1
+    steps += 1
+print(steps, n)
+print(true and false, false or true, 1 < 2 and 2 < 3)
+print((1 and true) ?? "x")

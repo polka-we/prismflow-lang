@@ -1,0 +1,3 @@
+SyntaxError (line 1): a parameter without a default value cannot follow one with a default value
+1 | f(a: 1, b) = a
+  | ^

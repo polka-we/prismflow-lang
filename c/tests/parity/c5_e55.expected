@@ -1,1 +1,2 @@
 RuntimeError (line 3): "b" is already declared as a constant
+3 | b = [9]

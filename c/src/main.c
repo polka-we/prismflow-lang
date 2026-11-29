@@ -8,6 +8,8 @@
 #ifdef __unix__
 #include <unistd.h>
 #include <pthread.h>
+static long g_mem = 0;   /* --mem MB: лимит памяти (по умолчанию 256) */
+static int g_jit = -1;   /* --jit N / --no-jit; -1 — как решит PRISM_JIT (по умолчанию выключен) */
 #endif
 
 static void out_cb(const char *t, size_t n, void *u) { (void)u; fwrite(t, 1, n, stdout); }
@@ -78,6 +80,8 @@ typedef struct Job { const char *src; const char *dir; int rc, depth; } Job;
 static void *run_job(void *arg) {
     Job *j = (Job *)arg;
     PrismVM *vm = prism_new();
+    if (g_jit >= 0) prism_set_jit(vm, g_jit);
+    if (g_mem > 0) prism_set_memory_limit(vm, (size_t)g_mem << 20);
     if (!vm) { fprintf(stderr, "cannot create VM\n"); j->rc = 2; return NULL; }
     if (j->depth > 0) prism_set_max_depth(vm, j->depth);
     if (getenv("PRISM_DEPTH")) prism_set_max_depth(vm, atoi(getenv("PRISM_DEPTH")));
@@ -97,13 +101,17 @@ int main(int argc, char **argv) {
     const char *src = NULL; char *owned = NULL;
     for (int i = 1; i < argc;) {   /* флаги доступа: --files DIR, --http */
         if (!strcmp(argv[i], "--files") && i + 1 < argc) { g_files = argv[i + 1]; memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--jit") && i + 1 < argc) { g_jit = atoi(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--mem") && i + 1 < argc) { g_mem = atol(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--no-closed")) { setenv("PRISM_CLOSED", "0", 1); memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--no-jit")) { g_jit = 0; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--http")) { g_http = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "-e")) break;
         else i++;
     }
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) { printf("Prismflow %s\n", prism_version()); return 0; }
     if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl)\n", prism_version());
+        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "-e")) src = argv[2];

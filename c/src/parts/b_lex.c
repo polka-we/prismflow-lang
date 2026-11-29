@@ -8,12 +8,18 @@ static void synerr(VM *vm, int line, const char *fmt, ...) {
 static void rt(VM *vm, int line, const char *fmt, ...) {
     char tmp[400]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof tmp, fmt, ap); va_end(ap);
     if (line <= 0) line = vm->curline;
+    vm->errcol = line == vm->rtline ? vm->rtcol : -1; vm->rtcol = -1;
     if (line > 0) fail(vm, line, "RuntimeError (line %d): %s", line, tmp);
     fail(vm, line, "RuntimeError: %s", tmp);
 }
 
+#define SETLN(vm, nd) ((vm)->curline = (nd)->line, (vm)->curcol = (nd)->col)
+#define SETST(vm, nd) ((vm)->curline = (nd)->line, (vm)->curcol = -1)
+#define rtc(vm, c, ln, ...) ((vm)->rtcol = (c), (vm)->rtline = (ln), rt((vm), (ln), __VA_ARGS__))
+#define rtn(vm, nd, ...) rtc(vm, (nd)->col, (nd)->line, __VA_ARGS__)
+
 /* ---------------------------------------------------------------- лексер */
-typedef enum { TK_EOF, TK_NL, TK_INT, TK_FLT, TK_STR, TK_ISTR, TK_ID, TK_KW, TK_OP } TK;
+typedef enum { TK_EOF, TK_NL, TK_INT, TK_FLT, TK_STR, TK_ISTR, TK_ID, TK_KW, TK_OP, TK_COP } TK;   /* TK_COP: пользовательский оператор (str = символ, i = 1 для составного `@=`) */
 
 typedef struct Tok {
     TK t;
@@ -62,6 +68,12 @@ static Tok mk_id(VM *vm, const char *name, int line) {
 static int is_idstart(unsigned char c) { return isalpha(c) || c == '_' || c >= 0x80; }
 static int is_idchar(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
 
+#define COP_CH "+-*/%<>=&|^~!?@$.:"
+static int cop_builtin(const char *s, int len) {
+    static const char *B[] = { "+", "-", "*", "/", "%", "<", ">", "=", "&", "|", "^", ".", ":", "..", ":=", "::", "->", "==", "!=", "<=", ">=", "**", "??", "+=", "-=", "*=", "/=", "?.", "<<", ">>", "...", NULL };
+    for (int k = 0; B[k]; k++) if ((int)strlen(B[k]) == len && !memcmp(B[k], s, (size_t)len)) return 1;
+    return 0;
+}
 static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
     int i = 0, line = line0, ls = 0;
     while (i < n) {
@@ -136,13 +148,24 @@ static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
             t.t = c == '`' ? TK_ISTR : TK_STR; t.str = sb_str(&sb);
             i = j; tv_push(vm, tv, t); continue;
         }
+        if (c == ';') { if (tv->n && tv->v[tv->n - 1].t != TK_NL) tv_push(vm, tv, mk_tok(TK_NL, NULL, line)); i++; continue; }   /* `;` = конец оператора, как перевод строки */
+        if (c && strchr(COP_CH, c)) {   /* пользовательский оператор: серия знаков, отделённая пробелами, не встроенная */
+            int j = i; while (j < n && src[j] && strchr(COP_CH, src[j])) j++;
+            int bo = i == 0 || isspace((unsigned char)src[i - 1]) || strchr("([{,", src[i - 1]), ao = j >= n || isspace((unsigned char)src[j]) || strchr(")]},", src[j]);
+            if (bo && ao && j - i < 12 && !cop_builtin(src + i, j - i)) {
+                int len = j - i, comp = 0;
+                if (len >= 2 && src[j - 1] == '=' && !cop_builtin(src + i, len - 1)) { comp = 1; len--; }
+                else if (len >= 2 && src[j - 1] == '=') comp = 0;
+                t.t = TK_COP; t.str = intern(vm, src + i, len); t.i = comp; i = j; tv_push(vm, tv, t); continue;
+            }
+        }
         t.t = TK_OP;
         if (i + 2 < n && src[i] == '.' && src[i + 1] == '.' && src[i + 2] == '.') { memcpy(t.o, "...", 3); i += 3; tv_push(vm, tv, t); continue; }
         static const char *OPS2[] = { "..", ":=", "::", "->", "==", "!=", "<=", ">=", "**", "??", "+=", "-=", "*=", "/=", "?.", "<<", ">>", NULL };
         int done = 0;
         for (int k = 0; OPS2[k]; k++) if (i + 1 < n && src[i] == OPS2[k][0] && src[i + 1] == OPS2[k][1]) { memcpy(t.o, OPS2[k], 2); i += 2; done = 1; break; }
         if (!done) {
-            if (c && strchr("+-*/%<>=()[]{},.:@&|^", c)) { t.o[0] = c; i++; }
+            if (c && strchr("+-*/%<>=()[]{},.:@&|^~!?$", c)) { t.o[0] = c; i++; }
             else synerr(vm, line, "unexpected character \"%c\"", c);
         }
         if (t.o[0] == ':' && t.o[1] == 0 && i < n && src[i] == '(' && i >= 2 && !isspace((unsigned char)src[i - 2])) t.adj = 1; /* f:(…) без пробела */
@@ -156,6 +179,7 @@ static int is_assign_op(const Tok *t) {
     if (t->t != TK_OP) return 0;
     return !strcmp(t->o, "=") || !strcmp(t->o, ":=") || !strcmp(t->o, "+=") || !strcmp(t->o, "-=") || !strcmp(t->o, "*=") || !strcmp(t->o, "/=");
 }
+static int is_assign_tok(const Tok *t) { return is_assign_op(t) || (t->t == TK_COP && t->i); }
 static int is_open(const Tok *t) { return t->t == TK_OP && t->o[1] == 0 && (t->o[0] == '(' || t->o[0] == '[' || t->o[0] == '{'); }
 static int is_close(const Tok *t) { return t->t == TK_OP && t->o[1] == 0 && (t->o[0] == ')' || t->o[0] == ']' || t->o[0] == '}'); }
 static int ends_expr(const Tok *t) {
@@ -243,7 +267,7 @@ static void bracket_pass(VM *vm, TokVec *tv) {
 static int is_low(const Tok *t) { return t->t == TK_ID && (id_is(t, "where") || id_is(t, "select")); }
 static int prev_blocks_dot(const Tok *pv) { /* перед .имя / ["имя"] нет выражения */
     if (!pv) return 1;
-    if (pv->t == TK_OP && !is_close(pv)) return 1;
+    if ((pv->t == TK_OP && !is_close(pv)) || pv->t == TK_COP) return 1;
     if (pv->t == TK_KW && (kw_is(pv, "and") || kw_is(pv, "or") || kw_is(pv, "not") || kw_is(pv, "is") || kw_is(pv, "in"))) return 1;
     return 0;
 }
@@ -265,7 +289,7 @@ static void where_pass(VM *vm, TokVec *tv) {
                 if (is_low(nx) || op_is(nx, ".") || op_is(nx, "::")) { s = k + 1; continue; }
                 s = k + 1; break;
             }
-            if (x->t == TK_OP && (is_assign_op(x) || !strcmp(x->o, "->") || !strcmp(x->o, ","))) { s = k + 1; break; }
+            if ((x->t == TK_OP && is_assign_op(x)) || (x->t == TK_COP && x->i) || (x->t == TK_OP && ( !strcmp(x->o, "->") || !strcmp(x->o, ",")))) { s = k + 1; break; }
             if (x->t == TK_KW && (kw_is(x, "return") || kw_is(x, "else") || kw_is(x, "is"))) { s = k + 1; break; }
             s = k;
         }

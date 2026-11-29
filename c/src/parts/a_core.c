@@ -40,7 +40,7 @@ typedef struct Stream Stream;
 typedef struct Clause Clause;
 typedef struct Task Task;
 
-struct Str { int len; unsigned ep; char *s; };   /* s — байты (обычно сразу за заголовком; у строк, растущих через +=, общий буфер). За s[len] может быть не 0 — для C-функций см. cz() */   /* ep — «эпоха» имени: растёт при каждом новом определении переменной с этим именем (кэш поиска) */
+struct Str { int len; unsigned ep; char *s; int asc; };   /* asc: 0 — не проверялась, 1 — только ASCII (индекс = байт), 2 — есть многобайтные */   /* s — байты (обычно сразу за заголовком; у строк, растущих через +=, общий буфер). За s[len] может быть не 0 — для C-функций см. cz() */   /* ep — «эпоха» имени: растёт при каждом новом определении переменной с этим именем (кэш поиска) */
 
 typedef struct TypeDef TypeDef;
 typedef enum { T_NONE, T_BOOL, T_INT, T_FLT, T_STR, T_ARR, T_OBJ, T_FN, T_NAT, T_ERR, T_TYPE, T_STREAM, T_BIG, T_TASK, T_DEC } VT;
@@ -51,9 +51,10 @@ typedef struct Value {
     union { int b; int64_t i; double f; Str *s; Arr *a; Obj *o; Fn *fn; int nat; TypeDef *td; Stream *sm; Big *big; Task *task; Dec *dec; } u;
 } Value;
 
-struct Arr { int n, cap; Value *v; };
-struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; };
-struct Fn { Clause *cl; int ncl; int multi; Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; };
+struct Arr { int n, cap; Value *g; void *raw; int kind; };
+struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
+struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: первая клауза + служебные клаузы параметров по умолчанию; вызов точного числа аргументов идёт как у одноклаузной */
+    Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; };
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
@@ -77,11 +78,11 @@ struct VM {
     int ntasks, captasks, nall, capall;
     double t0;
     char err[480];
-    int errline;
+    int errline, errcol; const char *msrc;
     int depth;
     PrismWriteFn out; void *outud;
     PrismReadFn in; void *inud;
-    Intern **tab;
+    Intern **tab; unsigned tabmask, tabn;   /* таблица интернирования растёт: цепочки короткие и при сотнях тысяч ключей */
     int wid, own, nthreads;
     int iter, iter_seq, nmk, norewind, poison; Mark mk[8];
     struct { char *end, *lim; } sbuf[4]; int sbi;   /* буферы дозаписи строк: конец занятой части и предел */
@@ -90,9 +91,10 @@ struct VM {
     char *froot; PrismHttpFn http; void *httpud;   /* file/http: корень файлов и обработчик HTTP от хоста (NULL — выключено) */
     int loopcall; Value retv;   /* ctl==3: return из ветки is/else — выходит из ближайшей функции */
     int ctl;   /* 1 — next, 2 — stop: ждёт обработки в ближайшем цикле :: или в select/where/… */
+    int jit;   /* JIT: -1 — спросить у PRISM_JIT, 0 — выключен, 1 — исполнитель на C, 2 — машинный код */
     int prec;   /* precision(n): 0 — float это double, n > 0 — десятичные дробные числа с n знаками */
     Str *s_empty;
-    int curline;
+    int curline, curcol, rtcol, rtline;
     Env *freeenv;
     size_t maxrange;
 };
@@ -138,7 +140,7 @@ static void arena_free(VM *vm) {
 /* ---------------------------------------------------------------- строки */
 static Str *mkstr(VM *vm, const char *s, int len) {
     Str *r = (Str *)amalloc_nz(vm, sizeof(Str) + (size_t)len + 1);
-    r->len = len; r->ep = 0; r->s = (char *)(r + 1);
+    r->len = len; r->ep = 0; r->asc = 0; r->s = (char *)(r + 1);
     if (len) memcpy(r->s, s, (size_t)len);
     r->s[len] = 0;
     return r;
@@ -175,23 +177,42 @@ static Str *intern(VM *vm, const char *s, int len) {
     return intern_locked(vm, s, len);
 }
 static Str *intern_locked(VM *vm, const char *s, int len) {
-    unsigned h = hash_bytes(s, len) & 255u;
+    unsigned h = hash_bytes(s, len) & vm->tabmask;
     for (Intern *e = vm->tab[h]; e; e = e->next)
         if (e->s->len == len && memcmp(e->s->s, s, (size_t)len) == 0) return e->s;
     if (vm->nmk) esc_all(vm);
     Intern *e = (Intern *)amalloc(vm, sizeof(Intern));
     e->s = mkstr(vm, s, len); e->next = vm->tab[h]; vm->tab[h] = e;
+    if (++vm->tabn > vm->tabmask + 1u) {   /* загрузка > 1: вдвое больше корзин */
+        unsigned nm = vm->tabmask * 2u + 1u;
+        Intern **nt = (Intern **)calloc((size_t)nm + 1, sizeof(Intern *));
+        if (nt) {
+            for (unsigned b = 0; b <= vm->tabmask; b++) for (Intern *q = vm->tab[b], *nx; q; q = nx) { nx = q->next; unsigned j = hash_bytes(q->s->s, q->s->len) & nm; q->next = nt[j]; nt[j] = q; }
+            free(vm->tab); vm->tab = nt; vm->tabmask = nm;
+        }
+    }
     return e->s;
 }
 static int str_eq(const Str *a, const Str *b) { return a == b || (a->len == b->len && memcmp(a->s, b->s, (size_t)a->len) == 0); }
 
 /* UTF-8 */
+static int str_ascii(Str *s) {   /* ленивая проверка «только ASCII»: тогда индекс символа = индекс байта, и s[i], len(s) за O(1) */
+    int a = s->asc;
+    if (!a) {
+        const unsigned char *p = (const unsigned char *)s->s; int n = s->len, i = 0, bad = 0;
+        for (; i + 8 <= n; i += 8) { uint64_t w; memcpy(&w, p + i, 8); if (w & 0x8080808080808080ULL) { bad = 1; break; } }
+        for (; !bad && i < n; i++) if (p[i] & 0x80) bad = 1;
+        a = bad ? 2 : 1; s->asc = a;
+    }
+    return a == 1;
+}
 static int u8_len(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
 static int u8_count(const char *s, int len) {
     int n = 0;
     for (int i = 0; i < len; i += u8_len((unsigned char)s[i])) n++;
     return n;
 }
+static int str_nchars(Str *s) { return str_ascii(s) ? s->len : u8_count(s->s, s->len); }
 /* смещение в байтах начала символа с номером k (k может быть = число символов) */
 static int u8_off(const char *s, int len, int k) {
     int i = 0;
@@ -211,18 +232,6 @@ static int u8_enc(uint32_t c, char *o) {
     if (c < 0x800) { o[0] = (char)(0xC0 | (c >> 6)); o[1] = (char)(0x80 | (c & 0x3F)); return 2; }
     if (c < 0x10000) { o[0] = (char)(0xE0 | (c >> 12)); o[1] = (char)(0x80 | ((c >> 6) & 0x3F)); o[2] = (char)(0x80 | (c & 0x3F)); return 3; }
     o[0] = (char)(0xF0 | (c >> 18)); o[1] = (char)(0x80 | ((c >> 12) & 0x3F)); o[2] = (char)(0x80 | ((c >> 6) & 0x3F)); o[3] = (char)(0x80 | (c & 0x3F)); return 4;
-}
-static uint32_t case_map(uint32_t c, int up) {
-    if (up) {
-        if (c >= 'a' && c <= 'z') return c - 32;
-        if (c >= 0x430 && c <= 0x44F) return c - 32;
-        if (c >= 0x450 && c <= 0x45F) return c - 80;
-    } else {
-        if (c >= 'A' && c <= 'Z') return c + 32;
-        if (c >= 0x410 && c <= 0x42F) return c + 32;
-        if (c >= 0x400 && c <= 0x40F) return c + 80;
-    }
-    return c;
 }
 
 /* ---------------------------------------------------------------- построитель строк */
@@ -272,21 +281,109 @@ static void esc_var(VM *vm, int env_iter) { for (int d = 0; d < vm->nmk; d++) if
 static void esc_all(VM *vm) { for (int d = 0; d < vm->nmk; d++) vm->mk[d].esc = 1; }
 static inline int is_ptr_val(Value v) { return v.t != T_NONE && v.t != T_BOOL && v.t != T_INT && v.t != T_FLT && v.t != T_NAT; }
 
+/* Массив бывает обычным (kind 0: g — массив Value) или компактным: bool — байты, int — int64, float — double (raw).
+   Компактный массив разворачивается в обычный при первом же обращении через AV() или записи значения другого типа. */
+enum { AK_GEN, AK_BOOL, AK_INT, AK_FLT };
+static inline size_t ak_size(int k) { return k == AK_BOOL ? 1 : 8; }
+static inline Value arr_at(const Arr *a, int i) {
+    switch (a->kind) {
+        case AK_GEN: return a->g[i];
+        case AK_BOOL: return V_bool(((const uint8_t *)a->raw)[i]);
+        case AK_INT: return V_int(((const int64_t *)a->raw)[i]);
+        default: return V_flt(((const double *)a->raw)[i]);
+    }
+}
+static inline int ak_of(Value x) { return x.t == T_BOOL ? AK_BOOL : x.t == T_INT ? AK_INT : x.t == T_FLT ? AK_FLT : AK_GEN; }
+static inline void ak_store(Arr *a, int i, Value x) {
+    switch (a->kind) {
+        case AK_BOOL: ((uint8_t *)a->raw)[i] = (uint8_t)(x.u.b != 0); break;
+        case AK_INT: ((int64_t *)a->raw)[i] = x.u.i; break;
+        default: ((double *)a->raw)[i] = x.u.f; break;
+    }
+}
+static void arr_inflate(VM *vm, Arr *a) {   /* на месте: после этого kind == 0 */
+    if (!a->kind) return;
+    if (vm->nmk) esc_container(vm, a);   /* новый буфер живёт не дольше текущей итерации, а массив мог появиться раньше */
+    Value *g = (Value *)amalloc_nz(vm, sizeof(Value) * (size_t)a->cap);
+    for (int i = 0; i < a->n; i++) g[i] = arr_at(a, i);
+    a->g = g; a->kind = AK_GEN; a->raw = NULL;
+}
+/* обратное разворачиванию: обычный массив из одних bool / int / float становится компактным (результат .map(...), .to_list(), range(...) и т.п.).
+   Нужен JIT: он читает и пишет только компактные массивы. Возвращает 1, если массив компактный. */
+static int arr_try_compact(VM *vm, Arr *a) {
+    if (a->kind) return 1;
+    if (a->n <= 0 || vm->wid != 0) return 0;
+    int k = ak_of(a->g[0]); if (!k) return 0;
+    for (int i = 1; i < a->n; i++) if (ak_of(a->g[i]) != k) return 0;
+    if (vm->nmk) esc_container(vm, a);
+    void *raw = amalloc_nz(vm, ak_size(k) * (size_t)a->cap);
+    Value *g = a->g; a->kind = k; a->raw = raw;
+    for (int i = 0; i < a->n; i++) ak_store(a, i, g[i]);
+    return 1;
+}
+static Value *arr_infl(VM *vm, Arr *a) {   /* чтение/запись через указатель на Value */
+    if (vm->wid != 0) {   /* в потоке ::par общий массив не трогаем: отдаём копию для чтения */
+        Value *g = (Value *)amalloc_nz(vm, sizeof(Value) * (size_t)(a->n ? a->n : 1));
+        for (int i = 0; i < a->n; i++) g[i] = arr_at(a, i);
+        return g;
+    }
+    arr_inflate(vm, a);
+    return a->g;
+}
+#define AV(vm, a) ((a)->kind ? arr_infl((vm), (a)) : (a)->g)
 static Arr *arr_new(VM *vm, int cap) {
     Arr *a = (Arr *)amalloc(vm, sizeof(Arr));
     a->cap = cap < 4 ? 4 : cap;
-    a->v = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
+    a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
+    return a;
+}
+static Arr *arr_new_k(VM *vm, int n, int kind) {   /* компактный массив длины n, заполненный нулями (false / 0 / 0.0) */
+    if (vm->wid != 0) kind = AK_GEN;
+    Arr *a = (Arr *)amalloc(vm, sizeof(Arr));
+    a->cap = n < 4 ? 4 : n; a->n = 0; a->kind = kind;
+    if (kind) a->raw = amalloc(vm, ak_size(kind) * (size_t)a->cap); else a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
+    return a;
+}
+static inline void arr_set(VM *vm, Arr *a, int64_t i, Value x) {   /* a[i] = x для 0 <= i < n */
+    if (a->kind) {
+        if (ak_of(x) == a->kind) { ak_store(a, (int)i, x); return; }
+        arr_inflate(vm, a);
+    }
+    a->g[i] = x;
+}
+static Arr *arr_clone_compact(VM *vm, const Arr *s) {   /* копия компактного массива без разворачивания */
+    Arr *a = arr_new_k(vm, s->n, s->kind);
+    memcpy(a->raw, s->raw, ak_size(s->kind) * (size_t)s->n); a->n = s->n;
     return a;
 }
 static void arr_push(VM *vm, Arr *a, Value x) {
+    if (!a->kind && a->n == 0 && vm->wid == 0 && ak_of(x) != AK_GEN) {   /* пустой массив становится компактным по первому элементу: числа/булевы занимают 8 байт и доступны JIT */
+        int ck = ak_of(x), cc = a->cap > 0 ? a->cap : 4;
+        if (vm->nmk) esc_container(vm, a);
+        a->raw = amalloc_nz(vm, ak_size(ck) * (size_t)cc); a->kind = ck; a->cap = cc;
+    }
+    if (a->kind) {
+        if (ak_of(x) == a->kind && vm->wid == 0) {
+            if (vm->nmk && a->n == a->cap) esc_container(vm, a);
+            if (a->n == a->cap) {
+                int nc = a->cap * 2;
+                void *nr = amalloc_nz(vm, ak_size(a->kind) * (size_t)nc);
+                memcpy(nr, a->raw, ak_size(a->kind) * (size_t)a->n);
+                a->raw = nr; a->cap = nc;
+            }
+            ak_store(a, a->n++, x);
+            return;
+        }
+        arr_inflate(vm, a);
+    }
     if (vm->nmk && (a->n == a->cap || is_ptr_val(x))) esc_container(vm, a);
     if (a->n == a->cap) {
         int nc = a->cap * 2;
         Value *nv = (Value *)amalloc_nz(vm, sizeof(Value) * (size_t)nc);
-        memcpy(nv, a->v, sizeof(Value) * (size_t)a->n);
-        a->v = nv; a->cap = nc;
+        memcpy(nv, a->g, sizeof(Value) * (size_t)a->n);
+        a->g = nv; a->cap = nc;
     }
-    a->v[a->n++] = x;
+    a->g[a->n++] = x;
 }
 static Obj *obj_new(VM *vm) {
     Obj *o = (Obj *)amalloc(vm, sizeof(Obj));
@@ -325,6 +422,32 @@ static int key_index(const Str *k, unsigned long long *out) {
     if (v >= 4294967295ULL) return 0;
     *out = v; return 1;
 }
+typedef struct { unsigned long long key; int idx; } NormEnt;
+static int norm_cmp(const void *a, const void *b) {
+    const NormEnt *x = (const NormEnt *)a, *y = (const NormEnt *)b;
+    if (x->key != y->key) return x->key < y->key ? -1 : 1;
+    return x->idx - y->idx;
+}
+static void obj_norm(Obj *o) {   /* ключи-индексы (0, 1, 2…) первыми по возрастанию, остальные в порядке добавления; на месте */
+    if (!o->dirty) return;
+    o->dirty = 0;
+    int n = o->n, ni = 0; unsigned long long kv;
+    NormEnt *e = (NormEnt *)malloc(sizeof(NormEnt) * (size_t)(n ? n : 1));
+    Str **nk = (Str **)malloc(sizeof(Str *) * (size_t)(n ? n : 1)); Value *nv = (Value *)malloc(sizeof(Value) * (size_t)(n ? n : 1));
+    if (!e || !nk || !nv) { free(e); free(nk); free(nv); return; }
+    for (int i = 0; i < n; i++) if (key_index(o->k[i], &kv)) { e[ni].key = kv; e[ni].idx = i; ni++; }
+    qsort(e, (size_t)ni, sizeof(NormEnt), norm_cmp);
+    int w = 0;
+    for (int q = 0; q < ni; q++) { nk[w] = o->k[e[q].idx]; nv[w] = o->v[e[q].idx]; w++; }
+    for (int i = 0; i < n; i++) if (!key_index(o->k[i], &kv)) { nk[w] = o->k[i]; nv[w] = o->v[i]; w++; }
+    memcpy(o->k, nk, sizeof(Str *) * (size_t)n); memcpy(o->v, nv, sizeof(Value) * (size_t)n);
+    if (o->h) {
+        for (int i = 0; i < o->hcap; i++) o->h[i] = -1;
+        unsigned m = (unsigned)o->hcap - 1;
+        for (int i = 0; i < n; i++) { unsigned j = str_hash(o->k[i]) & m; while (o->h[j] >= 0) j = (j + 1) & m; o->h[j] = i; }
+    }
+    free(e); free(nk); free(nv);
+}
 static void obj_set(VM *vm, Obj *o, Str *k, Value x) {
     int i = obj_find(o, k);
     if (vm->nmk && (i < 0 || is_ptr_val(x))) esc_container(vm, o);
@@ -337,19 +460,16 @@ static void obj_set(VM *vm, Obj *o, Str *k, Value x) {
         memcpy(nv, o->v, sizeof(Value) * (size_t)o->n);
         o->k = nk; o->v = nv; o->cap = nc;
     }
-    int pos = o->n; unsigned long long kv;
-    if (key_index(k, &kv)) {
-        unsigned long long ov; pos = 0;
-        if (o->n && key_index(o->k[o->n - 1], &ov) && ov < kv) pos = o->n;
-        else while (pos < o->n && key_index(o->k[pos], &ov) && ov < kv) pos++;
+    unsigned long long kv, ov;
+    if (!o->dirty && key_index(k, &kv)) {   /* ключи-индексы идут первыми по возрастанию: если новый не встаёт в конец — порядок наведём лениво */
+        if (o->n && !(key_index(o->k[o->n - 1], &ov) && ov < kv)) o->dirty = 1;
     }
-    for (int i = o->n; i > pos; i--) { o->k[i] = o->k[i - 1]; o->v[i] = o->v[i - 1]; }
-    o->k[pos] = k; o->v[pos] = x; o->n++;
-    if (pos != o->n - 1 || (o->h && o->n * 2 + 2 > o->hcap) || (!o->h && o->n >= 16)) obj_rehash(vm, o);
+    o->k[o->n] = k; o->v[o->n] = x; o->n++;
+    if ((o->h && o->n * 2 + 2 > o->hcap) || (!o->h && o->n >= 16)) obj_rehash(vm, o);
     else if (o->h) {
         unsigned m = (unsigned)o->hcap - 1, j = str_hash(k) & m;
         while (o->h[j] >= 0) j = (j + 1) & m;
-        o->h[j] = pos;
+        o->h[j] = o->n - 1;
     }
     (void)x;
 }
@@ -412,12 +532,13 @@ static void repr_to(SB *sb, Value v, int top) {
             break;
         case T_ARR:
             sb_c(sb, '[');
-            for (int i = 0; i < v.u.a->n; i++) { if (i) sb_cs(sb, ", "); repr_to(sb, v.u.a->v[i], 0); }
+            for (int i = 0; i < v.u.a->n; i++) { if (i) sb_cs(sb, ", "); repr_to(sb, arr_at(v.u.a, i), 0); }
             sb_c(sb, ']');
             break;
         case T_OBJ:
             if (v.u.o->type) sb_add(sb, v.u.o->type->name->s, v.u.o->type->name->len);
             sb_c(sb, '[');
+            obj_norm(v.u.o);
             if (v.u.o->n == 0) sb_c(sb, ':');
             for (int i = 0; i < v.u.o->n; i++) {
                 if (i) sb_cs(sb, ", ");
@@ -468,7 +589,7 @@ static int val_eq(Value a, Value b) {
         case T_ARR:
             if (a.u.a == b.u.a) return 1;
             if (a.u.a->n != b.u.a->n) return 0;
-            for (int i = 0; i < a.u.a->n; i++) if (!val_eq(a.u.a->v[i], b.u.a->v[i])) return 0;
+            for (int i = 0; i < a.u.a->n; i++) if (!val_eq(arr_at(a.u.a, i), arr_at(b.u.a, i))) return 0;
             return 1;
         case T_OBJ: {
             if (a.u.o == b.u.o) return 1;
@@ -491,8 +612,9 @@ static int val_eq(Value a, Value b) {
 
 static Value deep_copy(VM *vm, Value v) {
     if (v.t == T_ARR) {
+        if (v.u.a->kind && vm->wid == 0) return V_arr(arr_clone_compact(vm, v.u.a));
         Arr *a = arr_new(vm, v.u.a->n);
-        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, a, deep_copy(vm, v.u.a->v[i]));
+        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, a, deep_copy(vm, arr_at(v.u.a, i)));
         return V_arr(a);
     }
     if (v.t == T_OBJ) {
@@ -504,8 +626,9 @@ static Value deep_copy(VM *vm, Value v) {
 }
 static Value shallow_copy(VM *vm, Value v) {
     if (v.t == T_ARR) {
+        if (v.u.a->kind && vm->wid == 0) return V_arr(arr_clone_compact(vm, v.u.a));
         Arr *a = arr_new(vm, v.u.a->n);
-        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, a, v.u.a->v[i]);
+        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, a, arr_at(v.u.a, i));
         return V_arr(a);
     }
     if (v.t == T_OBJ) {

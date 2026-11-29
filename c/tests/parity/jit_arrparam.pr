@@ -1,0 +1,31 @@
+// массивы как параметры вызываемых функций, запись в них, вызовы-операторы, ord в цикле по строке
+swap a i j =
+    t = a[i]
+    a[i] := a[j]
+    a[j] := t
+setv a i v =
+    a[i] := v
+getv a i = a[i]
+bump a i =
+    a[i] += 1
+a := range(200).map(i -> (i * 37) % 101).to_list()
+range(400):: k
+    swap(a, k % 200, (k * 7) % 200)
+    bump(a, (k * 3) % 200)
+    setv(a, k % 200, getv(a, (k + 1) % 200) + 1)
+print(a[0], a[1], a[199], a.len())
+b := range(100).map(i -> i * 1.5).to_list()
+c := 0.0
+range(300):: k
+    c += getv(b, k % 100)
+print(c)
+s = "thequickbrownfox" * 20
+cnt := [0] * 26
+s:: ch
+    cnt[ord(ch) - 97] += 1
+print(cnt[0], cnt[14], cnt[25])
+u = "abcя" * 20
+cu := [0] * 128
+u:: ch
+    cu[ord(ch) % 128] += 1
+print(cu[97], cu[1103 % 128])

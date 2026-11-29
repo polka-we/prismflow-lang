@@ -1,1 +1,3 @@
-SyntaxError (line 1): expected "," or ")", got "="
+SyntaxError (line 1): unexpected token "fn"
+1 | fn(a, b = 2) = a + b
+  | ^

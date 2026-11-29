@@ -1,0 +1,14 @@
+[false, false, true, false, false] 5 false true none
+[0, 7, 0, 5, 9] true 21 9
+[2.5, 1.5, 1.5, 4] 6.5
+[0, "x", 0, true] x 4
+[1, true, true]
+[[0, 5, 0], [0, 0, 0]]
+0 100 true
+[10, 1, 2, 3, 4] [4, 3, 2, 1, 10] [1, 2, 3, 4, 10] true false
+[true, true, false, false, false, false] 2
+[0, 1, 4, 9, 16] [1, 2, 5, 10, 17] [4, 9, 16]
+6
+["s", 1, 1, 0, 1]
+[0, 0] [0, 0] [0, 0]
+[] [] [0, 0, 1]

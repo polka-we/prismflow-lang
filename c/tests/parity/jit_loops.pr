@@ -1,0 +1,38 @@
+s := 0
+range(100):: i
+    s += i * i % 7
+print(s)
+f := 0.0
+range(50):: i
+    f += i * 0.5 - 1.5
+print(f)
+big := 1
+range(80):: i
+    big *= 3
+print(big)
+cnt := 0
+range(100):: i
+    is i % 2 == 0 -> next
+    is i > 90 -> stop
+    cnt += 1
+print(cnt)
+a := [0] * 10
+range(40):: i
+    a[i % 10] += i
+print(a)
+flags := [true] * 50
+range(2, 50):: i
+    is flags[i] -> flags[(i * 2) % 50] := false
+print(flags.count(_ == false))
+d := 100
+q := 0.0
+range(60):: i
+    d := d - 3
+    q += 10 / (d + 1)
+print(d, q)
+oob := [0] * 5
+t := 0
+range(50):: i
+    oob[i] := i
+    t += 1
+print(oob, t)

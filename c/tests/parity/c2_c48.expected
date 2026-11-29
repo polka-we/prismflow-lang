@@ -1,1 +1,2 @@
 RuntimeError (line 4): cannot assign to a field or element with =
+4 |     cnt[w] = (cnt[w] ?? 0) + 1

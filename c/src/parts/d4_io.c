@@ -117,8 +117,8 @@ static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) 
         case T_FLT: if (v.u.f != v.u.f || v.u.f > 1.7976931348623157e308 || v.u.f < -1.7976931348623157e308) { snprintf(bad, badcap, "json_str: cannot encode inf/nan"); return 0; }
             { char b[64]; fmt_float(v.u.f, b, sizeof b); sb_cs(sb, b); } return 1;
         case T_STR: js_str(sb, v.u.s->s, v.u.s->len); return 1;
-        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); if (!js_val(vm, sb, v.u.a->v[i], depth + 1, bad, badcap)) return 0; } sb_c(sb, ']'); return 1;
-        case T_OBJ: sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (!js_val(vm, sb, v.u.o->v[i], depth + 1, bad, badcap)) return 0; } sb_c(sb, '}'); return 1;
+        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); if (!js_val(vm, sb, arr_at(v.u.a, i), depth + 1, bad, badcap)) return 0; } sb_c(sb, ']'); return 1;
+        case T_OBJ: obj_norm(v.u.o); sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (!js_val(vm, sb, v.u.o->v[i], depth + 1, bad, badcap)) return 0; } sb_c(sb, '}'); return 1;
         default: snprintf(bad, badcap, "json_str: cannot encode %s", type_of(v)); return 0;
     }
 }
@@ -276,6 +276,7 @@ static Value nat_http_delete(VM *vm, Value *a, int n) {
 static Value nat_http_request(VM *vm, Value *a, int n) {   /* http.request([method:, url:, headers:, body:, timeout:]) */
     if (n != 1 || a[0].t != T_OBJ) rt(vm, 0, "http.request(options): options must be an object [method:, url:, headers:, body:, timeout:]");
     Obj *o = a[0].u.o; Str *method = S(vm, "GET"), *url = NULL, *body = NULL; Value hv = V_none(); int timeout = 30000;
+    obj_norm(o);
     for (int i = 0; i < o->n; i++) {
         const char *k = o->k[i]->s; Value v = o->v[i];
         if (!strcmp(k, "method") && v.t == T_STR) method = v.u.s;

@@ -1,0 +1,60 @@
+step n =
+    is n % 2 == 0 -> return div(n, 2)
+    else -> return 3 * n + 1
+len_of n =
+    c := 0
+    x := n
+    range(300)::_ ->
+        is x == 1 -> stop
+        else ->
+            x := step(x)
+            c += 1
+    return c
+best := 0
+bi := 0
+range(1, 20000)::i ->
+    l := len_of(i)
+    is l > best ->
+        best := l
+        bi := i
+    else -> none
+print(bi, best)
+first_div n k =
+    range(2, n)::d ->
+        is d * d > n -> return 0
+        else -> none
+        is n % d == 0 -> return d
+        else -> none
+    return 0
+t := 0
+range(2, 3000)::i -> t += first_div(i, 0)
+print(t)
+sum_odd m =
+    s := 0
+    range(m)::q ->
+        is q % 2 == 0 -> next
+        else -> none
+        s += q
+    return s
+u := 0
+range(300)::i -> u += sum_odd(i) - sum_odd(div(i, 2))
+print(u)
+tri m =
+    s := 0
+    range(m)::a ->
+        range(a)::b ->
+            is b > 7 -> stop
+            else -> none
+            s += a * b
+    return s
+v := 0
+range(200)::i -> v += tri(i % 40)
+print(v)
+inner_ret n =
+    range(100)::z ->
+        is z * z >= n -> return z
+        else -> none
+    return -1
+w := 0
+range(15000)::i -> w += inner_ret(i)
+print(w)

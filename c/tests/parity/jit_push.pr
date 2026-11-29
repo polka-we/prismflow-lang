@@ -1,0 +1,45 @@
+q := [0]
+f := [0.5]
+b := [true]
+range(5000)::i ->
+    q += i * 2
+    f += i * 0.5
+    b += i % 3 == 0
+print(len(q), q[4000], f[4999], b[3], len(b), len(f))
+
+head := 0
+s := 0
+range(3000)::i ->
+    is head < len(q) ->
+        s += q[head]
+        head += 1
+        is i % 2 == 0 -> q += s % 1000
+        else -> none
+    else -> none
+print(len(q), s, head, q[len(q) - 1])
+
+dirs := [0]
+range(50)::i ->
+    range(3)::j -> dirs += i * 3 + j
+print(len(dirs), dirs.sum())
+
+big := [1]
+range(2000)::i ->
+    is i == 1500 -> big += 4611686018427387904 * 4
+    else -> big += i
+print(len(big), big[1500], big[1501])
+
+mixed := [1]
+range(100)::i ->
+    is i == 50 -> mixed += 2.5
+    else -> mixed += i
+print(len(mixed), mixed[50], mixed[51], mixed[100])
+
+z := [0]
+z2 := z
+range(1000)::i -> z += i
+print(len(z), len(z2), z == z2)
+
+e := []
+range(4000)::i -> e += i % 7
+print(len(e), e.sum(), e[3999])

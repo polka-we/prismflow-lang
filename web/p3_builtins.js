@@ -3,7 +3,7 @@ const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
 const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
-const STR_METHODS = ['chars', 'contains', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'json', 'last', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'starts_with', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
+const STR_METHODS = ['capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
 const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'insert']);
@@ -61,7 +61,7 @@ Object.assign(Interp.prototype, {
         return Number.isFinite(x) ? Math.sign(x) * Math.floor(Math.abs(x) * p + 0.5) / p : x;
       }); }
     const mf = (name, f) => def(name, a => { if (a.length !== 1 || !isNum(a[0])) throw new PrismError(name + ': expected one number, got ' + (a.length === 1 ? typeOf(a[0]) : a.length + ' arguments')); return f(Number(a[0])); });
-    mf('sin', Math.sin); mf('cos', Math.cos); mf('tan', Math.tan); mf('atan', Math.atan); mf('exp', Math.exp); mf('log2', Math.log2); mf('log10', Math.log10);
+    mf('sin', Math.sin); mf('cos', Math.cos); mf('tan', Math.tan); mf('atan', Math.atan); mf('asin', Math.asin); mf('acos', Math.acos); mf('exp', Math.exp); mf('log2', Math.log2); mf('log10', Math.log10);
     def('log', a => { if (!a.length || a.length > 2 || !a.every(isNum)) throw new PrismError('log(x) or log(x, base) requires numbers'); return a.length === 1 ? Math.log(Number(a[0])) : Math.log(Number(a[0])) / Math.log(Number(a[1])); });
     def('atan2', a => { if (a.length !== 2 || !a.every(isNum)) throw new PrismError('atan2(y, x) requires two numbers'); return Math.atan2(Number(a[0]), Number(a[1])); });
     g.vars.set('pi', { v: Math.PI, mut: false });
@@ -374,6 +374,7 @@ Object.assign(Interp.prototype, {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
+      const u = this.ufcs(o, name, n, env); if (u) return u;
       throw this.err('function has only .from(value)', n);
     }
     if (o instanceof Stream) return this.iterMember(o, name, false, n, env) || (!ARR_ONLY.has(name) && this.ufcs(o, name, n, env)) || this.arrMember(Array.from(o), name, n, env, true);
@@ -568,6 +569,21 @@ Object.assign(Interp.prototype, {
         const k = Number(a[0]) - sLen(s); if (k <= 0) return s;
         return name === 'pad_left' ? c.repeat(k) + s : s + c.repeat(k);
       });
+      case 'count': return nat(name, a => { if (a.length !== 1) throw this.err('.count takes 1 argument', n); const x = str(a[0]); if (!x) throw this.err('count(sub): sub must not be empty', n); return BigInt(s.split(x).length - 1); });
+      case 'last_index_of': return nat(name, a => { const i = s.lastIndexOf(str(a[0])); return i < 0 ? null : BigInt(sLen(s.slice(0, i))); });
+      case 'split_once': return nat(name, a => { const x = str(a[0]); if (!x) throw this.err('split_once(sep): sep must not be empty', n); const i = s.indexOf(x); return i < 0 ? null : [s.slice(0, i), s.slice(i + x.length)]; });
+      case 'is_digit': return nat(name, () => /^[0-9]+$/.test(s));
+      case 'is_alpha': return nat(name, () => /^[A-Za-z]+$/.test(s));
+      case 'capitalize': return nat(name, () => { const cs = Array.from(s); return cs.length ? cs[0].toUpperCase() + cs.slice(1).join('').toLowerCase() : s; });
+      case 'center': return nat(name, a => {
+        if (typeof a[0] !== 'bigint') throw this.err('center(n, c): n must be int', n);
+        const c = a.length > 1 ? a[1] : ' ';
+        if (typeof c !== 'string' || sLen(c) !== 1) throw this.err('center(n, c): c must be a one-character string', n);
+        const k = Number(a[0]) - sLen(s); if (k <= 0) return s;
+        const lf = Math.floor(k / 2); return c.repeat(lf) + s + c.repeat(k - lf);
+      });
+      case 'strip_prefix': return nat(name, a => { const x = str(a[0]); return s.startsWith(x) ? s.slice(x.length) : s; });
+      case 'strip_suffix': return nat(name, a => { const x = str(a[0]); return x && s.endsWith(x) ? s.slice(0, s.length - x.length) : s; });
       case 'to_int': return nat(name, () => parseIntStr(s));
       case 'to_float': return nat(name, () => parseFloatStr(s));
       case 'to_number': return nat(name, () => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : parseFloatStr(s); }); // старое имя: int, если записано без точки
@@ -598,19 +614,33 @@ Object.assign(Interp.prototype, {
   }
 });
 
-function fmtError(e) {
+function addContext(msg, src, line, col) {
+  if (!line || line <= 0 || typeof src !== 'string' || msg.includes(' in module "') || msg.includes('in {')) return msg;
+  const lines = src.split('\n'); if (line > lines.length) return msg;
+  let ln = lines[line - 1]; if (ln.endsWith('\r')) ln = ln.slice(0, -1);
+  let chars = Array.from(ln.slice(0, 4000)); let cpos = -1;
+  if (col != null && col >= 0 && col <= ln.length) cpos = Array.from(ln.slice(0, col)).length;
+  const nc = chars.length; let a = 0, b = nc;
+  if (nc > 100) { const c0 = cpos >= 0 ? cpos : 0; a = Math.max(0, c0 - 40); b = a + 100; if (b > nc) { b = nc; a = b - 100; } }
+  const w = String(line).length;
+  let out = msg + '\n' + String(line).padStart(w) + ' | ' + (a > 0 ? '...' : '') + chars.slice(a, b).join('').replace(/\t/g, ' ') + (b < nc ? '...' : '');
+  if (cpos >= 0) out += '\n' + ' '.repeat(w) + ' | ' + ' '.repeat(cpos - a + (a > 0 ? 3 : 0)) + '^';
+  return out;
+}
+function fmtError(e, src) {
   let msg;
   if (e instanceof PrismError) {
     const head = e.kind === 'syntax' ? 'SyntaxError' : 'RuntimeError';
     msg = head + (e.file ? ' in module "' + e.file + '"' : '') + (e.line != null ? ' (line ' + e.line + ')' : '') + ': ' + e.message;
   } else if (e instanceof RangeError) msg = 'RecursionError: maximum recursion depth exceeded';
   else msg = 'InternalError: ' + (e && e.message);
+  if (e instanceof PrismError && !e.file) msg = addContext(msg, src, e.line, e.col);
   return msg;
 }
 function prismRun(opts) {
   const it = new Interp(opts);
   try { it.runMain(opts.source); return { ok: true }; }
   catch (e) {
-    if (e instanceof NeedInput) return { ok: false, needInput: true }; return { ok: false, error: fmtError(e), line: e instanceof PrismError && !e.file ? e.line : null }; }
+    if (e instanceof NeedInput) return { ok: false, needInput: true }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };

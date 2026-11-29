@@ -1,0 +1,9 @@
+N = 300
+x := 0.0
+range(N)::i ->
+    x += sin(i * 0.001) + cos(i * 0.002) + exp(i * 0.00001) + log(i + 1) + atan2(i * 1.0, 3) + log(i + 2, 2) + tan(i * 0.0001) + atan(i) + log2(i + 1) + log10(i + 1)
+print(x)
+y := 0.0
+range(N)::i ->
+    y += sqrt(i * 1.0) + sin(i * 0.001)
+print(y)

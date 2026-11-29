@@ -1,7 +1,7 @@
 'use strict';
 /* ===== Prism: общие классы, лексер, парсер ===== */
 class PrismError extends Error {
-  constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; }
+  constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; this.col = null; }
 }
 class LoopCtl extends PrismError { constructor(ctl, line) { super('next/stop must be inside a :: loop or a stream stage (select, where, ...)', line); this.ctl = ctl; } }
 /* «Did you mean»: как в Python — ближайшее по расстоянию Левенштейна имя, если оно достаточно близко */
@@ -38,9 +38,11 @@ class Task { constructor(gen) { this.gen = gen; this.done = false; this.value = 
 
 const KW = new Set(['fn', 'return', 'match', 'is', 'else', 'as', 'and', 'or', 'not', 'true', 'false', 'none', 'when', 'in', 'await', 'next', 'stop']);
 const OPS2 = ['..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>'];
-const OPS1 = '+-*/%<>=(){}[],.:@&|^';
+const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$';
+const COP_CH = '+-*/%<>=&|^~!?@$.:';
+const COP_BUILTIN = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '&', '|', '^', '.', ':', '..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>', '...']);
 
-function syntaxErr(msg, line) { return new PrismError(msg, line, 'syntax'); }
+function syntaxErr(msg, line, col) { const e = new PrismError(msg, line, 'syntax'); if (col != null) e.col = col; return e; }
 
 function lex(src) {
   const toks = []; let i = 0, line = 1, ls = 0; const n = src.length;
@@ -109,6 +111,16 @@ function lex(src) {
       }
       push('str', s); i = j; continue;
     }
+    if (c === ';') { if (toks.length && toks[toks.length - 1].t !== 'nl') push('nl'); i++; continue; }   /* `;` = конец оператора */
+    if (COP_CH.includes(c)) {   /* пользовательский оператор: серия знаков между пробелами, не встроенная */
+      let j = i; while (j < n && COP_CH.includes(src[j])) j++;
+      const run = src.slice(i, j);
+      if ((i === 0 || /[\s(\[{,]/.test(src[i - 1])) && (j >= n || /[\s)\]},]/.test(src[j])) && run.length < 12 && !COP_BUILTIN.has(run)) {
+        let sym = run, comp = false;
+        if (run.length >= 2 && run.endsWith('=') && !COP_BUILTIN.has(run.slice(0, -1))) { sym = run.slice(0, -1); comp = true; }
+        push('cop', sym); toks[toks.length - 1].comp = comp; i = j; continue;
+      }
+    }
     if (src.startsWith('...', i)) { push('op', '...'); i += 3; continue; }
     const two = src.substr(i, 2);
     if (OPS2.includes(two)) { push('op', two); i += 2; continue; }
@@ -137,8 +149,8 @@ class Parser {
   isKw(v, k) { const t = this.peek(k); return t.t === 'kw' && t.v === v; }
   skipNl() { while (this.peek().t === 'nl') this.pos++; }
   nlCount() { let k = 0; while (this.peek(k).t === 'nl') k++; return k; }
-  desc(t) { return t.t === 'eof' ? 'end of file' : t.t === 'nl' ? 'end of line' : '"' + (t.t === 'str' ? '"' + t.v + '"' : t.v) + '"'; }
-  fail(msg, t) { throw syntaxErr(msg, (t || this.peek()).line); }
+  desc(t) { return t.t === 'cop' ? '"' + t.v + (t.comp ? '=' : '') + '"' : t.t === 'eof' ? 'end of file' : t.t === 'nl' ? 'end of line' : '"' + (t.t === 'str' ? '"' + t.v + '"' : t.v) + '"'; }
+  fail(msg, t) { const k = t || this.peek(); throw syntaxErr(msg, k.line, k.t === 'eof' ? null : k.col); }
   expectOp(v) {
     if (!this.isOp(v)) {
       // { и } создаёт сам отступ: пользователь их не пишет, поэтому в сообщении про них не говорим
@@ -241,7 +253,7 @@ class Parser {
     while (!this.isOp('}')) {
       const f = this.peek(); if (f.t !== 'id') this.fail('type: expected field name, got ' + this.desc(f));
       this.next(); let def = null;
-      if (this.isOp('=')) { this.next(); this.skipNl(); def = this.withArrows(() => this.parseExpr()); }
+      if (this.isOp('=') || this.isOp(':')) { this.next(); this.skipNl(); def = this.withArrows(() => this.parseExpr()); }
       fields.push({ name: f.v, def });
       let sep = false;
       while (this.isOp(',') || this.peek().t === 'nl') { this.next(); sep = true; }
@@ -305,14 +317,39 @@ class Parser {
   }
   parseHead(mode) {
     const t = this.next(), params = [];
+    this.hdefs = null;
     if (mode === 'paren') {
       this.next(); this.skipNl();
+      const defs = [];
       while (!this.isOp(')')) {
-        params.push(this.headParam(true)); this.skipNl();
+        params.push(this.headParam(true));
+        if (this.isOp(':')) { this.next(); this.skipNl(); defs[params.length - 1] = this.parseExpr(); } else defs[params.length - 1] = null;
+        if (defs[params.length - 1]) this.hdefs = defs;
+        this.skipNl();
         if (this.isOp(',')) { this.next(); this.skipNl(); } else if (!this.isOp(')')) this.fail('expected "," or ")", got ' + this.desc(this.peek()));
       }
       this.expectOp(')');
     } else while (!this.isOp('=') && !this.isOp('{')) params.push(this.headParam(false));
+    return this.headTail(t.v, t.line, params, mode);
+  }
+  patName(p) { return p.k === 'id' ? p.name : (p.k === 'typed' && p.pat && p.pat.k === 'id') ? p.pat.name : null; }
+  applyDefaults(clause, name, line, defs) {   /* f(a, b: 2): служебные клаузы для вызова с меньшим числом аргументов */
+    const np = clause.params.length; let first = -1;
+    for (let i = 0; i < np; i++) { if (defs[i]) { if (first < 0) first = i; } else if (first >= 0) this.fail('a parameter without a default value cannot follow one with a default value'); }
+    for (let i = 0; i < first; i++) if (!this.patName(clause.params[i])) this.fail('parameters before one with a default value must be plain names');
+    clause.defs = defs;
+    const out = [clause];
+    for (let k = np - 1; k >= first; k--) {
+      const args = [];
+      for (let i = 0; i < k; i++) args.push({ type: 'Ident', name: this.patName(clause.params[i]), line });
+      args.push(defs[k]);
+      out.push({ params: clause.params.slice(0, k), body: { type: 'Call', callee: { type: 'Ident', name, line }, args, line }, isBlock: false, synth: true });
+    }
+    return out;
+  }
+  headTail(name, line, params, mode) {
+    const t = { v: name, line };
+    const hd = this.hdefs; this.hdefs = null;
     let body, isBlock;
     if (this.isOp('{')) {
       const zero = mode === 'bare' && !params.length; /* «имя =» с телом на следующих строках */
@@ -328,7 +365,8 @@ class Parser {
       if (col.length) body = this.mkLambda(col, body, false, body.line);
       isBlock = false;
     }
-    return { type: 'FnDecl', name: t.v, head: true, clauses: [{ params, body, isBlock }], line: t.line };
+    const cl0 = { params, body, isBlock };
+    return { type: 'FnDecl', name: t.v, head: true, clauses: hd ? this.applyDefaults(cl0, t.v, t.line, hd) : [cl0], line: t.line };
   }
   /* параметры лямбды из «дырок»: _ (=_1), _1, _2..., затем старые @имена */
   mkLambda(col, body, isBlock, line) {
@@ -342,16 +380,39 @@ class Parser {
     return { type: 'Lambda', params, body, isBlock, line };
   }
 
+  /* ---- пользовательские операторы ---- */
+  copPrec(t) {
+    switch (t.v[0]) { case '*': case '/': case '%': return 10; case '+': case '-': return 9; case '<': case '>': return 8; case '&': return 7; case '^': return 6; case '|': return 5; case '=': case '!': return 4; default: return 12; }
+  }
+  copName(t, prefix) { return (prefix === 1 || prefix === true ? 'prefix ' : prefix === 2 ? 'postfix ' : '') + t.v; }
+  mkOpCall(name, line, a, b) { return { type: 'Call', callee: { type: 'Ident', name, line }, args: b ? [a, b] : [a], line }; }
+  headParamEnd(k) {
+    const t = this.peek(k);
+    if (t.t === 'id' || t.t === 'num' || t.t === 'str' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none'))) return k + 1;
+    if (t.t === 'op' && (t.v === '[' || t.v === '{')) { const c = this.findClose(this.pos + k); return c < 0 ? -1 : c - this.pos + 1; }
+    return -1;
+  }
+  opDeclMode() {
+    const t = this.peek();
+    if (t.t === 'cop' && !t.comp) { const e = this.headParamEnd(1); return e > 0 && this.isOp('=', e) ? 2 : 0; }
+    const e = this.headParamEnd(0); if (e < 0) return 0;
+    const o = this.peek(e); if (o.t !== 'cop' || o.comp) return 0;
+    if (this.isOp('=', e + 1) || this.isOp('{', e + 1)) return 3;   /* постфиксный: a ! = … */
+    const e2 = this.headParamEnd(e + 1); if (e2 < 0) return 0;
+    return (this.isOp('=', e2) || this.isOp('{', e2)) ? 1 : 0;
+  }
   parseStatement() {
     const t = this.peek();
     if (t.t === 'id' && t.v === 'type' && this.peek(1).t === 'id' && this.isOp('{', 2)) return this.parseTypeDecl();
+    { const om = this.opDeclMode();
+      if (om) {
+        const line = t.line; let name; const ps = [];
+        if (om === 3) { ps.push(this.headParam(false)); const o = this.next(); name = this.copName(o, 2); }
+        else if (om === 2) { const o = this.next(); name = this.copName(o, true); ps.push(this.headParam(false)); }
+        else { ps.push(this.headParam(false)); const o = this.next(); name = this.copName(o, false); ps.push(this.headParam(false)); }
+        return this.headTail(name, line, ps, 'op');
+      } }
     { const hm = this.headMode(); if (hm) return this.parseHead(hm); }
-    if (t.t === 'kw' && t.v === 'fn' && this.peek(1).t === 'id') {
-      this.next(); const name = this.next().v; this.expectOp('(');
-      const params = this.parseParamList(')');
-      const fb = this.parseFnBody();
-      return { type: 'FnDecl', name, params, body: fb.body, isBlock: fb.isBlock, line: t.line };
-    }
     if (t.t === 'kw' && t.v === 'return') {
       this.next(); const e = this.peek();
       const prop = (this.arm || 0) > 0;
@@ -377,8 +438,8 @@ class Parser {
     const line = this.peek().line;
     let left = this.parseUnary();
     const ak = this.nlCount(), at = this.peek(ak);
-    if (at.t === 'op' && ASSIGN_OPS.has(at.v) && (left.type === 'Ident' || left.type === 'Member' || left.type === 'Index')) {
-      this.pos += ak; const op = this.next().v; this.skipNl();
+    if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (left.type === 'Ident' || left.type === 'Member' || left.type === 'Index')) {
+      this.pos += ak; const optok = this.next(), op = optok.v; this.skipNl();
       let value;
       if (left.type === 'Ident' && (op === '=' || op === ':=')) { /* x = _ + 1: дырки в правой части делают функцию */
         const col = []; col.kind = "d"; this.slots.push(col);
@@ -387,6 +448,7 @@ class Parser {
         if (col.length && up && value.type === 'Ident' && /^_\d+$/.test(value.name)) { for (const nm of col) if (!up.includes(nm)) up.push(nm); } // k = _ : называет параметр охватывающей функции
         else if (col.length) value = this.mkLambda(col, value, false, value.line);
       } else value = this.parseExpr();
+      if (optok.t === 'cop') return { type: 'Assign', target: left, op: ':=', value: this.mkOpCall(this.copName(optok, false), line, left, value), line };
       return { type: 'Assign', target: left, op, value, line };
     }
     left = this.parseBinaryFrom(left, 0);
@@ -406,6 +468,18 @@ class Parser {
     for (;;) {
       const k = this.nlCount(), t = this.peek(k);
       let op = null;
+      if (t.t === 'cop' && !t.comp && k === 0) {   /* постфиксный оператор */
+        const nx = this.peek(1);
+        if (nx.t === 'nl' || nx.t === 'eof' || (nx.t === 'op' && ([')', ']', '}', ',', '->', '{'].includes(nx.v) || (nx.v !== '-' && BIN_PREC[nx.v] !== undefined))) || (nx.t === 'kw' && ['and', 'or', 'in'].includes(nx.v))) {
+          this.next(); left = this.mkOpCall(this.copName(t, 2), t.line, left, null); continue;
+        }
+      }
+      if (t.t === 'cop' && !t.comp) {
+        const pr = this.copPrec(t); if (k > 0 || pr < min) break;
+        this.pos += k; this.next(); this.skipNl();
+        const right = this.parseBinary(pr + 1);
+        left = this.mkOpCall(this.copName(t, false), t.line, left, right); continue;
+      }
       if (t.t === 'op' && BIN_PREC[t.v] !== undefined) op = t.v;
       else if (t.t === 'kw' && (t.v === 'and' || t.v === 'or' || t.v === 'in' || t.v === 'is')) op = t.v;
       if (op === null) break;
@@ -417,7 +491,7 @@ class Parser {
       if (CMP.has(op) && left.type === 'Bin' && CMP.has(left.op) && !left.paren) left = { type: 'Chain', terms: [left.left, left.right, right], ops: [left.op, op], line: t.line };
       else if (CMP.has(op) && left.type === 'Chain' && !left.paren) { left.terms.push(right); left.ops.push(op); }
       else {
-        const node = { type: 'Bin', op, left, right, line: t.line };
+        const node = { type: 'Bin', op, left, right, line: t.line, col: t.col };
         const lit = x => x.type === 'Num' && typeof x.v === 'bigint';
         if ((op === '+' || op === '-') && lit(right)) {
           // цепочка «x ± 1 ± 2 …» с целыми литералами считается одной операцией
@@ -434,18 +508,10 @@ class Parser {
   parseUnary() {
     const t = this.peek();
     if (t.t === 'kw' && t.v === 'is') return this.parseIsExpr(false);
-    if (t.t === 'op' && t.v === '-') { this.next(); this.skipNl(); return { type: 'Un', op: '-', arg: this.parseBinary(11), line: t.line }; }
+    if (t.t === 'op' && t.v === '-') { this.next(); this.skipNl(); return { type: 'Un', op: '-', arg: this.parseBinary(11), line: t.line, col: t.col }; }
+    if (t.t === 'cop' && !t.comp) { this.next(); this.skipNl(); const a = this.parseBinary(11); return this.mkOpCall(this.copName(t, true), t.line, a, null); }
     if (t.t === 'kw' && t.v === 'await') { this.next(); return { type: 'Await', arg: this.parseUnary(), line: t.line }; }
-    if (t.t === 'kw' && t.v === 'not') { this.next(); this.skipNl(); return { type: 'Un', op: 'not', arg: this.parseBinary(4), line: t.line }; }
-    if (t.t === 'op' && t.v === '@') {
-      this.next(); const n = this.peek();
-      if (n.t !== 'id') this.fail('expected parameter name after @');
-      this.next();
-      const slot = this.slots[this.slots.length - 1];
-      if (!slot) this.fail('@' + n.v + ' is only valid inside a method argument or a :: body', n);
-      if (!slot.includes(n.v)) slot.push(n.v);
-      return this.parsePostfix({ type: 'Ident', name: n.v, line: n.line });
-    }
+    if (t.t === 'kw' && t.v === 'not') { this.next(); this.skipNl(); return { type: 'Un', op: 'not', arg: this.parseBinary(4), line: t.line, col: t.col }; }
     return this.parsePostfix(this.parsePrimary());
   }
   parsePostfix(e, noRange, noForeach) {
@@ -453,11 +519,14 @@ class Parser {
       const t = this.peek();
       if (t.t === 'op') {
         if (t.v === '(') {
-          this.next();
+          this.next(); const names = [];
           const args = this.withArrows(() => {
             const a = []; this.skipNl();
             const isMethod = e.type === 'Member';
             while (!this.isOp(')')) {
+              { const t0 = this.peek(), t1 = this.peek(1), t2 = this.peek(2);
+                if (t0.t === 'id' && t1.t === 'op' && t1.v === ':' && !(t2.t === 'op' && t2.v === '(' && !t2.sp)) { this.next(); this.next(); this.skipNl(); names[a.length] = t0.v; }
+                else if (t0.t === 'op' && t0.v === '...') { this.next(); names[a.length] = '...'; } }
               if (isMethod) {
                 const col = []; col.kind = 'm'; this.slots.push(col); let x;
                 try { x = this.parseExpr(); } finally { this.slots.pop(); }
@@ -483,7 +552,9 @@ class Parser {
             return a;
           });
           this.expectOp(')');
-          e = { type: 'Call', callee: e, args, line: t.line }; continue;
+          { const cc = (e.col != null && e.col >= 0 && e.line === t.line) ? e.col : t.col;
+            e = names.length ? { type: 'NCall', callee: e, args, names: Array.from(names, x => x || null), line: t.line, col: cc } : { type: 'Call', callee: e, args, line: t.line, col: cc }; }
+          continue;
         }
         if (t.v === ':' && t.adj) {
           this.next(); this.next();
@@ -509,16 +580,16 @@ class Parser {
             return { a, slice, b };
           });
           this.expectOp(']');
-          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, line: t.line } : { type: 'Index', obj: e, index: r.a, line: t.line };
+          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
           continue;
         }
         if (t.v === '.') {
           this.next(); this.skipNl(); const name = this.expectId();
-          e = { type: 'Member', obj: e, name, line: t.line }; continue;
+          e = { type: 'Member', obj: e, name, line: t.line, col: t.col }; continue;
         }
         if (t.v === '?.') {
           this.next(); this.skipNl(); const name = this.expectId();
-          e = { type: 'Member', obj: e, name, opt: true, line: t.line }; continue;
+          e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col }; continue;
         }
         if (t.v === '::' && !noForeach) {
           this.next(); this.skipNl();
@@ -542,7 +613,7 @@ class Parser {
             fn = this.withArrows(() => this.parseBraceLambda());
           } else {
             const save = this.pos; const ptmp = []; ptmp.kind = 'm'; this.slots.push(ptmp); let probe; try { probe = this.parsePostfix(this.parsePrimary()); } finally { this.slots.pop(); } const at = this.peek();
-            if (at.t === 'op' && ASSIGN_OPS.has(at.v) && (probe.type === 'Ident' || probe.type === 'Member' || probe.type === 'Index')) {
+            if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (probe.type === 'Ident' || probe.type === 'Member' || probe.type === 'Index')) {
               /* xs:: total += _ — тело-присваивание в одну строку */
               this.pos = save;
               const col = []; col.kind = "m"; this.slots.push(col); let ex;
@@ -615,12 +686,6 @@ class Parser {
         return { type: 'Return', value: this.parseExpr(), prop: true, line: t.line };
       }
       if (t.v === 'next' || t.v === 'stop') { this.next(); return { type: 'Ctl', v: t.v === 'stop' ? 2 : 1, line: t.line }; }
-      if (t.v === 'fn') {
-        this.next(); this.expectOp('(');
-        const params = this.parseParamList(')');
-        const fb = this.parseFnBody();
-        return { type: 'Lambda', params, body: fb.body, isBlock: fb.isBlock, line: t.line };
-      }
       this.fail('unexpected token "' + t.v + '"');
     }
     if (t.t === 'id') {
@@ -649,7 +714,7 @@ class Parser {
         (slot.nodes || (slot.nodes = [])).push(nd);
         return nd;
       }
-      this.next(); return { type: 'Ident', name: t.v, line: t.line };
+      this.next(); return { type: 'Ident', name: t.v, line: t.line, col: t.col };
     }
     if (t.t === 'op') {
       if (t.v === '(') {

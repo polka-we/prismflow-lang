@@ -1,0 +1,64 @@
+// Функции внутри горячих циклов (подстановка в JIT): результат должен совпадать с интерпретатором
+sq x = x * x
+clamp v lo hi = is v < lo -> lo
+                else -> is v > hi -> hi
+                        else -> v
+poly x =
+    a = x * 3
+    b = a + 1
+    return b * x
+g x = is x % 2 == 0 -> x * 2
+      else -> 3 * x + 1
+inv x = 1.0 / x
+big x = x * 4611686018427387904
+lim = 7
+under x = x + lim
+rd i = ai[i % 4] + 1
+ai := [0] * 4
+s := 0
+t := 0.0
+range(3000):: i
+    s += sq(i % 7) + clamp(i, 10, 500) + poly(i % 5) + g(i) + abs(i - 1500) + min(i, 300) + max(i, 2900) + under(i)
+    t += abs(0.0 - i / 2) + min(i * 0.5, 3.5) + max(0.5, 1.5)
+    ai[i % 4] += rd(i) % 3
+print(s)
+print(t)
+print(ai)
+// деление на ноль внутри вызываемой функции: итерация уходит в интерпретатор и даёт ту же ошибку/результат
+z := 0.0
+range(100):: i
+    z += inv(i + 1)
+print(z)
+// переполнение в вызываемой функции
+r := 0
+range(100):: i
+    r += big(i) % 1000
+print(r)
+// вызываемая функция читает переменную, которую пишет цикл
+w := 1
+h x = x + w
+range(100):: i
+    w += 1
+    r := h(i)
+print(w, r)
+// имя функции перекрыто локальной переменной
+f1 x = x + 1
+u := 0
+range(100):: i
+    u += f1(i)
+print(u)
+f2 x = x * 2
+k := 0
+range(50):: i
+    f2 = 5
+    k += i
+print(k, f2)
+// встроенные abs/min/max на границах
+m := 0
+range(100):: i
+    m += abs(0 - i) + min(i, 50) + max(i, 50)
+print(m)
+q := 0.0
+range(100):: i
+    q += abs(0.0 - 0.0) + min(0.5, i) * 1.0
+print(q)

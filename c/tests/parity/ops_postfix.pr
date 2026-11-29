@@ -1,0 +1,12 @@
+fac 0 = 1
+fac n = n * fac(n - 1)
+a ! = fac(a)
+print(5 !)
+print(1 + 3 ! * 2)
+x := [3, 4].map(_ !)
+print(x, (2 !), [1, 2 !])
+a @ b = a * 10 + b
+n := 4
+n @= 2
+print(n)
+print(3 ! + 4 !)

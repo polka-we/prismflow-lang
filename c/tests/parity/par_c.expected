@@ -1,1 +1,2 @@
 RuntimeError (line 6): cannot assign to outer variable "y" inside ::par
+6 |     y := y + fib(20)

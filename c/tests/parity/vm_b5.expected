@@ -1,1 +1,2 @@
 RuntimeError (line 3): "y" is a constant (declared with =)
+3 |     y += 2

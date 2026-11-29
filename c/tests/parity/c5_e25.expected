@@ -1,1 +1,2 @@
 RuntimeError (line 2): cannot multiply error and int
+2 | print(n * 2)

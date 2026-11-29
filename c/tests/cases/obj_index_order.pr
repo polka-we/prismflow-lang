@@ -1,0 +1,13 @@
+o := [:]
+o["b"] := 1
+o["10"] := 2
+o["2"] := 3
+o["a"] := 4
+o["1"] := 5
+print(o, o.keys(), o.values())
+o["3"] := 6
+o::k, v -> print(k, v)
+print(o["10"], o["a"], len(o))
+p := o.copy()
+p["0"] := 9
+print(p.keys(), o.keys())

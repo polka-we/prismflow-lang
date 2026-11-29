@@ -1,1 +1,2 @@
 RuntimeError (line 2): cannot assign to a field or element with =
+2 | o.a = 2

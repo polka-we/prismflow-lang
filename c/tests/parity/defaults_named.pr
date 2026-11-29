@@ -1,0 +1,25 @@
+func(a, b: 2) = a + b
+print(func(2))
+print(func(2, 5))
+print(func(b: 3, 4))
+print(func(b: 3, a: 4))
+print(func(a: 1))
+obj = [a: 6, b: 7]
+print(func(...obj))
+print(func(...[1, 2]))
+g(x, y: x * 10, z: y + 1) = [x, y, z]
+print(g(1), g(1, 2), g(1, z: 0), g(2, y: 5))
+type P [x, y: 0]
+print(P(x: 3), P(y: 4, x: 1), P(7))
+h(n, sep: ", ") =
+    parts = range(n).map(str(_))
+    parts.join(sep)
+print(h(3), h(3, "-"), h(sep: "/", n: 4))
+scale(v, k: 2, off: 0) = v * k + off
+s := 0
+range(100000):: i -> s += scale(i) + scale(i, 3) + scale(i, off: 1)
+print(s)
+fib(n, a: 0, b: 1) =
+    is n == 0 -> a
+    else -> fib(n - 1, b, a + b)
+print(fib(30))

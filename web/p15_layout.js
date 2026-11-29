@@ -82,7 +82,7 @@ function wherePass(src) {
       if (x.t === 'op' && OPEN.includes(x.v)) { if (d === 0) { s = k + 1; break; } d--; s = k; continue; }
       if (d > 0) { s = k; continue; }
       if (x.t === 'nl') { const nx = a[k + 1]; if (nx && (isLow(nx) || (nx.t === 'op' && (nx.v === '.' || nx.v === '::')))) { s = k + 1; continue; } s = k + 1; break; }
-      if (x.t === 'op' && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === ',')) { s = k + 1; break; }
+      if ((x.t === 'op' && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === ',')) || (x.t === 'cop' && x.comp)) { s = k + 1; break; }
       if (x.t === 'kw' && (x.v === 'return' || x.v === 'else' || x.v === 'is')) { s = k + 1; break; }
       s = k;
     }
@@ -102,10 +102,10 @@ function wherePass(src) {
     r.forEach((x, m) => {
       if (x.t === 'op' && x.v === '[' && r[m + 1] && r[m + 1].t === 'str' && r[m + 2] && r[m + 2].t === 'op' && r[m + 2].v === ']') { // ["имя"] = _["имя"]
         const pv = r[m - 1];
-        if (!pv || (pv.t === 'op' && !CLOSE.includes(pv.v)) || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
+        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
       } else if (x.t === 'op' && x.v === '.' && r[m + 1] && r[m + 1].t === 'id') {
         const pv = r[m - 1];
-        if (!pv || (pv.t === 'op' && !CLOSE.includes(pv.v)) || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
+        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
       }
       rr.push(x);
     });

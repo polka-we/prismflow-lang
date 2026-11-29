@@ -1,1 +1,3 @@
 SyntaxError (line 4): expected field name, got ".."
+4 | o2 = [..o, age: 21]
+  |       ^

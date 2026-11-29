@@ -174,10 +174,10 @@ static void wait_ms(VM *vm, double ms) {
 static Value await_value(VM *vm, Value v, int line) {
     if (vm->wid) rt(vm, line, "await and time.wait cannot be used inside ::par");
     if (v.t == T_ARR) {
-        int any = 0; for (int i = 0; i < v.u.a->n; i++) if (v.u.a->v[i].t == T_TASK) any = 1;
+        int any = 0; for (int i = 0; i < v.u.a->n; i++) if (arr_at(v.u.a, i).t == T_TASK) any = 1;
         if (!any) return v;
         Arr *r = arr_new(vm, v.u.a->n);
-        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, r, await_value(vm, v.u.a->v[i], line));
+        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, r, await_value(vm, arr_at(v.u.a, i), line));
         return V_arr(r);
     }
     if (v.t != T_TASK) return v;
@@ -309,7 +309,7 @@ static void par_work(ParW *w) {
                 sg->len = w->len - sg->off;
                 continue;
             }
-            Value x = c->items->v[i];
+            Value x = arr_at(c->items, i);
             if (c->op) { Value a[2]; a[0] = V_int(c->base + i); a[1] = x; call_fn(vm, c->f, a, 2, 1, c->line, NULL); }
             else { Value a[1]; a[0] = x; call_fn(vm, c->f, a, 1, 1, c->line, NULL); }
             if (vm->ctl) { int cc = vm->ctl; vm->ctl = 0; if (cc == 2) rt(vm, c->line, "stop cannot be used in ::par"); }

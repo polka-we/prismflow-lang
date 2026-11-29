@@ -1,0 +1,33 @@
+x := 12345
+range(3000000)::i -> x := (x * 1103515245 + 12345) % 2147483648
+print(x)
+f := 0
+g := 1
+range(60)::i ->
+    t := f + g
+    f := g
+    g := t
+print(f, g)
+a := 1
+b := 0
+range(5000000)::i ->
+    t := (a + b) % 1000000007
+    b := a % 1000000007
+    a := t
+print(a, b)
+y := 3
+range(1000)::i -> y := 2 * y - 1
+print(y)
+z := 1
+range(100)::i -> z := z * 2
+print(z)
+p := 5
+q := 7
+range(70000)::i ->
+    p := (3 * p - q + 11) % 1009
+    q := (p + 2 * q) % 1009
+print(p, q)
+w := 0
+range(100)::i ->
+    w := w + i
+print(w)

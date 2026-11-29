@@ -11,6 +11,13 @@ jobs:
         run: make -C c
       - name: C tests
         run: cd c && bash tests/run.sh
+      - name: C tests with JIT (native + IR)
+        run: |
+          cd c
+          PRISM_JIT=2 PRISM_JITMIN=1 bash tests/run.sh
+          PRISM_JIT=1 PRISM_JITMIN=1 bash tests/run.sh
+      - name: JIT fuzz (interpreter vs JIT)
+        run: cd c && bash tests/jit/fuzz.sh 1 60
       - name: C tests under ASan
         run: |
           cd c && gcc -std=c99 -g -fsanitize=address,undefined -Iinclude -o prism_asan src/prism.c src/main.c -lm -lpthread 2>/dev/null || echo "asan build skipped"

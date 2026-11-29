@@ -1,0 +1,27 @@
+p := [x: 0.0, vx: 1.5, n: 0, alive: true, hist: [0] * 8]
+q := p
+range(5000)::i ->
+    p.x += p.vx * 0.5
+    p.n += 1
+    q.hist[i % 8] += 1
+print(p.x, p.n, p.alive, p.hist.sum(), q.n)
+
+r := [a: 1, b: 2]
+range(3000)::i ->
+    r.a += r.b
+    r.b := r.a % 7
+print(r.a, r.b)
+
+m := [v: 1]
+range(2000)::i ->
+    m.v += 1
+    m.v match
+        is 1500 -> m.v := 2.5
+        else -> m.v += 0
+print(m.v)
+
+z := [k: 3]
+range(1000)::i ->
+    z.k += 2
+    z.w := i
+print(z.k, z.w)

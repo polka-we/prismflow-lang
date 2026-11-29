@@ -2,3 +2,4 @@
 [name: "ab"]
 9223372036854775808
 RuntimeError (line 17): "g" is a constant (declared with =)
+17 | range(2):: g.a += 1

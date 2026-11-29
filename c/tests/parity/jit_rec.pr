@@ -1,0 +1,41 @@
+fib n = n match
+    is < 2 -> n
+    else -> fib(n - 1) + fib(n - 2)
+print(fib(25))
+fact n = n match
+    is <= 1 -> 1
+    else -> n * fact(n - 1)
+print(fact(15))
+print(fact(25))
+gcd2 a b = b match
+    is 0 -> a
+    else -> gcd2(b, a % b)
+print(gcd2(1071, 462))
+pw x n = n match
+    is 0 -> 1.0
+    else -> x * pw(x, n - 1)
+print(pw(1.5, 20))
+ack m n = m match
+    is 0 -> n + 1
+    else -> n match
+        is 0 -> ack(m - 1, 1)
+        else -> ack(m - 1, ack(m, n - 1))
+print(ack(2, 3))
+tak x y z = y match
+    is < x -> tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+    else -> z
+print(tak(18, 12, 6))
+cnt n = n match
+    is 0 -> 0
+    else -> 1 + cnt(n - 1)
+print(cnt(100))
+print(cnt(20000))
+K = 7
+mk n = n match
+    is 0 -> K
+    else -> mk(n - 1) + K
+print(mk(10))
+big n = n match
+    is 0 -> 1
+    else -> 2 * big(n - 1)
+print(big(100))

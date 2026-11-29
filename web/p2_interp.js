@@ -152,6 +152,7 @@ class Interp {
     throw this.undefVar(name, env, n);
   }
   undefVar(name, env, n) {
+    { const pre = name.startsWith('prefix '), post = name.startsWith('postfix '); if (pre || post || !/^[\p{L}_]/u.test(name)) return this.err((pre ? 'prefix ' : post ? 'postfix ' : '') + 'operator "' + (pre ? name.slice(7) : post ? name.slice(8) : name) + '" is not declared', n); }
     const c = []; for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) c.push(k);
     const sg = suggestName(name, c);
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
@@ -160,7 +161,7 @@ class Interp {
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
-  err(msg, n) { return new PrismError(msg, n && n.line); }
+  err(msg, n) { const e = new PrismError(msg, n && n.line); if (n && n.col != null && n.col >= 0) e.col = n.col; return e; }
 
   /* ---- запуск ---- */
   parseSrc(src) { const p = new Parser(this.lexSrc(src, true)).parseProgram(); p.hw = markHw(p); return normAst(p, new WeakMap()); }
@@ -235,6 +236,7 @@ class Interp {
   callClauses(f, args, par, n, muts) {
     let env = null;
     for (const c of f.clauses) {
+      if (c.synth ? args.length !== c.params.length : (c.defs && args.length < c.params.length)) continue;   /* параметры по умолчанию */
       if (env === null) env = new Env(f.env, par);
       else if (env.vars.n) env.vars.clear(0);
       let ok = true;
@@ -525,6 +527,7 @@ class Interp {
       case 'Val': return n.v;
       case 'Block': try { return this.runBlock(n.body, new Env(env)); } catch (e) { if (e instanceof RetSig) return e.v; throw e; }
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
+      case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
       case 'Member': { const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
@@ -608,7 +611,73 @@ class Interp {
     const muts = hasObj && f instanceof Closure ? na.map(a => this.isMutPath(a, env)) : undefined; /* нужны только для массивов и объектов */
     if (!(f instanceof Closure || f instanceof Native || f instanceof TypeDef)) throw this.err('cannot call ' + this.calleeText(n.callee) + ': it is ' + typeOf(f) + (f === null ? '' : ' ' + repr(f)) + ', not a function' + (f === null ? ' (variable or member is not defined, or holds none)' : ''), n);
     try { return this.callFn(f, args, false, n, muts); }
-    catch (e) { if (e instanceof PrismError && e.line == null) e.line = n.line; throw e; }
+    catch (e) { if (e instanceof PrismError && e.line == null) { e.line = n.line; if (n.col != null && n.col >= 0) e.col = n.col; } throw e; }
+  }
+  /* вызов с именованными аргументами и ...obj */
+  evNCall(n, env) {
+    const f = this.ev(n.callee, env);
+    const pos = [], nn = [], nv = [];
+    n.args.forEach((a, i) => {
+      const an = n.names[i], v = this.ev(a, env);
+      if (an === null || an === undefined) pos.push(v);
+      else if (an === '...') {
+        if (Array.isArray(v)) pos.push(...v);
+        else if (isPlain(v)) for (const k of Object.keys(v)) { nn.push(k); nv.push(v[k]); }
+        else throw this.err('... in a call needs an array or an object, got ' + typeOf(v), n);
+      } else { nn.push(an); nv.push(v); }
+    });
+    if (!(f instanceof Closure || f instanceof Native || f instanceof TypeDef)) throw this.err('cannot call ' + this.calleeText(n.callee) + ': it is ' + typeOf(f), n);
+    try {
+      if (!nn.length) return this.callFn(f, pos, false, n);
+      return this.callNamed(f, pos, nn, nv, n);
+    } catch (e) { if (e instanceof PrismError && e.line == null) { e.line = n.line; if (n.col != null && n.col >= 0) e.col = n.col; } throw e; }
+  }
+  pName(p) { return p.k === 'id' ? p.name : (p.k === 'typed' && p.pat && p.pat.k === 'id') ? p.pat.name : null; }
+  callNamed(f, pos, nn, nv, n) {
+    if (f instanceof TypeDef) {
+      const cnt = f.fields.length, full = new Array(cnt), set = new Array(cnt).fill(false);
+      nn.forEach((k, i) => {
+        const j = f.fields.findIndex(x => x.name === k);
+        if (j < 0) throw this.err(f.name + ' has no field "' + k + '"', n);
+        if (set[j]) throw this.err('argument "' + k + '" is given twice', n);
+        full[j] = nv[i]; set[j] = true;
+      });
+      let p = 0; for (let j = 0; j < cnt; j++) if (!set[j] && p < pos.length) { full[j] = pos[p++]; set[j] = true; }
+      if (p < pos.length) throw this.err(f.name + ' takes at most ' + cnt + ' arguments, got ' + (pos.length + nn.length), n);
+      let last = -1; for (let j = 0; j < cnt; j++) if (set[j]) last = j;
+      for (let j = 0; j <= last; j++) if (!set[j]) {
+        if (f.fields[j].def) full[j] = this.ev(f.fields[j].def, f.env);
+        else throw this.err('missing argument "' + f.fields[j].name + '" in ' + f.name, n);
+      }
+      return this.construct(f, full.slice(0, last + 1), n);
+    }
+    if (f instanceof Native) throw this.err('named arguments are not supported for built-in functions', n);
+    const cls = f.clauses ? f.clauses : [f];
+    let why = '';
+    for (const c of cls) {
+      if (c.synth) continue;
+      const params = c.params, np = params.length, full = new Array(np), set = new Array(np).fill(false);
+      let ok = true;
+      for (let k = 0; k < nn.length && ok; k++) {
+        const j = params.findIndex(q => this.pName(q) === nn[k]);
+        if (j < 0) { why = 'unknown argument "' + nn[k] + '"'; ok = false; }
+        else if (set[j]) { why = 'argument "' + nn[k] + '" is given twice'; ok = false; }
+        else { full[j] = nv[k]; set[j] = true; }
+      }
+      if (!ok) continue;
+      let p = 0; for (let j = 0; j < np; j++) if (!set[j] && p < pos.length) { full[j] = pos[p++]; set[j] = true; }
+      if (p < pos.length) { why = 'too many arguments: the function takes ' + np + ', got ' + (pos.length + nn.length); continue; }
+      let de = null;
+      for (let j = 0; j < np && ok; j++) if (!set[j]) {
+        const pn = this.pName(params[j]);
+        if (!c.defs || !c.defs[j]) { why = 'missing argument' + (pn ? ' ' + pn : ''); ok = false; break; }
+        if (!de) { de = new Env(f.env, false); params.forEach((q, i) => { const qn = this.pName(q); if (set[i] && qn) de.vars.set(qn, { v: full[i], mut: true, param: true }); }); }
+        const dv = this.ev(c.defs[j], de); full[j] = dv; set[j] = true; if (pn) de.vars.set(pn, { v: dv, mut: true, param: true });
+      }
+      if (!ok) continue;
+      return this.callFn(f, full, false, n);
+    }
+    throw this.err(why || 'no function clause matches these arguments', n);
   }
   calleeText(c) {
     if (c.type === 'Ident') return '"' + c.name + '"';

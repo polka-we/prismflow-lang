@@ -1,1 +1,3 @@
 SyntaxError (line 1): 1_000: no enclosing function at level 1
+1 | print(1_000 + 5, 0x10, 1e3, 1.5e-2)
+  |       ^

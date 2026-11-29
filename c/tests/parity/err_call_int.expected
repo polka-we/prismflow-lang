@@ -1,1 +1,2 @@
 RuntimeError (line 2): cannot call "x": it is int 5, not a function
+2 | x(3)

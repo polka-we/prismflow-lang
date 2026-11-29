@@ -1,1 +1,2 @@
 RuntimeError (line 1): ::par cannot be used on a stateful stream
+1 | request.ints()::par x ->

@@ -1,1 +1,2 @@
 SyntaxError (line 1): unexpected character "{"
+1 | x = {}

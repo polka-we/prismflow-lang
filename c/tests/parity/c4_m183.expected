@@ -1,1 +1,3 @@
 RuntimeError (line 1): .map: missing arguments
+1 | print(range(5).map().to_list())
+  |               ^

@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 out=src/prism.c
 : > "$out"
-for f in a_core a2_big a3_dec b_lex c_parse d_interp d3_vm d2_sched d4_io d5_prelude e_builtins f_api; do
+for f in a_core a2_big a3_dec a4_case b_lex c_parse d_interp d6_jit d7_jitx64 d8_jitarm64 d3_vm d2_sched d4_io d5_prelude e_builtins e2_closed f_api g_check; do
   echo "/* ===== $f ===== */" >> "$out"
   cat "src/parts/$f.c" >> "$out"
 done

@@ -1,1 +1,2 @@
 RuntimeError (line 3): "k" is a mutable variable of an outer scope
+3 |     k = x

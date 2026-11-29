@@ -7,6 +7,7 @@ PrismVM *prism_new(void) {
     if (!p) return NULL;
     VM *vm = &p->vm;
     vm->limit = (size_t)256 << 20;
+    vm->jit = -1;
     vm->maxrange = 50000000u;
     { /* зерно генератора — от времени и адреса, иначе каждый запуск выдаёт одни и те же «случайные» числа; PRISM_SEED=n задаёт его вручную */
         static unsigned long counter = 0;
@@ -18,7 +19,7 @@ PrismVM *prism_new(void) {
         vm->rng = s;
     }
     vm->jbp = &vm->jb; vm->maxdepth = PRISM_MAX_DEPTH;
-    vm->tab = (Intern **)calloc(256, sizeof(Intern *));
+    vm->tab = (Intern **)calloc(256, sizeof(Intern *)); vm->tabmask = 255; vm->tabn = 0;
     vm->nthreads = par_default_threads();
     vm->norewind = getenv("PRISM_NO_REWIND") != NULL; vm->poison = getenv("PRISM_POISON") != NULL;
     if (!vm->tab) { free(p); return NULL; }
@@ -41,15 +42,47 @@ void prism_set_threads(PrismVM *p, int n) { if (p) p->vm.nthreads = n < 1 ? 1 : 
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }
 void prism_set_input(PrismVM *p, PrismReadFn fn, void *user) { p->vm.in = fn; p->vm.inud = user; }
 void prism_set_memory_limit(PrismVM *p, size_t bytes) { p->vm.limit = bytes; }
+void prism_set_jit(PrismVM *p, int mode) { p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }
 void prism_add_module(PrismVM *p, const char *name, const char *source) { if (p && name && source) mod_add(&p->vm, name, source, strlen(source)); }
 void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
 const char *prism_version(void) { return PRISM_VERSION; }
 
+/* Контекст ошибки: строка исходника и «^» под столбцом (если он известен). Одинаково в обоих движках. */
+static void add_context(char *msg, size_t cap, const char *src, int line, int col) {
+    if (line <= 0 || !src || strstr(msg, " in module \"") || strstr(msg, "in {")) return;
+    const char *ls = src; for (int k = 1; k < line; k++) { ls = strchr(ls, '\n'); if (!ls) return; ls++; }
+    const char *le = strchr(ls, '\n'); size_t ll = le ? (size_t)(le - ls) : strlen(ls);
+    if (ll && ls[ll - 1] == '\r') ll--;
+    if (ll > 4000) ll = 4000;
+    int cs[4096], nc = 0, cpos = -1;   /* начала символов (UTF-8) */
+    for (size_t i = 0; i < ll; i++) { if (((unsigned char)ls[i] & 0xC0) != 0x80) { if (col >= 0 && (int)i <= col) cpos = nc; cs[nc++] = (int)i; } }
+    cs[nc] = (int)ll;
+    if (col < 0 || col > (int)ll) cpos = -1;
+    int a = 0, b = nc;
+    if (nc > 100) { int c0 = cpos >= 0 ? cpos : 0; a = c0 - 40; if (a < 0) a = 0; b = a + 100; if (b > nc) { b = nc; a = b - 100; } }
+    int w = 1; for (int t = line; t >= 10; t /= 10) w++;
+    size_t n = strlen(msg); char *o = msg + n; size_t room = cap > n ? cap - n : 0;
+    if (room < 32) return;
+    size_t k = 0;
+    #define PUT(ch) do { if (k + 1 < room) o[k++] = (char)(ch); } while (0)
+    PUT('\n'); { char nb[16]; int m = snprintf(nb, sizeof nb, "%*d", w, line); for (int i = 0; i < m; i++) PUT(nb[i]); }
+    PUT(' '); PUT('|'); PUT(' ');
+    if (a > 0) { PUT('.'); PUT('.'); PUT('.'); }
+    for (int i = cs[a]; i < cs[b]; i++) PUT(ls[i] == '\t' ? ' ' : ls[i]);
+    if (b < nc) { PUT('.'); PUT('.'); PUT('.'); }
+    if (cpos >= 0) {
+        PUT('\n'); for (int i = 0; i < w; i++) PUT(' '); PUT(' '); PUT('|'); PUT(' ');
+        int sp = cpos - a + (a > 0 ? 3 : 0); for (int i = 0; i < sp; i++) PUT(' '); PUT('^');
+    }
+    o[k] = 0;
+    #undef PUT
+}
+
 PrismResult prism_run(PrismVM *p, const char *source) {
     PrismResult res; memset(&res, 0, sizeof res);
     VM *vm = &p->vm;
-    vm->depth = 0; vm->err[0] = 0; vm->errline = 0; vm->curline = 0; vm->own = 0; tls_own = 0; vm->nmk = 0; vm->iter = 0;
+    vm->depth = 0; vm->err[0] = 0; vm->errline = 0; vm->errcol = -1; vm->curcol = -1; vm->rtcol = -1; vm->msrc = source ? source : ""; vm->curline = 0; vm->own = 0; tls_own = 0; vm->nmk = 0; vm->iter = 0;
     vm->jbp = &vm->jb; vm->curtask = NULL; vm->maxdepth = vm->userdepth ? vm->userdepth : PRISM_MAX_DEPTH; vm->inl = 0;
     vm->ntasks = 0; vm->nall = 0; vm->mainTask = NULL; vm->t0 = now_ms();
     if (setjmp(vm->jb)) {
@@ -58,6 +91,7 @@ PrismResult prism_run(PrismVM *p, const char *source) {
         memcpy(vm->err, keep, sizeof keep); vm->errline = kl;
         res.ok = 0; res.line = vm->errline;
         snprintf(res.message, sizeof res.message, "%s", vm->err[0] ? vm->err : "InternalError");
+        if (vm->err[0]) add_context(res.message, sizeof res.message, vm->msrc, vm->errline, vm->errcol);
         return res;
     }
     const char *src = source ? source : "";

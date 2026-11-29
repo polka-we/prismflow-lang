@@ -1,1 +1,2 @@
 RuntimeError (line 2): "x" is already declared as a constant
+2 | x = 2

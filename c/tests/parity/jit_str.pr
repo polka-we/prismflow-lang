@@ -1,0 +1,39 @@
+s := "abracadabra" * 300
+t := "cabbage" * 400
+a := 0
+b := 0
+range(len(s))::i ->
+    s[i] match
+        is "a" -> a += 1
+        is "b" -> b += 2
+        else -> none
+print(a, b)
+eq := 0
+range(len(s))::i ->
+    (s[i] == t[i % len(t)]) match
+        is true -> eq += 1
+        else -> none
+print(eq)
+sum := 0
+range(len(s))::i ->
+    sum += ord(s[i]) * (i % 3)
+print(sum)
+u := "héllo wörld" * 100
+na := 0
+range(len(u))::i ->
+    u[i] match
+        is "l" -> na += 1
+        else -> none
+print(na, len(u))
+neg := 0
+range(10)::i ->
+    s[-1 - i] match
+        is "a" -> neg += 1
+        else -> none
+print(neg, s[5000], s[len(s)])
+cnt := 0
+s.chars()::ch ->
+    ch match
+        is "r" -> cnt += 1
+        else -> none
+print(cnt)

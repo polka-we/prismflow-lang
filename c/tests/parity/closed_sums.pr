@@ -1,0 +1,17 @@
+n = 1000000
+print(range(n).map(_ * _).sum())
+print(range(1, n + 1).filter(_ % 3 == 1).count())
+print(range(n).filter(_ % 3 == 1 and _ % 5 != 2).sum())
+print(range(n).map(3 * _ + 1).filter(_ % 7 == 2 or _ % 4 == 0).count())
+print(range(-500, n, 3).map(_ * _ * _ - 2 * _).filter(_ < 100000 or _ % 2 == 0).sum())
+print(range(n).filter(not (_ % 2 == 0)).sum())
+print(range(10, n, 7).filter(_ > 5000 and _ <= 800000).count())
+print(range(n).filter(_ % 6 == 4).count(_ % 4 == 0))
+print(range(1, 3000, 5).map(_ * _ * _).filter(_ * _ % 12 == 1 or _ > 3).count())
+print(range(0, 2000000, 3).filter(_ % 7 == 2 and _ % 4 != 1).sum())
+print(range(100, 5000000).map(2 * _ - 7).filter(_ > 1000 and _ < 9000000 or _ % 10 == 0).count())
+print(range(1, 100).map(_ * _).sum())
+print(range(0, 3000000000, 7).count(_ % 5 == 3))
+k = 4
+print(range(0, 100000).filter(_ % k == 1).sum())
+print(range(0, 100000000000, 100003).map(_ + 1).sum())

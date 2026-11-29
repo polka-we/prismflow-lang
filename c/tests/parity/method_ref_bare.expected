@@ -5,3 +5,5 @@
 ["a"]
 ["mine"]
 RuntimeError (line 8): undefined variable "nosuchthing"
+8 | print(["a"].map(nosuchthing).to_list())
+  |                 ^

@@ -1,1 +1,2 @@
 RuntimeError (line 2): bound call f:(...) takes no arguments, got 1
+2 | inc = add:(1)

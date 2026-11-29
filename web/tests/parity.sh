@@ -10,8 +10,10 @@ for f in c/tests/parity/*.pr; do
   IN=/dev/null; [ -f "$b.stdin" ] && IN="$b.stdin"
   # time-dependent and thread tests are not comparable
   node web/run.js "$f" "$IN" > /tmp/pf_js.$$ 2>&1
-  if cmp -s /tmp/pf_js.$$ "$b.expected"; then :; else echo "DIFF $f"; fail=$((fail+1)); fi
+  # the caret line of an error context ("  |   ^") is a best-effort position; the two engines may place it differently
+  grep -v '^ *| *\^$' /tmp/pf_js.$$ > /tmp/pf_js2.$$; grep -v '^ *| *\^$' "$b.expected" > /tmp/pf_ex2.$$
+  if cmp -s /tmp/pf_js2.$$ /tmp/pf_ex2.$$; then :; else echo "DIFF $f"; fail=$((fail+1)); fi
 done
-rm -f /tmp/pf_js.$$
+rm -f /tmp/pf_js.$$ /tmp/pf_js2.$$ /tmp/pf_ex2.$$
 echo "JS engine: $((total-fail)) of $total parity tests match"
 [ $fail -eq 0 ]

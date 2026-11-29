@@ -1,0 +1,48 @@
+// конвейеры: map/filter + sum/count/avg/min/max, массивы, пустые, дробные, откаты
+N = 200
+print(range(N).map(_ * 2).sum())
+print(range(N).map(_ * 2).filter(_ % 3 == 0).sum())
+print(range(N).filter(_ % 7 == 0).count())
+print(range(N).map(_ * 0.5).sum())
+print(range(N).map(_ * 0.5).avg())
+print(range(N).map(_ * 3 - 100).min())
+print(range(N).map(_ * 3 - 100).max())
+print(range(N).filter(_ > 1000).sum())
+print(range(N).filter(_ > 1000).avg())
+print(range(N).filter(_ > 1000).min())
+print(range(N).filter(_ > 1000).count())
+print(range(N).map(_ % 5).min())
+print(range(N).map(_ % 5).max())
+print(range(N).map(_ % 5).count(_ == 3))
+print(range(N).map(_ * 2).sum(_ > 100))
+a := range(N).map(_ * 1.5).to_list()
+print(a.sum())
+print(a.map(_ + 1).filter(_ > 50).count())
+b := range(N).map(_ * _).to_list()
+print(b.map(_ - 5).filter(_ % 2 == 0).sum())
+print(b.filter(_ > 100).min())
+k = 7
+print(range(N).map(_ * k).filter(_ % 2 == 1).sum())
+f = x -> x * x + 1
+print(range(N).map(f).sum())
+print(range(N).map(f).max())
+// откат: деление на ноль в середине, переполнение целых, смешанные типы
+print(range(N).map(_ * 4611686018427387904).sum())
+c0 := [1, 2.5, 3, 4.5, 5, 6.5]
+c := c0 * 40
+print(c.sum())
+print(c.avg())
+print(range(N).map(sqrt(_)).sum())
+print(range(N).map(sin(_ * 0.1)).max())
+// цикл по конвейеру
+s := 0
+range(N).map(_ * 2).filter(_ % 3 == 0)::v -> s += v
+print(s)
+t := 0.0
+a::v -> t += v
+print(t)
+cnt := 0
+range(N).filter(_ % 2 == 0).map(_ + 1)::v ->
+    is v > 50 -> cnt += 1
+print(cnt)
+print(range(N).map(div(100, _ - 150)).sum())

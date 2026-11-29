@@ -1,0 +1,3 @@
+4
+RuntimeError (line 3): too many arguments: the function takes 2, got 4
+3 | print(f(1, 2, 3, b: 4))

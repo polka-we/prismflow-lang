@@ -106,7 +106,11 @@ static Value ev_flt(VM *vm, Node *n, Env *env) {
 }
 static inline Value evq(VM *vm, Node *n, Env *env);
 static Value call_fn(VM *vm, Value f, Value *args, int nargs, int par, int line, int *muts);
+static int memo_ok(VM *vm, Clause *c, Fn *fn);
+static Value memo_call(VM *vm, Clause *c, Fn *fn, Value *av, int np);
+
 static void vm_try_compile(VM *vm, Clause *c, Env *cenv);
+static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Value *out);
 static Value ev_assign_v(VM *vm, Node *n, Env *env, Value val);
 static Value vm_exec(VM *vm, struct VCode *code, Env *cenv, Value *args, int nargs);
 static void err_not_callable(VM *vm, Node *callee, int line, Value f);
@@ -243,13 +247,13 @@ static Value add_values(VM *vm, Value a, Value b, int line) {
             return V_str(r);
         }
         Str *r = (Str *)amalloc_nz(vm, sizeof(Str) + (size_t)n + 1);
-        r->len = n; r->ep = 0; r->s = (char *)(r + 1); memcpy(r->s, x->s, (size_t)x->len); memcpy(r->s + x->len, y->s, (size_t)y->len); r->s[n] = 0;
+        r->len = n; r->ep = 0; r->asc = 0; r->s = (char *)(r + 1); memcpy(r->s, x->s, (size_t)x->len); memcpy(r->s + x->len, y->s, (size_t)y->len); r->s[n] = 0;
         return V_str(r);
     }
     if ((is_num(a) || a.t == T_BOOL) && (is_num(b) || b.t == T_BOOL)) return arith(vm, OP_ADD, a, b, line);
     if (a.t == T_ARR) {
         Arr *r = arr_new(vm, a.u.a->n + 1);
-        for (int i = 0; i < a.u.a->n; i++) arr_push(vm, r, a.u.a->v[i]);
+        for (int i = 0; i < a.u.a->n; i++) arr_push(vm, r, arr_at(a.u.a, i));
         arr_push(vm, r, b); return V_arr(r);
     }
     rt(vm, line, "cannot add %s and %s", type_of(a), type_of(b));
@@ -269,15 +273,24 @@ static Value mul_values(VM *vm, Value a, Value b, int line) {
         return V_str(sb_str(&sb));
     }
     if ((double)s.u.a->n * (double)k > 1e8) rt(vm, line, "array too large");
-    Arr *r = arr_new(vm, (int)(s.u.a->n * k));
-    for (int64_t i = 0; i < k; i++) for (int j = 0; j < s.u.a->n; j++) arr_push(vm, r, deep_copy(vm, s.u.a->v[j]));
+    int hk = AK_GEN;   /* повтор массива из однотипных чисел/логических значений — компактный массив */
+    if (s.u.a->n > 0 && vm->wid == 0) { hk = ak_of(arr_at(s.u.a, 0)); for (int j = 1; j < s.u.a->n && hk; j++) if (ak_of(arr_at(s.u.a, j)) != hk) hk = AK_GEN; }
+    Arr *r = hk ? arr_new_k(vm, (int)(s.u.a->n * k), hk) : arr_new(vm, (int)(s.u.a->n * k));
+    if (hk) {   /* компактный массив: образец копируется удвоением, без поэлементного arr_push */
+        int sn = s.u.a->n; int64_t tot = (int64_t)sn * k; r->n = 0;
+        for (int j = 0; j < sn && tot > 0; j++) ak_store(r, r->n++, arr_at(s.u.a, j));
+        size_t es = ak_size(hk);
+        while (r->n < tot) { int64_t c = r->n < tot - r->n ? r->n : tot - r->n; memcpy((char *)r->raw + es * (size_t)r->n, r->raw, es * (size_t)c); r->n += (int)c; }
+        return V_arr(r);
+    }
+    for (int64_t i = 0; i < k; i++) for (int j = 0; j < s.u.a->n; j++) arr_push(vm, r, deep_copy(vm, arr_at(s.u.a, j)));
     return V_arr(r);
 }
 /* порядок: числа, строки, массивы (по элементам; короткий префикс меньше). -1/0/1, 2 — несравнимо */
 static int order_vals(VM *vm, Value a, Value b) {
     if (a.t == T_ARR && b.t == T_ARR) {
         int m = a.u.a->n < b.u.a->n ? a.u.a->n : b.u.a->n;
-        for (int i = 0; i < m; i++) { int r = order_vals(vm, a.u.a->v[i], b.u.a->v[i]); if (r != 0) return r; }
+        for (int i = 0; i < m; i++) { int r = order_vals(vm, arr_at(a.u.a, i), arr_at(b.u.a, i)); if (r != 0) return r; }
         return a.u.a->n < b.u.a->n ? -1 : a.u.a->n > b.u.a->n ? 1 : 0;
     }
     if (a.t == T_STR && b.t == T_STR) {
@@ -316,7 +329,15 @@ static int cmp_values(VM *vm, int op, Value a, Value b, int line) {
     else { double x = as_f(a), y = as_f(b); if (x != x || y != y) return 0; c = x < y ? -1 : x > y ? 1 : 0; }
     switch (op) { case OP_LT: return c < 0; case OP_GT: return c > 0; case OP_LE: return c <= 0; default: return c >= 0; }
 }
+/* односимвольные ASCII-строки: неизменяемая статическая таблица (chars(), s[i] не выделяют память) */
+static struct { Str h; char c[2]; } g_ascii1[128];
+static int g_ascii1_ok;
+static Str *ascii1(unsigned char ch) {
+    if (!g_ascii1_ok) { for (int i = 0; i < 128; i++) { g_ascii1[i].h.len = 1; g_ascii1[i].h.ep = 0; g_ascii1[i].h.asc = 1; g_ascii1[i].h.s = g_ascii1[i].c; g_ascii1[i].c[0] = (char)i; g_ascii1[i].c[1] = 0; } g_ascii1_ok = 1; }
+    return &g_ascii1[ch].h;
+}
 static Value str_slice(VM *vm, Str *s, int a, int b) { /* по символам */
+    if (str_ascii(s)) { if (b == a + 1 && a >= 0 && a < s->len) return V_str(ascii1((unsigned char)s->s[a])); if (a > s->len) a = s->len; if (b > s->len) b = s->len; return V_str(mkstr(vm, s->s + a, b > a ? b - a : 0)); }
     int oa = u8_off(s->s, s->len, a), ob = u8_off(s->s, s->len, b);
     return V_str(mkstr(vm, s->s + oa, ob - oa));
 }
@@ -327,7 +348,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
         case OP_SUB:
             if (a.t == T_STR) {
                 if (b.t != T_INT || b.u.i < 0) rt(vm, line, "string - k: k must be int >= 0%s", b.t == T_STR ? "" : "");
-                int L = u8_count(a.u.s->s, a.u.s->len);
+                int L = str_nchars(a.u.s);
                 if (b.u.i > L) rt(vm, line, "cannot remove %lld characters: string length is %d", (long long)b.u.i, L);
                 return str_slice(vm, a.u.s, 0, L - (int)b.u.i);
             }
@@ -335,7 +356,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
                 if (b.t != T_INT || b.u.i < 0) rt(vm, line, "array - k: k must be int >= 0");
                 if (b.u.i > a.u.a->n) rt(vm, line, "cannot remove %lld elements: array length is %d", (long long)b.u.i, a.u.a->n);
                 Arr *r = arr_new(vm, a.u.a->n);
-                for (int i = 0; i < a.u.a->n - (int)b.u.i; i++) arr_push(vm, r, a.u.a->v[i]);
+                for (int i = 0; i < a.u.a->n - (int)b.u.i; i++) arr_push(vm, r, arr_at(a.u.a, i));
                 return V_arr(r);
             }
             return arith(vm, OP_SUB, a, b, line);
@@ -374,7 +395,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
 enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_ARR = 100 };
-struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_t i, k, e, st; Arr *a, *buf, *seen; Obj *vis; Iter **fr; Value *nd; int nfr, cfr; Env *renv; Clause *fc; Env *fenv; int fk; };
+struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_t i, k, e, st; Arr *a, *buf, *seen; Obj *vis; Iter **fr; Value *nd; int nfr, cfr; Env *renv; Clause *fc; Env *fenv; int fk; int32_t *uh; int ucap; int resume, jres; };
 static Iter *iter_new(VM *vm, Value v, int line);
 static int iter_next(VM *vm, Iter *it, Value *out);
 static Value stream_materialize(VM *vm, Value v);
@@ -388,7 +409,7 @@ static void iter_of(VM *vm, Value v, Value *tmp, int line) {
     if (v.t == T_STREAM) { *tmp = stream_materialize(vm, v); return; }
     if (v.t == T_STR) {
         Arr *a = arr_new(vm, v.u.s->len);
-        for (int i = 0; i < v.u.s->len;) { int l = u8_len((unsigned char)v.u.s->s[i]); if (i + l > v.u.s->len) l = v.u.s->len - i; arr_push(vm, a, V_str(mkstr(vm, v.u.s->s + i, l))); i += l; }
+        for (int i = 0; i < v.u.s->len;) { unsigned char c0 = (unsigned char)v.u.s->s[i]; if (c0 < 128) { arr_push(vm, a, V_str(ascii1(c0))); i++; continue; } int l = u8_len(c0); if (i + l > v.u.s->len) l = v.u.s->len - i; arr_push(vm, a, V_str(mkstr(vm, v.u.s->s + i, l))); i += l; }
         *tmp = V_arr(a); return;
     }
     rt(vm, line, "cannot iterate over %s", type_of(v));
@@ -421,10 +442,10 @@ static void destructure(VM *vm, Pat *p, Value v, Env *env, int mut, int line) {
             return;
         case P_ARR:
             if (v.t != T_ARR) rt(vm, line, "cannot destructure %s as array: expected array", type_of(v));
-            for (int i = 0; i < p->n; i++) destructure(vm, p->items[i], i < v.u.a->n ? v.u.a->v[i] : V_none(), env, mut, line);
+            for (int i = 0; i < p->n; i++) destructure(vm, p->items[i], i < v.u.a->n ? arr_at(v.u.a, i) : V_none(), env, mut, line);
             if (p->rest) {
                 Arr *r = arr_new(vm, 4);
-                for (int i = p->n; i < v.u.a->n; i++) arr_push(vm, r, v.u.a->v[i]);
+                for (int i = p->n; i < v.u.a->n; i++) arr_push(vm, r, arr_at(v.u.a, i));
                 env_def(vm, env, p->rest, V_arr(r), mut);
             }
             return;
@@ -459,10 +480,10 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
         case P_ARR:
             if (v.t != T_ARR) return 0;
             if (p->rest ? v.u.a->n < p->n : v.u.a->n != p->n) return 0;
-            for (int i = 0; i < p->n; i++) if (!match_pat(vm, p->items[i], v.u.a->v[i], env, line)) return 0;
+            for (int i = 0; i < p->n; i++) if (!match_pat(vm, p->items[i], arr_at(v.u.a, i), env, line)) return 0;
             if (p->rest) {
                 Arr *r = arr_new(vm, 4);
-                for (int i = p->n; i < v.u.a->n; i++) arr_push(vm, r, v.u.a->v[i]);
+                for (int i = p->n; i < v.u.a->n; i++) arr_push(vm, r, arr_at(v.u.a, i));
                 env_def(vm, env, p->rest, V_arr(r), 0);
             }
             return 1;
@@ -477,11 +498,20 @@ static int has_lit(Pat *p) {
 }
 
 /* ---------------------------------------------------------------- функции */
+static void fn_onlysyn(Fn *f) {
+    f->onlysyn = 0;
+    if (f->ncl < 2 || f->cl[0].synth || !f->cl[0].defs) return;
+    for (int i = 1; i < f->ncl; i++) if (!f->cl[i].synth) return;
+    for (int j = 0; j < f->cl[0].np; j++) if (has_lit(f->cl[0].params[j])) return;
+    f->onlysyn = 1; f->dfirst = 0;
+    while (f->dfirst < f->cl[0].np && !f->cl[0].defs[f->dfirst]) f->dfirst++;
+}
 static Value mk_fn(VM *vm, Clause *cl, int ncl, Env *env, Str *name) {
     Fn *f = (Fn *)amalloc(vm, sizeof(Fn));
     f->cl = cl; f->ncl = ncl; f->env = env; f->name = name;
     f->multi = ncl > 1;
     for (int i = 0; i < ncl && !f->multi; i++) for (int j = 0; j < cl[i].np; j++) if (has_lit(cl[i].params[j])) f->multi = 1;
+    fn_onlysyn(f);
     env_capture(env);
     Value v = V_none(); v.t = T_FN; v.u.fn = f; return v;
 }
@@ -514,6 +544,20 @@ static void clause_classify(Clause *c) {
     for (int i = 0; ok && i < c->np; i++) { if (c->params[i]->k != P_ID) ok = 0; for (int j = 0; ok && j < i; j++) if (c->params[j]->name == c->params[i]->name) ok = 0; }
     __atomic_store_n(&c->simple, ok ? 1 : 2, __ATOMIC_RELAXED);
 }
+static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   /* меньше аргументов, чем параметров: недостающие берутся из значений по умолчанию слева направо */
+    Clause *c = &f->cl[0];
+    if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
+    Env *env = env_new(vm, f->env, 0);
+    for (int i = 0; i < c->np; i++) {
+        Pat *p = c->params[i]; Value a = i < nargs ? args[i] : ev(vm, c->defs[i], env);
+        if (p->k == P_ID) { Var *x = env_def(vm, env, p->name, a, 1); x->param = 1; x->frozen = 0; }
+        else destructure(vm, p, a, env, 1, line);
+    }
+    Value result = run_clause(vm, c, env);
+    env_release(vm, env);
+    vm->depth--;
+    return result;
+}
 static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
     if (fv.t == T_TYPE) return construct(vm, fv.u.td, args, nargs, line);
     if (fv.t == T_NAT) { if (line > 0) vm->curline = line; return NATS[fv.u.nat](vm, args, nargs); }
@@ -533,11 +577,15 @@ static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line
         if (nargs) rt(vm, f->bline, "bound call f:(...) takes no arguments, got %d", nargs);
         return call_fn(vm, *f->target, f->bargs, f->nb, 0, f->bline, NULL);
     }
-    if (!f->multi && !f->cl[0].async) {
+    if (f->onlysyn && nargs < f->cl[0].np && nargs >= f->dfirst && !f->cl[0].async) return call_defaults(vm, f, args, nargs, line);
+    int single = !f->multi || (f->onlysyn && nargs == f->cl[0].np);
+    if (single && !f->cl[0].async) {
         Clause *c = &f->cl[0];
         if (!c->simple) clause_classify(c);
         if (c->simple == 1) {
             vm->inl = 0;
+            if (c->mstate != 2 && vm->wid == 0 && nargs == c->np && memo_ok(vm, c, f)) return memo_call(vm, c, f, args, nargs);
+            if (c->fstate != 2 && vm->jit != 0) { Value jr; if (jit_try_fn(vm, c, f, args, nargs, &jr)) return jr; }
             if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, f->env);
             if (c->vmstate == 1 && VM_OK(c, par)) {
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
@@ -563,7 +611,7 @@ static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line
     int inl = vm->inl; vm->inl = 0;
     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
     Value result;
-    if (!f->multi) {
+    if (single) {
         Clause *c = &f->cl[0];
         Env *env = env_new(vm, f->env, par);
         for (int i = 0; i < c->np; i++) {
@@ -580,6 +628,7 @@ static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line
         int done = 0; result = V_none();
         for (int ci = 0; ci < f->ncl && !done; ci++) {
             Clause *c = &f->cl[ci];
+            if (c->synth ? nargs != c->np : (c->defs && nargs < c->np)) continue;   /* параметры по умолчанию: меньше аргументов — служебная клауза */
             Env *env = env_new(vm, f->env, par);
             int ok = 1;
             for (int i = 0; i < c->np; i++) if (!match_pat(vm, c->params[i], i < nargs ? args[i] : V_none(), env, line)) { ok = 0; break; }
@@ -613,7 +662,7 @@ static void hoist(VM *vm, Node **st, int n, Env *env) {
                     Fn *f = ex->v.u.fn;
                     Clause *nc = (Clause *)amalloc(vm, sizeof(Clause) * (size_t)(f->ncl + s->ncl));
                     memcpy(nc, f->cl, sizeof(Clause) * (size_t)f->ncl); memcpy(nc + f->ncl, s->cl, sizeof(Clause) * (size_t)s->ncl);
-                    f->cl = nc; f->ncl += s->ncl; continue;
+                    f->cl = nc; f->ncl += s->ncl; fn_onlysyn(f); continue;
                 }
                 rt(vm, s->line, "name \"%s\" is already defined in this scope", s->name->s);
             }
@@ -658,11 +707,11 @@ static void require_mutable(VM *vm, Node *node, Env *env, int line) {
 static void check_alias(VM *vm, Node *n, Value val, Env *env) {
     if (n->b->type != N_IDENT || !is_container(val)) return;
     int cr = 0; Var *src = env_find(env, n->b->name, &cr);
-    if (src && vm->own && (cr & 1) && n->op == 1) rt(vm, n->line, "cannot alias outer variable \"%s\" as mutable inside ::par", n->b->name->s);
+    if (src && vm->own && (cr & 1) && n->op == 1) rtn(vm, n, "cannot alias outer variable \"%s\" as mutable inside ::par", n->b->name->s);
     if (!src || src->param) return;
     const char *t = n->a->name->s, *s = n->b->name->s;
-    if (n->op == 0 && src->mut) rt(vm, n->line, "cannot alias mutable \"%s\" as constant \"%s\"", s, t);
-    if (n->op == 1 && !src->mut) rt(vm, n->line, "cannot alias constant \"%s\" as mutable \"%s\"", s, t);
+    if (n->op == 0 && src->mut) rtn(vm, n, "cannot alias mutable \"%s\" as constant \"%s\"", s, t);
+    if (n->op == 1 && !src->mut) rtn(vm, n, "cannot alias constant \"%s\" as mutable \"%s\"", s, t);
 }
 static Value compound(VM *vm, int op, Value cur, Value val, int line) {
     if (cur.t == T_INT && val.t == T_INT) {
@@ -703,6 +752,16 @@ static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *
             }
         }
     }
+    if (t->type == N_IDENT && n->op >= 1 && n->op <= 4 && (val.t == T_FLT || val.t == T_BOOL || val.t == T_NONE)) {   /* то же для дробных и простых значений без указателей */
+        int cr = 0; Var *f = env_find_cx(env, t, &cr);
+        if (f && f->mut && !(cr & 1)) {
+            if (n->op == 1) { f->v = val; return val; }
+            if (val.t == T_FLT && f->v.t == T_FLT) {
+                double x = f->v.u.f, y = val.u.f;
+                f->v.u.f = n->op == 2 ? x + y : n->op == 3 ? x - y : x * y; return f->v;
+            }
+        }
+    }
     if (t->type == N_INDEX && n->op == 1 && t->a->type == N_IDENT && (t->b->type == N_IDENT || t->b->type == N_INT)) { /* a[i] := v для массива в изменяемой переменной */
         int cr = 0; Var *f = env_find_cx(env, t->a, &cr);
         if (f && f->v.t == T_ARR && f->mut && !f->frozen && !(cr & 1)) {
@@ -710,7 +769,7 @@ static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *
             Arr *a = f->v.u.a;
             if (idx.t == T_INT && idx.u.i >= 0 && idx.u.i < a->n) {
                 if (vm->nmk && is_ptr_val(val)) esc_container(vm, a);
-                a->v[idx.u.i] = val; return val;
+                arr_set(vm, a, idx.u.i, val); return val;
             }
         }
     }
@@ -770,9 +829,10 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         if (idx.t != T_INT) rt(vm, line, "array index must be int, got %s", type_of(idx));
         int64_t i = idx.u.i < 0 ? cont.u.a->n + idx.u.i : idx.u.i;
         if (i < 0 || i >= cont.u.a->n) rt(vm, line, "index %lld out of range for array of length %d", (long long)idx.u.i, cont.u.a->n);
-        if (vm->nmk && is_ptr_val(val)) esc_container(vm, cont.u.a);
-        cont.u.a->v[i] = op == 1 ? val : compound(vm, op, cont.u.a->v[i], val, line);
-        return cont.u.a->v[i];
+        Value nv = op == 1 ? val : compound(vm, op, arr_at(cont.u.a, i), val, line);   /* результат += может быть Big: утекает из итерации, даже если операнд — int */
+        if (vm->nmk && is_ptr_val(nv)) esc_container(vm, cont.u.a);
+        arr_set(vm, cont.u.a, i, nv);
+        return arr_at(cont.u.a, i);
     }
     if (cont.t == T_OBJ) {
         Str *k = key_str(vm, idx); k = intern(vm, k->s, k->len);
@@ -801,10 +861,10 @@ static void drain_val(VM *vm, Value v, int line) {
 static Value exec_block(VM *vm, Node **st, int n, Env *env) {
     if (n == 1) {   /* один оператор: без объявлений и разбора списка */
         Node *s = st[0];
-        if (s->type == N_ASSIGN) { vm->curline = s->line; return ev_assign(vm, s, env); }
-        if (s->type == N_RETURN) { vm->curline = s->line; if (s->flag) return do_return(vm, s, env); return s->a ? ev(vm, s->a, env) : V_none(); }
+        if (s->type == N_ASSIGN) { SETST(vm, s); return ev_assign(vm, s, env); }
+        if (s->type == N_RETURN) { SETST(vm, s); if (s->flag) return do_return(vm, s, env); return s->a ? ev(vm, s->a, env) : V_none(); }
         if (s->type != N_DESTR && s->type != N_FNDECL && s->type != N_TYPEDECL) {
-            vm->curline = s->line;
+            SETST(vm, s);
             return ev(vm, s, env);   /* поток как значение блока возвращается; доедает его тот, кто значение отбрасывает */
         }
     }
@@ -812,7 +872,7 @@ static Value exec_block(VM *vm, Node **st, int n, Env *env) {
     Value last = V_none();
     for (int i = 0; i < n; i++) {
         Node *s = st[i];
-        vm->curline = s->line;
+        SETST(vm, s);
         switch (s->type) {
             case N_RETURN: { if (s->flag) return do_return(vm, s, env); return s->a ? ev(vm, s->a, env) : V_none(); }
             case N_DESTR: {
@@ -835,10 +895,10 @@ static Value exec_block(VM *vm, Node **st, int n, Env *env) {
 static Value ev_index(VM *vm, Value o, Value i, int line) {
     if (o.t == T_ARR || o.t == T_STR) {
         if (i.t != T_INT) rt(vm, line, "index must be int, got %s%s", type_of(i), i.t == T_FLT ? "" : "");
-        int L = o.t == T_STR ? u8_count(o.u.s->s, o.u.s->len) : o.u.a->n;
+        int L = o.t == T_STR ? str_nchars(o.u.s) : o.u.a->n;
         int64_t k = i.u.i < 0 ? L + i.u.i : i.u.i;
         if (k < 0 || k >= L) return V_none();
-        if (o.t == T_ARR) return o.u.a->v[k];
+        if (o.t == T_ARR) return arr_at(o.u.a, k);
         return str_slice(vm, o.u.s, (int)k, (int)k + 1);
     }
     if (o.t == T_OBJ) {
@@ -859,19 +919,19 @@ static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
 static Value ev_slice(VM *vm, Node *n, Env *env) {
     Value o = ev(vm, n->a, env);
     int isS = o.t == T_STR;
-    if (!isS && o.t != T_ARR) rt(vm, n->line, "slice requires an array or string, got %s", type_of(o));
-    int L = isS ? u8_count(o.u.s->s, o.u.s->len) : o.u.a->n;
+    if (!isS && o.t != T_ARR) rtn(vm, n, "slice requires an array or string, got %s", type_of(o));
+    int L = isS ? str_nchars(o.u.s) : o.u.a->n;
     int a = slice_bound(vm, n->b, env, 0, n->line), b = slice_bound(vm, n->c, env, L, n->line);
     a = a < 0 ? (L + a < 0 ? 0 : L + a) : (a > L ? L : a);
     b = b < 0 ? (L + b < 0 ? 0 : L + b) : (b > L ? L : b);
     if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
     if (isS) return str_slice(vm, o.u.s, a, b);
     Arr *r = arr_new(vm, b - a);
-    for (int i = a; i < b; i++) arr_push(vm, r, o.u.a->v[i]);
+    for (int i = a; i < b; i++) arr_push(vm, r, arr_at(o.u.a, i));
     return V_arr(r);
 }
 static int ev_in(VM *vm, Value a, Value b, int line) {
-    if (b.t == T_ARR) { for (int i = 0; i < b.u.a->n; i++) if (val_eq(b.u.a->v[i], a)) return 1; return 0; }
+    if (b.t == T_ARR) { for (int i = 0; i < b.u.a->n; i++) if (val_eq(arr_at(b.u.a, i), a)) return 1; return 0; }
     if (b.t == T_STR) {
         if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
@@ -962,12 +1022,14 @@ __attribute__((noinline)) static void mk_pop_slow(VM *vm, int d) {
         memset(vm->sbuf, 0, sizeof vm->sbuf);   /* буфер дозаписи мог лежать в освобождённой области */
     }
 }
+static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it);
 static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f);
+static int closed_loop_try(VM *vm, Clause *c, Env *fenv, Iter *it);
 static Value ev_foreach(VM *vm, Node *n, Env *env) {
     Value src = n->a->type == N_CALL ? ev_call(vm, n->a, env) : ev(vm, n->a, env);
     Value f = ev(vm, n->b, env);
-    if (!is_callable(f)) rt(vm, n->line, "expected a function after ::, got %s", type_of(f));
-    if (n->flag && src.t == T_STREAM && stream_stateful(src)) rt(vm, n->line, "::par cannot be used on a stateful stream");
+    if (!is_callable(f)) rtn(vm, n, "expected a function after ::, got %s", type_of(f));
+    if (n->flag && src.t == T_STREAM && stream_stateful(src)) rtn(vm, n, "::par cannot be used on a stateful stream");
     if (n->flag && vm->wid == 0 && f.t == T_FN) {
         int anyasync = 0; for (int k = 0; k < f.u.fn->ncl; k++) if (f.u.fn->cl[k].async) anyasync = 1;
         if (!anyasync) {
@@ -983,6 +1045,7 @@ static Value ev_foreach(VM *vm, Node *n, Env *env) {
 static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
     if (n->op && src.t == T_OBJ) { /* пары (ключ, значение) */
         Obj *o = src.u.o;
+        obj_norm(o);
         for (int i = 0; i < o->n; i++) { Value a[2]; a[0] = V_str(o->k[i]); a[1] = o->v[i]; vm->loopcall = !n->flag; Value rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); vm->loopcall = 0; drain_val(vm, rr, n->line); if (vm->ctl) { int c = vm->ctl; if (c == 3) break; vm->ctl = 0; if (c == 2) break; } }
         return V_none();
     }
@@ -996,13 +1059,13 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
             if (n->op) { Value a[2]; a[0] = V_int(0); a[1] = x; call_fn(vm, f, a, 2, 1, n->line, NULL); }
             else { Value a[1]; a[0] = x; call_fn(vm, f, a, 1, 1, n->line, NULL); }
             double dt = now_us() - t0;
-            if (vm->ctl) { int cc = vm->ctl; vm->ctl = 0; if (cc == 2) rt(vm, n->line, "stop cannot be used in ::par"); }
+            if (vm->ctl) { int cc = vm->ctl; vm->ctl = 0; if (cc == 2) rtn(vm, n, "stop cannot be used in ::par"); }
             Arr *rest = arr_new(vm, 16); while (iter_next(vm, it, &x)) arr_push(vm, rest, x);
             if (rest->n >= 2 && dt * rest->n >= 300.0 && par_run(vm, f, rest, 1, n->op, n->line)) return V_none();
             for (int i = 0; i < rest->n; i++) {
-                if (n->op) { Value a[2]; a[0] = V_int(1 + i); a[1] = rest->v[i]; call_fn(vm, f, a, 2, 1, n->line, NULL); }
-                else { Value a[1]; a[0] = rest->v[i]; call_fn(vm, f, a, 1, 1, n->line, NULL); }
-                if (vm->ctl) { int cc = vm->ctl; vm->ctl = 0; if (cc == 2) rt(vm, n->line, "stop cannot be used in ::par"); }
+                if (n->op) { Value a[2]; a[0] = V_int(1 + i); a[1] = arr_at(rest, i); call_fn(vm, f, a, 2, 1, n->line, NULL); }
+                else { Value a[1]; a[0] = arr_at(rest, i); call_fn(vm, f, a, 1, 1, n->line, NULL); }
+                if (vm->ctl) { int cc = vm->ctl; vm->ctl = 0; if (cc == 2) rtn(vm, n, "stop cannot be used in ::par"); }
             }
             return V_none();
         }
@@ -1031,6 +1094,8 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
             return V_none();
         }
 #endif
+        if (c->simple == 1 && c->np == 1 && it->kind == SK_RANGE && closed_loop_try(vm, c, f.u.fn->env, it)) return V_none();
+        if (c->simple == 1 && c->np == 1 && (it->kind == SK_RANGE || it->kind == SK_ARR || it->kind == SK_MAP || it->kind == SK_FILTER) && jit_try(vm, c, f.u.fn->env, it)) return V_none();
         if (c->simple == 1 && c->np == 1) {
             /* простое тело цикла: одно окружение на все итерации, пока в нём не создана замыкающая функция */
             if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
@@ -1054,6 +1119,10 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 if (mk) mk_pop(vm);
                 if (env->captured) env = NULL;
                 if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
+                if (__builtin_expect(it->resume, 0)) {   /* JIT вышел из кода на одной итерации: она выполнена здесь, остаток снова пробуем в машинном коде */
+                    it->resume = 0;
+                    if (isr && jit_try(vm, c, f.u.fn->env, it)) break;
+                }
             }
             if (env) env_release(vm, env);
             vm->depth--;
@@ -1078,18 +1147,18 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
 static Value ev_as(VM *vm, Node *n, Env *env) {
     Value src = ev(vm, n->a, env);
     if (src.t == T_STREAM) src = stream_materialize(vm, src);
-    if (src.t != T_ARR) rt(vm, n->line, "\"as [...]\" requires an array of arrays, got %s", type_of(src));
+    if (src.t != T_ARR) rtn(vm, n, "\"as [...]\" requires an array of arrays, got %s", type_of(src));
     Arr *out = arr_new(vm, src.u.a->n);
     for (int i = 0; i < src.u.a->n; i++) {
-        Value row = src.u.a->v[i];
-        if (row.t != T_ARR) rt(vm, n->line, "row %d must be an array, got %s", i + 1, type_of(row));
+        Value row = arr_at(src.u.a, i);
+        if (row.t != T_ARR) rtn(vm, n, "row %d must be an array, got %s", i + 1, type_of(row));
         if (row.u.a->n != n->n) {
             SB sb; sb_init(vm, &sb);
             for (int j = 0; j < n->n; j++) { if (j) sb_cs(&sb, ", "); sb_cs(&sb, n->names[j]->s); }
-            rt(vm, n->line, "row %d has %d values, schema has %d (%s)", i + 1, row.u.a->n, n->n, sb.b ? sb.b : "");
+            rtn(vm, n, "row %d has %d values, schema has %d (%s)", i + 1, row.u.a->n, n->n, sb.b ? sb.b : "");
         }
         Obj *o = obj_new(vm);
-        for (int j = 0; j < n->n; j++) obj_set(vm, o, n->names[j], row.u.a->v[j]);
+        for (int j = 0; j < n->n; j++) obj_set(vm, o, n->names[j], arr_at(row.u.a, j));
         arr_push(vm, out, V_obj(o));
     }
     return V_arr(out);
@@ -1115,15 +1184,89 @@ static void err_not_callable(VM *vm, Node *callee, int line, Value f) {
     if (f.t == T_NONE) rt(vm, line, "cannot call %s: it is none, not a function (variable or member is not defined, or holds none)", buf);
     rt(vm, line, "cannot call %s: it is %s %s, not a function", buf, type_of(f), rb.b ? rb.b : "");
 }
+/* ---------------------------------------------------------------- вызовы с именованными аргументами */
+static Value call_named(VM *vm, Value fv, Value *pos, int npos, Str **nn, Value *nv, int nnamed, int line) {
+    if (fv.t == T_TYPE) {
+        TypeDef *td = fv.u.td; int cnt = td->n; Value full[64]; char set[64];
+        if (cnt > 64) rt(vm, line, "%s has too many fields", td->name->s);
+        memset(set, 0, sizeof set);
+        for (int k = 0; k < nnamed; k++) {
+            int j = -1; for (int i = 0; i < cnt; i++) if (!strcmp(td->fields[i]->s, nn[k]->s)) { j = i; break; }
+            if (j < 0) rt(vm, line, "%s has no field \"%s\"", td->name->s, nn[k]->s);
+            if (set[j]) rt(vm, line, "argument \"%s\" is given twice", nn[k]->s);
+            full[j] = nv[k]; set[j] = 1;
+        }
+        int p = 0; for (int j = 0; j < cnt; j++) if (!set[j] && p < npos) { full[j] = pos[p++]; set[j] = 1; }
+        if (p < npos) rt(vm, line, "%s takes at most %d arguments, got %d", td->name->s, cnt, npos + nnamed);
+        int last = -1; for (int j = 0; j < cnt; j++) if (set[j]) last = j;
+        for (int j = 0; j <= last; j++) if (!set[j]) {
+            if (td->defs[j]) full[j] = ev(vm, td->defs[j], td->env);
+            else rt(vm, line, "missing argument \"%s\" in %s", td->fields[j]->s, td->name->s);
+        }
+        return construct(vm, td, full, last + 1, line);
+    }
+    if (fv.t == T_NAT) rt(vm, line, "named arguments are not supported for built-in functions");
+    if (fv.t != T_FN || fv.u.fn->target) rt(vm, line, "named arguments are supported only for functions declared in the program");
+    Fn *f = fv.u.fn; char why[200]; why[0] = 0;
+    for (int ci = 0; ci < f->ncl; ci++) {
+        Clause *c = &f->cl[ci]; if (c->synth) continue;
+        int np = c->np; if (np > 64) continue;
+        Value full[64]; char set[64]; memset(set, 0, (size_t)np + 1);
+        int ok = 1;
+        for (int k = 0; k < nnamed && ok; k++) {
+            int j = -1; for (int i = 0; i < np; i++) { Str *pn = patName(c->params[i]); if (pn && !strcmp(pn->s, nn[k]->s)) { j = i; break; } }
+            if (j < 0) { snprintf(why, sizeof why, "unknown argument \"%s\"", nn[k]->s); ok = 0; }
+            else if (set[j]) { snprintf(why, sizeof why, "argument \"%s\" is given twice", nn[k]->s); ok = 0; }
+            else { full[j] = nv[k]; set[j] = 1; }
+        }
+        if (!ok) continue;
+        int p = 0; for (int j = 0; j < np; j++) if (!set[j] && p < npos) { full[j] = pos[p++]; set[j] = 1; }
+        if (p < npos) { snprintf(why, sizeof why, "too many arguments: the function takes %d, got %d", np, npos + nnamed); continue; }
+        Env *de = NULL;
+        for (int j = 0; j < np && ok; j++) if (!set[j]) {
+            Str *pn = patName(c->params[j]);
+            if (!c->defs || !c->defs[j]) { snprintf(why, sizeof why, "missing argument%s%s", pn ? " " : "", pn ? pn->s : ""); ok = 0; break; }
+            if (!de) { de = env_new(vm, f->env, 0); for (int i = 0; i < np; i++) { Str *q = patName(c->params[i]); if (set[i] && q) env_def(vm, de, q, full[i], 1); } }
+            Value dv = ev(vm, c->defs[j], de); full[j] = dv; set[j] = 1; if (pn) env_def(vm, de, pn, dv, 1);
+        }
+        if (!ok) continue;
+        return call_fn(vm, fv, full, np, 0, line, NULL);
+    }
+    rt(vm, line, "%s", why[0] ? why : "no function clause matches these arguments");
+    return V_none();
+}
+static Value ev_ncall(VM *vm, Node *n, Env *env) {
+    Value f = ev(vm, n->a, env);
+    Value pos[64], nv[64]; Str *nn[64]; int npos = 0, nnamed = 0;
+    for (int i = 0; i < n->n; i++) {
+        Str *an = n->names[i];
+        if (!an) { if (npos >= 64) rtn(vm, n, "too many arguments"); pos[npos++] = ev(vm, n->list[i], env); continue; }
+        if (!strcmp(an->s, "...")) {
+            Value v = ev(vm, n->list[i], env);
+            if (v.t == T_ARR) { for (int j = 0; j < v.u.a->n; j++) { if (npos >= 64) rtn(vm, n, "too many arguments"); pos[npos++] = arr_at(v.u.a, j); } }
+            else if (v.t == T_OBJ) { Obj *o = v.u.o; for (int j = 0; j < o->n; j++) { if (nnamed >= 64) rtn(vm, n, "too many arguments"); nn[nnamed] = o->k[j]; nv[nnamed++] = o->v[j]; } }
+            else rtn(vm, n, "... in a call needs an array or an object, got %s", type_of(v));
+            continue;
+        }
+        if (nnamed >= 64) rtn(vm, n, "too many arguments");
+        nn[nnamed] = an; nv[nnamed++] = ev(vm, n->list[i], env);
+    }
+    SETLN(vm, n);
+    if (f.t != T_FN && f.t != T_NAT && f.t != T_TYPE) err_not_callable(vm, n->a, n->line, f);
+    if (!nnamed) return call_fn(vm, f, pos, npos, 0, n->line, NULL);
+    return call_named(vm, f, pos, npos, nn, nv, nnamed, n->line);
+}
+
 static Value ev_call(VM *vm, Node *n, Env *env) {
     if (n->pure == 1 && n->a->type == N_IDENT && n->n <= 6) {   /* быстрый путь: f(выражения) — простая функция из одной ветки без асинхронности */
         Var *b = env_find_c(env, n->a);
         if (b && b->v.t == T_FN) {
             Fn *fn = b->v.u.fn; Clause *c = &fn->cl[0];
-            if (!fn->multi && !fn->target && c->simple == 1 && !c->async && c->np == n->n) {
+            if ((!fn->multi || fn->onlysyn) && !fn->target && c->simple == 1 && !c->async && c->np == n->n) {
                 int np = c->np; Value av[6];
                 for (int i = 0; i < np; i++) av[i] = evq(vm, n->list[i], env);
-                vm->curline = n->line; vm->inl = 0;
+                SETLN(vm, n); vm->inl = 0;
+                if (c->mstate != 2 && vm->wid == 0 && memo_ok(vm, c, fn)) return memo_call(vm, c, fn, av, np);
                 if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, fn->env);
                 if (c->vmstate == 1 && VM_OK(c, 0)) {
                     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
@@ -1150,22 +1293,25 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
         Value recv = m->a->type == N_CALL ? ev_call(vm, m->a, env) : ev(vm, m->a, env);
         if (m->flag && recv.t == T_NONE) return V_none();
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
-        vm->curline = n->line;
+        SETLN(vm, n);
         int found = 0;
+        vm->rtcol = m->col; vm->rtline = n->line;
         Value r = call_method(vm, recv, m->name, args, na, m, env, n->line, &found);
+        vm->rtcol = -1;
         if (found) return r;
         f = get_member(vm, recv, m->name, m, env);
     } else {
         f = ev(vm, n->a, env);
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
     }
-    vm->curline = n->line;
+    SETLN(vm, n);
     int muts[16]; int *mp = NULL;
     if (f.t == T_FN && na <= 16) {
         if (!n->pure) { int pu = 1; for (int i = 0; i < na; i++) if (root_ident(n->list[i])) pu = 0; __atomic_store_n(&n->pure, pu ? 1 : 2, __ATOMIC_RELAXED); }
         if (n->pure == 2) { for (int i = 0; i < na; i++) muts[i] = is_mut_path(vm, n->list[i], env); mp = muts; }
     }
     if (f.t != T_FN && f.t != T_NAT && f.t != T_TYPE) err_not_callable(vm, n->a, n->line, f);
+    if (f.t == T_NAT) { vm->rtcol = n->col; vm->rtline = n->line; Value nr = call_fn(vm, f, args, na, 0, n->line, mp); vm->rtcol = -1; return nr; }
     return call_fn(vm, f, args, na, 0, n->line, mp);
 }
 
@@ -1189,9 +1335,12 @@ static inline Value ev(VM *vm, Node *n, Env *env) {
 static Value ev_k(VM *vm, Node *n, Env *env) { (void)vm; (void)env; return n->v; }
 static Value ev_id(VM *vm, Node *n, Env *env) { Var *b = env_find_c(env, n); if (b) return b->v; return ev_slow(vm, n, env); }
 static Value ev_bin_rest(VM *vm, Node *n, Value a, Value b) {
-    if (a.t == T_FLT && (b.t == T_FLT || b.t == T_INT)) {
-        double x = a.u.f, y = b.t == T_FLT ? b.u.f : (double)b.u.i;
-        if (b.t == T_FLT || (b.u.i > -9007199254740992LL && b.u.i < 9007199254740992LL)) switch (n->op) {
+    int ta = a.t, tb = b.t;
+    if ((ta == T_FLT && (tb == T_FLT || tb == T_INT)) || (ta == T_INT && tb == T_FLT)) {
+        double x, y; int ok = 1;
+        if (ta == T_FLT) x = a.u.f; else { ok = a.u.i > -9007199254740992LL && a.u.i < 9007199254740992LL; x = (double)a.u.i; }
+        if (tb == T_FLT) y = b.u.f; else { ok = ok && b.u.i > -9007199254740992LL && b.u.i < 9007199254740992LL; y = (double)b.u.i; }
+        if (ok) switch (n->op) {
             case OP_ADD: return V_flt(x + y);
             case OP_SUB: return V_flt(x - y);
             case OP_MUL: return V_flt(x * y);
@@ -1199,9 +1348,13 @@ static Value ev_bin_rest(VM *vm, Node *n, Value a, Value b) {
             case OP_GT: return V_bool(x > y);
             case OP_LE: return V_bool(x <= y);
             case OP_GE: return V_bool(x >= y);
+            case OP_EQ: return V_bool(x == y);
+            case OP_NE: return V_bool(x != y);
+            case OP_DIV: if (vm->prec == 0 && y != 0) return V_flt(x / y); break;
+            case OP_MOD: if (y != 0) { double r = fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return V_flt(r); } break;
         }
     }
-    return binop(vm, n->op, a, b, n->line);
+    { vm->rtcol = n->col; Value br = binop(vm, n->op, a, b, n->line); vm->rtcol = -1; return br; }
 }
 #define BIN_FN(NAME, FAST) \
 static Value NAME(VM *vm, Node *n, Env *env) { \
@@ -1218,12 +1371,22 @@ BIN_FN(ev_add, if (!__builtin_add_overflow(x, y, &r)) return V_int(r);)
 BIN_FN(ev_sub, if (!__builtin_sub_overflow(x, y, &r)) return V_int(r);)
 BIN_FN(ev_mul, if (!__builtin_mul_overflow(x, y, &r)) return V_int(r);)
 BIN_FN(ev_mod, if (y > 0) { r = x % y; if (r < 0) r += y; return V_int(r); })
+BIN_FN(ev_div, if (y != 0 && vm->prec == 0) return V_flt((double)x / (double)y);)
 BIN_FN(ev_eq, return V_bool(x == y);)
 BIN_FN(ev_ne, return V_bool(x != y);)
 BIN_FN(ev_lt, return V_bool(x < y);)
 BIN_FN(ev_gt, return V_bool(x > y);)
 BIN_FN(ev_le, return V_bool(x <= y);)
 BIN_FN(ev_ge, return V_bool(x >= y);)
+static Value ev_andor(VM *vm, Node *n, Env *env) {
+    int isand = n->op == OP_AND;
+    Value a = ev(vm, n->a, env);
+    if (a.t != T_BOOL) rtn(vm, n, "%s requires bool on the left, got %s", isand ? "and" : "or", type_of(a));
+    if (isand ? !a.u.b : a.u.b) return a;
+    Value b = ev(vm, n->b, env);
+    if (b.t != T_BOOL) rtn(vm, n, "%s requires bool on the right, got %s", isand ? "and" : "or", type_of(b));
+    return b;
+}
 static Value ev_asgn(VM *vm, Node *n, Env *env) { return ev_assign(vm, n, env); }
 static Value ev_callx(VM *vm, Node *n, Env *env) { Value r = ev_call(vm, n, env); if (r.t == T_STREAM && stream_arrchain(r)) return stream_materialize(vm, r); return r; }
 static Value ev_isx(VM *vm, Node *n, Env *env) { return ev_is_expr(vm, n, env); }
@@ -1232,9 +1395,9 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
     Value o = evq(vm, n->a, env); Value i = evq(vm, n->b, env);
     if (o.t == T_ARR && i.t == T_INT) {
         int64_t k = i.u.i, L = o.u.a->n; if (k < 0) k += L;
-        return (uint64_t)k < (uint64_t)L ? o.u.a->v[k] : V_none();
+        return (uint64_t)k < (uint64_t)L ? arr_at(o.u.a, k) : V_none();
     }
-    return ev_index(vm, o, i, n->line);
+    vm->rtcol = n->col; { Value ir = ev_index(vm, o, i, n->line); vm->rtcol = -1; return ir; }
 }
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
     Value o = evq(vm, n->a, env);
@@ -1254,11 +1417,13 @@ static Value ev_select(VM *vm, Node *n, Env *env) {
         case N_INDEX: f = ev_idx; break;
         case N_MEMBER: f = ev_mem; break;
         case N_BIN: {
-            if (n->fold || n->op > OP_GE) break;
+            if (n->fold) break;
+            if (n->op == OP_AND || n->op == OP_OR) { f = ev_andor; break; }
+            if (n->op > OP_GE && n->op != OP_DIV) break;
             int c = n->b->type == N_INT;
             switch (n->op) {
 #define PICK(OP, F) case OP: f = c ? F##_c : F; break;
-                PICK(OP_ADD, ev_add) PICK(OP_SUB, ev_sub) PICK(OP_MUL, ev_mul) PICK(OP_MOD, ev_mod)
+                PICK(OP_DIV, ev_div) PICK(OP_ADD, ev_add) PICK(OP_SUB, ev_sub) PICK(OP_MUL, ev_mul) PICK(OP_MOD, ev_mod)
                 PICK(OP_EQ, ev_eq) PICK(OP_NE, ev_ne) PICK(OP_LT, ev_lt) PICK(OP_GT, ev_gt) PICK(OP_LE, ev_le) PICK(OP_GE, ev_ge)
 #undef PICK
             }
@@ -1325,7 +1490,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 mf->target = (Value *)amalloc(vm, sizeof(Value)); *mf->target = V_none();
                 Value mv = V_none(); mv.t = T_FN; mv.u.fn = mf; return mv;
             }
-            if (!b) { const char *sg = suggest_env(env, n->name->s, 0); if (sg) rt(vm, n->line, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); rt(vm, n->line, "undefined variable \"%s\"", n->name->s); }
+            if (!b) { { const char *nm = n->name->s; int pre = !strncmp(nm, "prefix ", 7), post = !strncmp(nm, "postfix ", 8); if (pre || post || !(isalpha((unsigned char)nm[0]) || nm[0] == '_' || (unsigned char)nm[0] >= 0x80)) rtn(vm, n, "%soperator \"%s\" is not declared", pre ? "prefix " : post ? "postfix " : "", pre ? nm + 7 : post ? nm + 8 : nm); } const char *sg = suggest_env(env, n->name->s, 0); if (sg) rtn(vm, n, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); rtn(vm, n, "undefined variable \"%s\"", n->name->s); }
             return b->v;
         }
         case N_ARR: {
@@ -1334,8 +1499,11 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 Node *x = n->list[i];
                 if (x->type == N_SPREAD) {
                     Value v = ev(vm, x->a, env), it; iter_of(vm, v, &it, x->line);
-                    for (int j = 0; j < it.u.a->n; j++) arr_push(vm, a, it.u.a->v[j]);
+                    for (int j = 0; j < it.u.a->n; j++) arr_push(vm, a, arr_at(it.u.a, j));
                 } else arr_push(vm, a, ev(vm, x, env));
+            }
+            if (n->n == 0 && vm->wid == 0 && !a->kind) {   /* пустой [] — компактный (целые): первое же не-целое развернёт его; зато циклы с += доступны JIT */
+                a->cap = a->cap > 0 ? a->cap : 4; a->raw = amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap); a->kind = AK_INT;
             }
             return V_arr(a);
         }
@@ -1345,7 +1513,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 Node *p = n->list[i];
                 if (p->flag) {
                     Value v = ev(vm, p->a, env);
-                    if (v.t != T_OBJ) rt(vm, n->line, "spread into object requires an object, got %s", type_of(v));
+                    if (v.t != T_OBJ) rtn(vm, n, "spread into object requires an object, got %s", type_of(v));
                     for (int j = 0; j < v.u.o->n; j++) obj_set(vm, o, v.u.o->k[j], v.u.o->v[j]);
                 } else obj_set(vm, o, p->name, ev(vm, p->a, env));
             }
@@ -1375,9 +1543,9 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 if (a.t == T_BIG) return big_norm(big_neg(vm, a.u.big));
                 if (a.t == T_FLT) return V_flt(-a.u.f);
                 if (a.t == T_DEC) return dec_neg(vm, a);
-                rt(vm, n->line, "unary - requires a number, got %s", type_of(a));
+                rtn(vm, n, "unary - requires a number, got %s", type_of(a));
             }
-            if (a.t != T_BOOL) rt(vm, n->line, "not requires bool, got %s", type_of(a));
+            if (a.t != T_BOOL) rtn(vm, n, "not requires bool, got %s", type_of(a));
             return V_bool(!a.u.b);
         }
         case N_BIN: {
@@ -1391,19 +1559,19 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
             if (op == OP_AND || op == OP_OR) {
                 Value a = ev(vm, n->a, env);
                 const char *nm = op == OP_AND ? "and" : "or";
-                if (a.t != T_BOOL) rt(vm, n->line, "%s requires bool on the left, got %s", nm, type_of(a));
+                if (a.t != T_BOOL) rtn(vm, n, "%s requires bool on the left, got %s", nm, type_of(a));
                 if (op == OP_AND ? !a.u.b : a.u.b) return a;
                 Value b = ev(vm, n->b, env);
-                if (b.t != T_BOOL) rt(vm, n->line, "%s requires bool on the right, got %s", nm, type_of(b));
+                if (b.t != T_BOOL) rtn(vm, n, "%s requires bool on the right, got %s", nm, type_of(b));
                 return b;
             }
             if (op == OP_IS) {
                 Value v = ev(vm, n->a, env);
-                if (n->b->type != N_IDENT) rt(vm, n->line, "expected a type name after is");
+                if (n->b->type != N_IDENT) rtn(vm, n, "expected a type name after is");
                 Str *nm = n->b->name; Var *b = env_find(env, nm, NULL);
                 if (b && b->v.t == T_TYPE) return V_bool(has_type(v, b->v.u.td));
                 if (is_typename(nm->s)) return V_bool(match_typename(nm->s, v));
-                rt(vm, n->line, "unknown type \"%s\"", nm->s);
+                rtn(vm, n, "unknown type \"%s\"", nm->s);
             }
             if (op == OP_IN) { Value a = ev(vm, n->a, env); Value b = ev(vm, n->b, env); return V_bool(ev_in(vm, a, b, n->line)); }
             if (op == OP_NC) { Value a = ev(vm, n->a, env); return (a.t == T_NONE || a.t == T_ERR) ? ev(vm, n->b, env) : a; }
@@ -1440,15 +1608,15 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         case N_BLOCK: { Env *e = env_new(vm, env, 0); Value r = exec_block(vm, n->list, n->n, e); env_release(vm, e); if (vm->ctl == 3) { vm->ctl = 0; r = vm->retv; } return r; }
         case N_WHEN: {
             Value c = ev(vm, n->b, env);
-            if (c.t != T_BOOL) rt(vm, n->line, "when condition must be bool, got %s", type_of(c));
+            if (c.t != T_BOOL) rtn(vm, n, "when condition must be bool, got %s", type_of(c));
             if (!c.u.b) return V_none();
             Value f = ev(vm, n->a, env);
-            if (!(f.t == T_FN || f.t == T_NAT)) rt(vm, n->line, "when requires a callback function on the left, got %s", type_of(f));
+            if (!(f.t == T_FN || f.t == T_NAT)) rtn(vm, n, "when requires a callback function on the left, got %s", type_of(f));
             return call_fn(vm, f, NULL, 0, 0, n->line, NULL);
         }
         case N_BIND: {
             Value f = ev(vm, n->a, env);
-            if (!(f.t == T_FN || f.t == T_NAT)) rt(vm, n->line, "f:(...) requires a function, got %s", type_of(f));
+            if (!(f.t == T_FN || f.t == T_NAT)) rtn(vm, n, "f:(...) requires a function, got %s", type_of(f));
             Fn *b = (Fn *)amalloc(vm, sizeof(Fn));
             b->nb = n->n; b->bline = n->line; b->bargs = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n->n + 1));
             for (int i = 0; i < n->n; i++) b->bargs[i] = ev(vm, n->list[i], env);
@@ -1456,13 +1624,14 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
             Value v = V_none(); v.t = T_FN; v.u.fn = b; return v;
         }
         case N_AWAIT: { Value v = ev(vm, n->a, env); return await_value(vm, v, n->line); }
+        case N_NCALL: return ev_ncall(vm, n, env);
         case N_SLICE: return ev_slice(vm, n, env);
         case N_MATCH: return ev_match(vm, n, env);
         case N_IS: return ev_is_expr(vm, n, env);
         case N_FOREACH: return ev_foreach(vm, n, env);
         case N_AS: return ev_as(vm, n, env);
         case N_ASSIGN: return ev_assign(vm, n, env);
-        default: rt(vm, n->line, "unknown node %d", n->type);
+        default: rtn(vm, n, "unknown node %d", n->type);
     }
     return V_none();
 }

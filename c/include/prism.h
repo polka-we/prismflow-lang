@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.9.0"
+#define PRISM_VERSION "0.1.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -45,6 +45,10 @@ void prism_set_output(PrismVM *vm, PrismWriteFn fn, void *user);
 void prism_set_input(PrismVM *vm, PrismReadFn fn, void *user);
 /* Лимит памяти арены в байтах (по умолчанию 256 МБ). */
 void prism_set_memory_limit(PrismVM *vm, size_t bytes);
+/* JIT для горячих числовых циклов `range(..):: i ...`. 0 — выключен (по умолчанию), 1 — переносимый исполнитель,
+ * 2 — машинный код (x86-64 и AArch64; на других платформах работает как 1). При любой неожиданности итерация
+ * выполняется обычным интерпретатором, результат не меняется. Начальное значение можно задать переменной PRISM_JIT. */
+void prism_set_jit(PrismVM *vm, int mode);
 
 /* Выполнить исходный текст. Состояние (переменные верхнего уровня) сохраняется
  * между вызовами одной ВМ; память освобождается при prism_free. */
@@ -62,6 +66,12 @@ void prism_set_module_dir(PrismVM *vm, const char *dir);
 /* Number of threads for ::par (default: number of CPUs, at most 8; 1 = sequential). */
 void prism_set_threads(PrismVM *vm, int n);
 const char *prism_version(void);
+
+/* Static checker (no execution): syntax, undeclared names, wrong calls, constant reassignment, unused names...
+ * Fills out[0..max) and returns the number of diagnostics. severity: 2 = error, 1 = warning. col is 1-based,
+ * 0 if unknown. Used by the prismcheck tool; the interpreter itself never calls it. */
+typedef struct PrismDiag { int line, col, severity; char name[64]; char message[240]; } PrismDiag;
+int prism_check(const char *source, PrismDiag *out, int max);
 
 #ifdef __cplusplus
 }

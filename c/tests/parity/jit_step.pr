@@ -1,0 +1,23 @@
+// шаги внутреннего цикла: переменный положительный, отрицательный литерал, шаг 0 и отрицательный во время выполнения
+n = 3000
+s := [true] * (n + 1)
+range(2, n + 1):: i
+    is s[i] ->
+        range(i * i, n + 1, i):: j
+            s[j] := false
+print(s.filter(_).len() - 2)
+dp := [0] * 201
+range(40):: i
+    range(200, 2 + i % 5, -1):: c
+        dp[c] := max(dp[c], dp[c - 1 - i % 2] + i)
+print(dp[200], dp[10], dp[3])
+t := 0
+range(60):: i
+    range(10, 0, -3):: k
+        t += k * i
+print(t)
+w := 0
+range(50):: i
+    range(0, 10, i % 7 + 1):: k
+        w += k
+print(w)

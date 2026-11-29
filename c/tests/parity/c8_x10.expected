@@ -1,1 +1,2 @@
 RuntimeError (line 2): cannot alias constant "a" as mutable "b"
+2 | b := a

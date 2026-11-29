@@ -55,7 +55,7 @@ A regular `float` is a double: about 15-17 significant digits, so `0.1 + 0.2 == 
 - `0.1d`, `5d` — a literal with the `d` suffix gives an exact decimal number. `dec(x)` does the same from a number or a string. `dec(x, n)` also rounds to `n` digits after the decimal point.
 - `precision(n)` — at the start of the program, it turns on precision for all the code. All fractional literals and division results become decimal, and `/` computes to `n` digits. `precision(0)` returns to the regular double. `precision()` shows the current value (0..1000).
 
-Addition, subtraction and multiplication are exact (the result is rounded to `n` digits, or to 30 without `precision`). Rounding goes away from zero at `.5`. Decimals mix with `int` and with a regular `float`: the result is decimal. `sqrt`, `abs`, `floor`, `ceil`, `round(x, n)`, `**` with an integer exponent, `min`, `max`, `sum` and `avg` work without losing precision. But `sin`, `cos`, `exp`, `log`, `pi`, `random` and a power with a fractional exponent are computed as doubles.
+Addition, subtraction and multiplication are exact (the result is rounded to `n` digits, or to 30 without `precision`). Rounding goes away from zero at `.5`. Decimals mix with `int` and with a regular `float`: the result is decimal. A regular `float` is converted to decimal through its shortest representation that round-trips to the same double (`0.1` → `0.1d`), not through its exact binary value. So `0.1 == 0.1d` and `0.1 + 0.1d == 0.2d` are true, `0.1 < 0.1d` is false, and `0.1 + 0.2 == 0.3d` is false: on the left the addition happened in double before mixing and gave `0.30000000000000004`. `sqrt`, `abs`, `floor`, `ceil`, `round(x, n)`, `**` with an integer exponent, `min`, `max`, `sum` and `avg` work without losing precision. But `sin`, `cos`, `exp`, `log`, `pi`, `random` and a power with a fractional exponent are computed as doubles.
 
 ```
 print(0.1 + 0.2 == 0.3)                   // false: regular float
@@ -66,7 +66,7 @@ print(sqrt(2), round(2 / 3, 4))           // 1.41421356237309504880168872421 0.6
 precision(0)
 ```
 
-Exact numbers are slower than doubles: about 5 µs per operation at `precision(30)`. Turn them on where you need the precision.
+Exact numbers are slower than doubles: at `precision(30)` addition and multiplication are about 3–4 times slower (around 0.07 µs against 0.02 µs), and division takes about 3 µs, over a hundred times slower. Turn them on where you need the precision.
 
 Indexes and counters are `int` only: `a[1.0]` gives an error, so write `a[int(1.0)]`.
 
@@ -118,7 +118,7 @@ print(n, gone)          // [2] 1
 print(n + 9, n - 1, n)  // [2, 9] [] [2]: without := the original array does not change
 ```
 
-`.pop()` removes the last element of a mutable array and returns it. `.pop(i)` removes the element at index `i`. On an empty array, or with a bad index, it is an error.
+`.pop()` removes the last element of a mutable array and returns it. `.pop(i)` removes the element at index `i`. On an empty array, or with a bad index, it is a runtime error (`RuntimeError`), not an `error` value. Reading `a[i]` out of range gives `none` instead.
 
 ```
 st := [1, 2, 3, 4]
@@ -405,7 +405,7 @@ names = users
     select .name.upper()
 ```
 
-The short form equals a chain of methods: `users.filter(_.age > 17).map(_.name)`. To the left of `where` and `select` is a whole expression, and they themselves rank below `and` and `or` in precedence.
+The short form equals a chain of methods: `users.filter(_.age > 17).map(_.name)`. To the left of `where` and `select` is a whole expression, and they themselves rank below `and` and `or` in precedence: `a or b where c` reads as `(a or b) where c`, and `xs where p or q` as `xs where (p or q)`.
 
 ### Stream methods
 
@@ -944,7 +944,7 @@ print(1 << 10, 1024 >> 3)    // 1024 128
 
 ### Math and text
 
-The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).to_string(2)`. Strings: `.repeat(n)`, `.pad_left(n, c)`, `.pad_right(n, c)`.
+The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).to_string(2)`. Strings: `.repeat(n)`, `.pad_left(n, c)`, `.pad_right(n, c)`, `.center(n, c)`, `.count(sub)`, `.last_index_of(sub)`, `.split_once(sep)` (`[left, right]` or `none`), `.strip_prefix(p)`, `.strip_suffix(s)`, `.capitalize()`, `.is_digit()`, `.is_alpha()` (ASCII letters only). `.upper()` / `.lower()` / `.capitalize()` use full Unicode case rules (`"straße".upper()` is `STRASSE`).
 
 ```
 print(pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))   // 1 12 [-4, 1]
@@ -978,15 +978,78 @@ step [a, b] = is a % b == 0 -> [b, a / b]
 
 ### The `_` rule in calls
 
-Inside an argument of a method (`.map(...)`), a `::` body or a definition `f = ...`, the `_` sign refers to that outer function, even if it sits in an argument of an ordinary call. In `f = _ * int(_ / 2)`, both `_` are the same parameter of `f`, and `int` receives a number. So `fact = _ * fact(_ - 1)` is ordinary recursion.
+Inside an argument of a method (`.map(...)`), a `::` body or a definition `f = ...`, the `_` sign refers to that outer function, even if it sits in an argument of an ordinary call. In `f = _ * int(_ / 2)`, both `_` are the same parameter of `f`, and `int` receives a number. So in `fact = _ * fact(_ - 1)` both `_` are the parameter of `fact`, and the call is an ordinary recursive call. That is only a rule of notation: without a base case such recursion never ends (`RecursionError`). Give the base case as a separate rule: `fact 0 = 1` before `fact = _ * fact(_ - 1)` makes `fact(5) == 120`.
 
 ### Specific cases with an ordinary value
 
 After the specific cases of a function you can write `name = value`. This is a general case with no parameters: `parity 0 = "even"`, then `parity = "odd"`.
 
+### Edge cases
+
+- A function or lambda parameter is a local mutable copy: `inc = i -> i += 1` does not change the caller's variable. Arrays and objects are passed by reference: a function can change one only if the caller passed a mutable (`:=`) array; a constant (`=`) array gives a "constant argument" error.
+- `/` on integers without `precision` gives a plain double (`1/3` → `0.3333333333333333`). `div(a, b)` rounds down: `div(-7, 2)` is `-4`, matching `divmod(-7, 2) == [-4, 1]`; `%` agrees with it: `-7 % 2` is `1`.
+- On an empty array `.sum()` gives `0`, while `.avg()`, `.min()` and `.max()` give `none`.
+- `precision(n)` applies to the whole program, imported modules included: calling it in a module changes the precision in the main file too.
+- `request.ints()` with no limit reads all the remaining input, and a second call returns an empty array. With `.take(n)` the input is read line by line, only as many lines as needed, and the rest of the last line read is discarded: for `1 2 3` / `4 5`, `request.ints().take(2)` gives `[1, 2]` and the next `request.ints()` gives `[4, 5]`.
+- `s.remove(i)` and `s.insert(i, x)` on a string return a new string (strings are immutable), while on an array they change it in place.
+
 ### Error texts
 
-Errors are printed in a technical format in English: `SyntaxError (line 3): unexpected token "}"`, `RuntimeError (line 5): cannot compare none and int with <`, `RecursionError: maximum recursion depth exceeded`. For unknown names and methods, a Python-style hint is added: `undefined variable "lenx". Did you mean: "lenn"?`, `array has no method .mapp. Did you mean: .map?` (based on edit distance; there are no hints for names shorter than three characters). The call depth limit is about 100,000 in the C version and about 600 in the playground (a browser stack limit).
+Errors are printed in a technical format in English: `SyntaxError (line 3): unexpected token "}"`, `RuntimeError (line 5): cannot compare none and int with <`, `RecursionError: maximum recursion depth exceeded`. For unknown names and methods, a Python-style hint is added: `undefined variable "lenx". Did you mean: "lenn"?`, `array has no method .mapp. Did you mean: .map?` (based on edit distance; there are no hints for names shorter than three characters). An error also shows the source line, with a caret under the offending place when it is known:
+
+```
+RuntimeError (line 3): undefined variable "foo"
+3 | print(1 + foo(x) + y.bar)
+  |           ^
+```
+
+The call depth limit is about 100,000 in the C version and about 600 in the playground (a browser stack limit).
+
+## Several statements per line and your own operators
+
+`;` ends a statement, exactly like a line break. In `is cond -> a += 1; b += 1` only `a += 1` belongs to the branch, `b += 1` always runs.
+
+```
+a := 0; b := 0
+a += 1; b += 2
+```
+
+Your own operators are declared with a header, like functions, but with a symbol between the parameters:
+
+```
+x <+> y = [x[0] + y[0], x[1] + y[1]]    // infix, two parameters
+~ a = -a                                 // prefix, one parameter
+a ! = fac(a)                             // postfix: used as `5 !`
+[x, y] <?> 0 = x                         // clauses and patterns work as in functions
+[x, y] <?> 1 = y
+print([1, 2] <+> [3, 4], ~ 5, [7, 8] <?> 1)
+```
+
+- An operator is a run of `+ - * / % < > & | ^ ~ ! ? @ $ . :` written **between spaces** (a prefix operator may also follow `(`, `[`, `{` or `,`). Built-in symbols (`+`, `==`, `->`, `..` …) cannot be redefined.
+- Precedence comes from the first character: `*` `/` `%` like multiplication, `+` `-` like addition, `<` `>` between shifts and comparison, `&` `^` `|` like bit operators, `=` `!` like comparison, anything else (`@ ~ ? $ .`) binds tighter than `**`. All are left-associative.
+- A postfix operator is written after its operand and followed by a space, `)`, `,` or the end of the line (`5 !`, `[1, 2 !]`); it binds tighter than any infix operator: `1 + 3 ! * 2` = `1 + (3 !) * 2`.
+- `a @ b` is an ordinary call of the function declared as `a @ b = …`, so it works with the JIT and with patterns.
+- `x @= y` means `x := x @ y`.
+
+## Default and named arguments
+
+A parameter can get a default value with `name: value` in a header written with parentheses. A call can name its arguments with the same `name: value` form:
+
+```
+func(a, b: 2) = a + b
+print(func(2))             // 4        b is 2
+print(func(2, 5))          // 7
+print(func(b: 3, 4))       // 7        4 goes to the only parameter that is not named, a
+print(func(b: 3, a: 4))    // 7
+obj = [a: 6, b: 7]
+print(func(...obj))        // 13       ... spreads an object into named arguments (and an array into positional ones)
+```
+
+- A default may use the parameters before it: `g(x, y: x * 10, z: y + 1)`.
+- Parameters with defaults must come last.
+- Named arguments also work when creating a value of a type: `Point(y: 4, x: 1)`; type fields take defaults with `y: 0` (or `y = 0`).
+- Built-in functions and bound methods do not accept named arguments.
+- `func(obj)` still passes the object itself as one argument. Use `func(...obj)` to unpack it.
 
 ## Practice
 

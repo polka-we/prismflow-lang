@@ -1,0 +1,21 @@
+// массивы из map/to_list превращаются в компактные для JIT; разнотипные остаются обычными
+a := range(500).map(i -> (i * 7919) % 1009).to_list()
+n = a.len()
+range(n):: i
+    range(n - 1 - i):: j
+        is a[j] > a[j + 1] ->
+            t = a[j]
+            a[j] := a[j + 1]
+            a[j + 1] := t
+print(a[0], a[1], a[n - 1])
+m := [1, 2.5, 3, 4]
+x := 0
+range(100):: i
+    x += m[i % 4] ?? 0
+print(x)
+g := range(50).map(i -> range(50).map(j -> (i * j) % 7).to_list()).to_list()
+tot := 0
+range(1, 49):: i
+    range(1, 49):: j
+        tot += g[i - 1][j] + g[i + 1][j] + g[i][j - 1] + g[i][j + 1]
+print(tot)

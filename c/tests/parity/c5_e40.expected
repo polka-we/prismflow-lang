@@ -1,1 +1,2 @@
 RuntimeError (line 3): "a" is a constant (declared with =)
+3 |     a := 2

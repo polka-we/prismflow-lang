@@ -1,1 +1,2 @@
 RuntimeError (line 1): cannot compare float and string with <
+1 | print(1d < "a")

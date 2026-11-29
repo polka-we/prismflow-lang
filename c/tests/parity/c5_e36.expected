@@ -1,1 +1,3 @@
 SyntaxError (line 1): unexpected "true" after expression
+1 | while true
+  |       ^

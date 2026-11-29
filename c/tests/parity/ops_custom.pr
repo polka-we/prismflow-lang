@@ -1,0 +1,43 @@
+a := 0
+b := 0
+a += 1; b += 2
+print(a, b)
+is a > 5 -> a += 10; b += 100
+print(a, b)
+is a > 0 -> a += 10; b += 100
+print(a, b)
+x <+> y = [x[0] + y[0], x[1] + y[1]]
+v **. k = v.map(_ * k)
+~ a = -a
+a @ b = a * 10 + b
+print([1, 2] <+> [3, 4], [1, 2] **. 3, ~ 5, 1 @ 2)
+n := 4
+n @= 7
+print(n)
+print(1 + 2 @ 3 * 2)
+[x, y] |+| [u, v] = [x + u, y + v]
+print([1, 2] |+| [3, 4])
+d := 3
+d @= 2
+print(d)
+r = [1, 2, 3].map(_ @ 1)
+print(r)
+p0 |> f = f(p0)
+double x = x * 2
+print(5 |> double |> double)
+a ++ b =
+    t = a + b
+    t * 2
+print(1 ++ 2)
+[x, y] <?> 0 = x
+[x, y] <?> 1 = y
+print([7, 8] <?> 1, [7, 8] <?> 0)
+total := 0
+range(5):: total @= 3
+print(total)
+range(3):: total += 1; total += 10
+print(total)
+f z =
+    z += 1; z += 1
+    return z
+print(f(0))

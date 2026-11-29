@@ -1,1 +1,3 @@
 SyntaxError (line 1): expected "]", got ":"
+1 | print("abc"[1:2], "abc"[5:9], "abc"[2:1], "abc"[-9:2])
+  |              ^

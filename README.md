@@ -77,8 +77,22 @@ them (see [SECURITY.md](SECURITY.md)).
 
 ## Performance
 
-An interpreter, not a JIT: expect speed somewhere between Lua without JIT and CPython. Algorithmic choices matter
+By default an interpreter: expect speed somewhere between Lua without JIT and CPython. Algorithmic choices matter
 more than micro-tuning — see the sieve example in the tutorial.
+
+**Optional loop JIT (off by default).** The C core can compile hot, innermost numeric `range` loops to machine code
+(x86-64 and AArch64) with a safe fallback to the interpreter:
+
+```sh
+prism --jit 2 prog.pr        # 0 = off (default), 1 = fast loop IR (portable), 2 = native code
+PRISM_JIT=2 prism prog.pr    # same via environment; --no-jit forces it off
+```
+
+Typical gains on numeric loops are 5–15x (a 10M-iteration sum: 0.30 s → 0.02 s). Only simple loops over a `range` with
+numbers/booleans/compact arrays (and calls to small non-recursive functions, `abs`, `min`, `max`, `random`, `int`, `float`, 2-D arrays like `a[i][j]`) qualify; anything else (strings, calls, objects, a type change) rolls back the iteration
+and runs in the interpreter, and a loop that deopts repeatedly is blacklisted.
+Pure recursive functions over numbers (e.g. `fib`) are compiled as a whole: `fib(35)` takes 0.07 s instead of 2 s. Deep recursion, overflow to big integers or non-numeric arguments simply fall back to the interpreter. Embedders: `prism_set_jit(vm, mode)`.
+The AArch64 backend is verified by an encoder test and emulator, not yet on real hardware — please report problems.
 
 ## Repository layout
 

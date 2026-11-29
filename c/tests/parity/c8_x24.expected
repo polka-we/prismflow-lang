@@ -1,1 +1,3 @@
 RuntimeError (line 1): .expand_bfs takes one function
+1 | print([0].expand_bfs(_ -> none, _))
+  |          ^

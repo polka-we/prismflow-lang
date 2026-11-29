@@ -1,0 +1,6 @@
+a func = func(10)
+twice g x = g(g(x))
+inc = _ + 1
+print(inc.a())
+print(inc.twice(5))
+print(inc.nope())

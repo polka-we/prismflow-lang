@@ -1,0 +1,5 @@
+15683.60000000003
+7236 [40, 41, 42, 43, 44]
+46.5
+RuntimeError (line 37): cannot add int and none
+37 |     n += h[i % 3][i % 4]
