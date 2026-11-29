@@ -103,4 +103,4 @@ The AArch64 backend is verified by an encoder test and emulator, not yet on real
 | `docs/` | Built playground (`index.html`, served by GitHub Pages) and tutorials |
 | `examples/` | Sample programs |
 
-Status: 0.9, the syntax may still change before 1.0. License: [MIT](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md).
+Status: 0.10, the syntax may still change before 1.0. License: [MIT](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md).
