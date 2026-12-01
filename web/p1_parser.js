@@ -42,6 +42,31 @@ const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$';
 const COP_CH = '+-*/%<>=&|^~!?@$.:';
 const COP_BUILTIN = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '&', '|', '^', '.', ':', '..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>', '...']);
 
+// escapes \r \0 \xNN \uXXXX \u{X..} inside strings; returns [text, length of the escape] or null if e is not one of them
+function lexEscape(src, j, line, inTick) {
+  const e = src[j + 1];
+  if (e === 'r') return ['\r', 2];
+  if (e === '0' && !/[0-9]/.test(src[j + 2] || '')) return ['\0', 2];
+  if (e !== 'x' && e !== 'u') return null;
+  let cp = -1, adv = 0;
+  if (e === 'x') { const m = /^[0-9a-fA-F]{2}/.exec(src.slice(j + 2, j + 4)); if (m) { cp = parseInt(m[0], 16); adv = 4; } }
+  else if (src[j + 2] === '{') { const m = /^([0-9a-fA-F]{1,6})\}/.exec(src.slice(j + 3, j + 11)); if (m) { cp = parseInt(m[1], 16); adv = 4 + m[1].length; } }
+  else {
+    const m = /^[0-9a-fA-F]{4}/.exec(src.slice(j + 2, j + 6));
+    if (m) {
+      cp = parseInt(m[0], 16); adv = 6;
+      if (cp >= 0xD800 && cp < 0xDC00) {
+        const m2 = src[j + 6] === '\\' && src[j + 7] === 'u' ? /^[0-9a-fA-F]{4}/.exec(src.slice(j + 8, j + 12)) : null;
+        const lo = m2 ? parseInt(m2[0], 16) : -1;
+        if (lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); adv = 12; } else cp = -1;
+      } else if (cp >= 0xDC00 && cp < 0xE000) cp = -1;
+    }
+  }
+  if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000))
+    throw syntaxErr(e === 'x' ? 'bad \\x escape: two hex digits are required' : 'bad \\u escape: use \\uXXXX or \\u{X...}', line);
+  const ch = String.fromCodePoint(cp);
+  return [inTick && (ch === '{' || ch === '}') ? '\\' + ch : ch, adv];
+}
 function syntaxErr(msg, line, col) { const e = new PrismError(msg, line, 'syntax'); if (col != null) e.col = col; return e; }
 
 function lex(src) {
@@ -84,6 +109,7 @@ function lex(src) {
         if (d === '`') { j++; break; }
         if (d === '\\') {
           const e = src[j + 1];
+          const ex = lexEscape(src, j, line, true); if (ex) { s += ex[0]; j += ex[1]; continue; }
           if (e === 'n') s += '\n'; else if (e === 't') s += '\t'; else if (e === '\\') s += '\\'; else if (e === '`') s += '`';
           else if (e === '{' || e === '}') s += '\\' + e;
           else s += '\\' + (e === undefined ? '' : e);
@@ -101,6 +127,7 @@ function lex(src) {
         if (d === c) { j++; break; }
         if (d === '\\') {
           const e = src[j + 1];
+          const ex = lexEscape(src, j, line, false); if (ex) { s += ex[0]; j += ex[1]; continue; }
           if (e === 'n') s += '\n'; else if (e === 't') s += '\t'; else if (e === '\\') s += '\\';
           else if (e === '"' || e === "'") s += e;
           else if (e === '{' || e === '}') s += '\\' + e;

@@ -279,8 +279,11 @@ sort(-_.age) sort([_.a, -_.b])  // ключ-массив: по a, затем п�
 zip flat enumerate
 expand(дети) expand(дети, выход) expand_bfs(дети)  // обход вглубь / вширь
 unique chunk(n) window(n) group_by(f)
-len first last join split lines
-upper lower trim contains
+len first last join(разд) lines chars
+split()  // по любым пробелам, без пустых
+split(разд)  // по разделителю
+upper lower trim contains replace
+index_of count(f) scan partition flat_map min_by max_by
 to_int to_float interpret
 par copy dcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
@@ -431,8 +434,11 @@ sort(-_.age) sort([_.a, -_.b])  // array key: by a, then by b descending
 zip flat enumerate
 expand(kids) expand(kids, exit) expand_bfs(kids)  // depth / breadth walk
 unique chunk(n) window(n) group_by(f)
-len first last join split lines
-upper lower trim contains
+len first last join(sep) lines chars
+split()  // on any whitespace, no empty pieces
+split(sep)  // on the separator
+upper lower trim contains replace
+index_of count(f) scan partition flat_map min_by max_by
 remove(i) insert(i, s)  // strings: return a new string
 to_int to_float interpret
 par copy dcopy</pre></section>
@@ -634,6 +640,31 @@ const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$';
 const COP_CH = '+-*/%<>=&|^~!?@$.:';
 const COP_BUILTIN = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '&', '|', '^', '.', ':', '..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>', '...']);
 
+// escapes \r \0 \xNN \uXXXX \u{X..} inside strings; returns [text, length of the escape] or null if e is not one of them
+function lexEscape(src, j, line, inTick) {
+  const e = src[j + 1];
+  if (e === 'r') return ['\r', 2];
+  if (e === '0' && !/[0-9]/.test(src[j + 2] || '')) return ['\0', 2];
+  if (e !== 'x' && e !== 'u') return null;
+  let cp = -1, adv = 0;
+  if (e === 'x') { const m = /^[0-9a-fA-F]{2}/.exec(src.slice(j + 2, j + 4)); if (m) { cp = parseInt(m[0], 16); adv = 4; } }
+  else if (src[j + 2] === '{') { const m = /^([0-9a-fA-F]{1,6})\}/.exec(src.slice(j + 3, j + 11)); if (m) { cp = parseInt(m[1], 16); adv = 4 + m[1].length; } }
+  else {
+    const m = /^[0-9a-fA-F]{4}/.exec(src.slice(j + 2, j + 6));
+    if (m) {
+      cp = parseInt(m[0], 16); adv = 6;
+      if (cp >= 0xD800 && cp < 0xDC00) {
+        const m2 = src[j + 6] === '\\' && src[j + 7] === 'u' ? /^[0-9a-fA-F]{4}/.exec(src.slice(j + 8, j + 12)) : null;
+        const lo = m2 ? parseInt(m2[0], 16) : -1;
+        if (lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); adv = 12; } else cp = -1;
+      } else if (cp >= 0xDC00 && cp < 0xE000) cp = -1;
+    }
+  }
+  if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000))
+    throw syntaxErr(e === 'x' ? 'bad \\x escape: two hex digits are required' : 'bad \\u escape: use \\uXXXX or \\u{X...}', line);
+  const ch = String.fromCodePoint(cp);
+  return [inTick && (ch === '{' || ch === '}') ? '\\' + ch : ch, adv];
+}
 function syntaxErr(msg, line, col) { const e = new PrismError(msg, line, 'syntax'); if (col != null) e.col = col; return e; }
 
 function lex(src) {
@@ -676,6 +707,7 @@ function lex(src) {
         if (d === '`') { j++; break; }
         if (d === '\\') {
           const e = src[j + 1];
+          const ex = lexEscape(src, j, line, true); if (ex) { s += ex[0]; j += ex[1]; continue; }
           if (e === 'n') s += '\n'; else if (e === 't') s += '\t'; else if (e === '\\') s += '\\'; else if (e === '`') s += '`';
           else if (e === '{' || e === '}') s += '\\' + e;
           else s += '\\' + (e === undefined ? '' : e);
@@ -693,6 +725,7 @@ function lex(src) {
         if (d === c) { j++; break; }
         if (d === '\\') {
           const e = src[j + 1];
+          const ex = lexEscape(src, j, line, false); if (ex) { s += ex[0]; j += ex[1]; continue; }
           if (e === 'n') s += '\n'; else if (e === 't') s += '\t'; else if (e === '\\') s += '\\';
           else if (e === '"' || e === "'") s += e;
           else if (e === '{' || e === '}') s += '\\' + e;
@@ -3166,7 +3199,118 @@ Object.assign(Interp.prototype, {
       if (a.length < 2 || a.length > 3 || typeof a[0] !== 'string' || typeof a[1] !== 'string') throw new PrismError(fn + '(url, body[, headers]): url and body must be strings (use json_str(x) for objects)');
       return httpDo(fn, method, a[0], hdrStr(a[2], fn), a[1], 30000);
     };
+    /* ---- серверные помощники: ответы, маршруты, куки. Сам сервер (listen/serve/WebSocket) есть только в C-движке ---- */
+    const REASON = { 100: 'Continue', 101: 'Switching Protocols', 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 303: 'See Other', 304: 'Not Modified', 307: 'Temporary Redirect', 308: 'Permanent Redirect', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 426: 'Upgrade Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 505: 'HTTP Version Not Supported' };
+    const reason = st => REASON[st] || (st >= 500 ? 'Server Error' : st >= 400 ? 'Client Error' : st >= 300 ? 'Redirect' : st >= 200 ? 'OK' : 'Status');
+    const mkresp = (status, ctype, body) => { const h = {}; if (ctype) h.content_type = ctype; return { status: BigInt(status), headers: h, body }; };
+    const argStatus = (fn, a, idx, dflt) => {
+      if (a.length <= idx || a[idx] === null) return dflt;
+      if (typeof a[idx] !== 'bigint' || a[idx] < 100n || a[idx] > 599n) throw new PrismError(fn + ': status must be an integer 100..599');
+      return Number(a[idx]);
+    };
+    const noBreak = (fn, t) => { if (/[\r\n\0]/.test(t)) throw new PrismError(fn + ': header text must not contain a line break'); };
+    const TXT = 'text/plain; charset=utf-8';
+    const srvNA = fn => nat(fn, () => new PError(fn + ': a web server is not available in the browser; run the program with the C engine: prismflow --serve program.pr'));
+    const urlDec = (t, plus) => {
+      const bytes = []; const enc = new TextEncoder();
+      for (let i = 0; i < t.length; i++) {
+        if (t[i] === '%' && i + 2 < t.length + 0 && /^[0-9a-fA-F]{2}$/.test(t.substr(i + 1, 2))) { bytes.push(parseInt(t.substr(i + 1, 2), 16)); i += 2; }
+        else if (plus && t[i] === '+') bytes.push(32);
+        else for (const b of enc.encode(t[i] >= '\ud800' && t[i] <= '\udbff' ? t.substr(i++, 2) : t[i])) bytes.push(b);
+      }
+      return new TextDecoder().decode(new Uint8Array(bytes));
+    };
+    const routeMatch = (req, pat) => {   /* {ok, pathonly, params} */
+      if (!isPlain(req) || typeof req.method !== 'string' || typeof req.path !== 'string') throw new PrismError('route: first argument is not a request');
+      let pp = pat, mok = true;
+      if (pat[0] !== '/' && pat[0] !== '*') {
+        const sp = pat.indexOf(' '); if (sp < 0) throw new PrismError('route: pattern "' + pat.slice(0, 60) + '" must be "/path" or "METHOD /path"');
+        mok = false;
+        for (const m of pat.slice(0, sp).split('|')) if (m === 'ANY' || m === req.method || (m === 'GET' && req.method === 'HEAD')) mok = true;
+        pp = pat.slice(sp + 1).replace(/^ +/, '');
+      }
+      let rp = req.path; if (rp.length > 1 && rp.endsWith('/')) rp = rp.slice(0, -1);
+      while (pp.length > 1 && pp.endsWith('/')) pp = pp.slice(0, -1);
+      const ps = pp.split('/'), rs = rp.split('/'), params = {}; let ok = true;
+      for (let i = 1; i < ps.length && ok; i++) {
+        const seg = ps[i];
+        if (seg[0] === '*') { params[seg.length > 1 ? seg.slice(1) : 'rest'] = rs.slice(i).join('/'); rs.length = i; break; }
+        if (i >= rs.length) { ok = false; break; }
+        if (seg[0] === ':') { if (rs[i] === '') ok = false; else params[seg.slice(1)] = rs[i]; }
+        else if (seg !== rs[i]) ok = false;
+      }
+      if (ok && rs.length > ps.length && !(ps.length > 1 && ps[ps.length - 1][0] === '*')) ok = false;
+      return { ok: ok && mok, pathonly: ok && !mok, params };
+    };
+    const cookieFn = a => {
+      if (a.length < 2 || a.length > 3 || typeof a[0] !== 'string' || typeof a[1] !== 'string') throw new PrismError('http.cookie(name, value[, options]): name and value are strings');
+      if (!/^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(a[0])) throw new PrismError('http.cookie: bad cookie name');
+      if (/[\x00-\x20",;\\\x7f-￿]/.test(a[1])) throw new PrismError('http.cookie: the value has characters not allowed in a cookie (use http.url_encode)');
+      let r = a[0] + '=' + a[1], hasp = false;
+      if (a.length === 3) {
+        if (!isPlain(a[2])) throw new PrismError('http.cookie: options must be an object');
+        for (const k of Object.keys(a[2])) {
+          const v = a[2][k];
+          if (k === 'max_age' && typeof v === 'bigint') r += '; Max-Age=' + v;
+          else if ((k === 'path' || k === 'domain') && typeof v === 'string') { noBreak('http.cookie', v); if (v.includes(';')) throw new PrismError('http.cookie: bad ' + k); r += '; ' + (k === 'path' ? 'Path=' : 'Domain=') + v; if (k === 'path') hasp = true; }
+          else if (k === 'http_only' && typeof v === 'boolean') { if (v) r += '; HttpOnly'; }
+          else if (k === 'secure' && typeof v === 'boolean') { if (v) r += '; Secure'; }
+          else if (k === 'same_site' && (v === 'Lax' || v === 'Strict' || v === 'None')) r += '; SameSite=' + v;
+          else throw new PrismError("http.cookie: bad option '" + k + '\' (max_age, path, domain, http_only, secure, same_site: "Lax"/"Strict"/"None")');
+        }
+      }
+      return hasp ? r : r + '; Path=/';
+    };
+    const statusFn = a => {
+      if (a.length < 1 || a.length > 2) throw new PrismError('http.status(code[, text])');
+      const st = argStatus('http.status', a, 0, 200);
+      if (a.length === 2 && typeof a[1] !== 'string') throw new PrismError('http.status(code, text): text must be a string');
+      if (a.length === 2) return mkresp(st, TXT, a[1]);
+      return st === 204 || st === 304 ? mkresp(st, null, '') : mkresp(st, TXT, st + ' ' + reason(st) + '\n');
+    };
+    const routeFn = a => {
+      if (a.length !== 2 || !isPlain(a[0]) || typeof a[1] !== 'string') throw new PrismError('req.route(pattern): pattern is a string like "GET /users/:id"');
+      const r = routeMatch(a[0], a[1]); return r.ok ? r.params : null;
+    };
+    const dispatchFn = a => {
+      if (a.length !== 2 || !isPlain(a[0]) || (!isPlain(a[1]) && !Array.isArray(a[1]))) throw new PrismError('req.dispatch(routes): routes is an object ["GET /": handler] or an array of [pattern, handler] pairs');
+      const routes = isPlain(a[1]) ? Object.keys(a[1]).map(k => [k, a[1][k]]) : a[1].map((pr, i) => {
+        if (!Array.isArray(pr) || pr.length !== 2 || typeof pr[0] !== 'string') throw new PrismError('req.dispatch: route ' + (i + 1) + ' must be a [pattern, handler] pair');
+        return pr;
+      });
+      let allow = [];
+      for (const [pat, fn] of routes) {
+        if (!(fn instanceof Closure || fn instanceof Native)) throw new PrismError('req.dispatch: handler for "' + pat.slice(0, 60) + '" is not a function');
+        const r = routeMatch(a[0], pat);
+        if (r.ok) { a[0].params = r.params; return this.callFn(fn, [a[0]], false, 0); }
+        if (r.pathonly) { const sp = pat.indexOf(' '); if (sp > 0) allow.push(pat.slice(0, sp)); }
+      }
+      if (allow.length) { const r = statusFn([405n]); r.headers.allow = allow.join(', '); return r; }
+      return statusFn([404n]);
+    };
+    g.vars.set('route', { v: nat('route', routeFn), mut: false });
+    g.vars.set('dispatch', { v: nat('dispatch', dispatchFn), mut: false });
+    const serverHelpers = {
+      listen: srvNA('http.listen'), serve: srvNA('http.serve'),
+      text: nat('http.text', a => { if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('http.text(text[, status]): text must be a string'); return mkresp(argStatus('http.text', a, 1, 200), TXT, a[0]); }),
+      html: nat('http.html', a => { if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('http.html(html[, status]): html must be a string'); return mkresp(argStatus('http.html', a, 1, 200), 'text/html; charset=utf-8', a[0]); }),
+      json: nat('http.json', a => {
+        if (a.length < 1 || a.length > 2) throw new PrismError('http.json(value[, status]) takes a value and an optional status');
+        let t; try { t = jsonStr(a[0], 0); } catch (e) { if (e instanceof PError) return new PError('http.json: ' + e.message.replace(/^json_str: /, '')); throw e; }
+        return mkresp(argStatus('http.json', a, 1, 200), 'application/json; charset=utf-8', t);
+      }),
+      redirect: nat('http.redirect', a => {
+        if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('http.redirect(url[, status]): url must be a string');
+        noBreak('http.redirect', a[0]);
+        const r = mkresp(argStatus('http.redirect', a, 1, 302), TXT, 'Redirecting to ' + a[0] + '\n'); r.headers.location = a[0]; return r;
+      }),
+      status: nat('http.status', statusFn),
+      cookie: nat('http.cookie', cookieFn),
+      url_encode: nat('http.url_encode', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('http.url_encode(text): text must be a string'); return Array.from(new TextEncoder().encode(a[0])).map(b => /[A-Za-z0-9\-_.~]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '%' + b.toString(16).toUpperCase().padStart(2, '0')).join(''); }),
+      url_decode: nat('http.url_decode', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('http.url_decode(text): text must be a string'); return urlDec(a[0], true); })
+    };
     g.vars.set('http', { v: {
+      ...serverHelpers,
       get: nat('http.get', nobody('http.get', 'GET')), delete: nat('http.delete', nobody('http.delete', 'DELETE')),
       post: nat('http.post', withbody('http.post', 'POST')), put: nat('http.put', withbody('http.put', 'PUT')),
       request: nat('http.request', a => {

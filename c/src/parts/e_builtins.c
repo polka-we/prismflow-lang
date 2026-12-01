@@ -10,6 +10,7 @@ static Value nat_print(VM *vm, Value *a, int n) {
     return V_none();
 }
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
+static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
 static Value nat_range(VM *vm, Value *a, int n) {
     int64_t v[3] = { 0, 0, 1 }; int hasE = 1;
@@ -530,7 +531,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
     it->kind = d->kind; it->f = d->f; it->k = d->k; it->hasE = d->hasE; it->line = d->line ? d->line : line;
     switch (d->kind) {
         case SK_RANGE: it->i = d->s; it->e = d->e; it->st = d->st; break;
-        case SK_LINES: case SK_WORDS: case SK_INTS: break;
+        case SK_LINES: case SK_WORDS: case SK_INTS: case SK_SERVE: break;
         case SK_FROM: it->x = d->other; it->flag = 0; break;
         case SK_ZIP: it->up = iter_new(vm, d->up, line); it->o = iter_new(vm, d->other, line); break;
         case SK_EXPAND: case SK_EXPANDB: it->up = iter_new(vm, d->up, line); it->x = d->other; it->st = d->st; if (d->st) it->vis = obj_new(vm); break;
@@ -590,6 +591,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
             if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
             return 1;
         case SK_LINES: { Str *s; if (!read_line(vm, &s)) return 0; *out = V_str(s); return 1; }
+        case SK_SERVE: { Value v; if (!srv_next(vm, &v)) return 0; *out = v; return 1; }
         case SK_WORDS: case SK_INTS:
             for (;;) {
                 if (it->a && it->i < it->a->n) {

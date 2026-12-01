@@ -84,7 +84,12 @@ text = """first
 second"""
 print(text.lines())                                // ["first", "second"]
 print("a,b,c".split(","), " x ".trim())             // ["a", "b", "c"] x
+print("  a   b  c ".split())                       // ["a", "b", "c"]  (no argument: split on any whitespace)
 ```
+
+`split(sep)` cuts on the exact separator and keeps empty pieces. `split()` without an argument cuts on runs of any whitespace and never gives empty pieces, which is what you want for input like `"1  2   3"`. The full list of string methods is in the reference at the end.
+
+Escapes inside `"…"` and backticks: `\n` (new line), `\t` (tab), `\\` (a backslash), `\"` (a quote), `\'`, `\r` (carriage return), `\0` (the null character), `\xNN` (two hex digits: `\x41` is `A`), `\uXXXX` (four hex digits, `\u00e9` is `é`; a surrogate pair such as `\uD83D\uDE00` gives one character) and `\u{X…}` (1–6 hex digits, `\u{1F600}`). In backticks `\{` gives a literal `{`. A malformed `\x` or `\u` is a syntax error; any other backslash (`\q`) stays in the string as it is. A triple-quoted string has no escapes at all: what you type is what you get.
 
 A regular quoted string does not substitute `{name}` by itself. The substitution is done by `.interpret()` or by backticks.
 
@@ -819,6 +824,78 @@ d = "{\"a\": 1, \"b\": [1, 2.5]}".json()
 print(d.a, d.b[1], json_str(d))           // 1 2.5 {"a":1,"b":[1,2.5]}
 ```
 
+## Web server
+
+Besides sending requests, Prism can receive them: HTTP, static files, WebSocket. The server exists only in the C engine (the browser cannot listen on a port; there `http.listen` returns an `error`). It is off by default: run `prismflow --serve program.pr` (an embedding host calls `prism_set_server(vm, 1)`). It listens on `127.0.0.1` unless you pass `host: "0.0.0.0"`.
+
+### The stream of requests
+
+`http.listen(port)` is a stream of events; every request is one element, and `req.reply(...)` answers it:
+
+```
+n := 0
+http.listen(8080):: req
+    n += 1
+    req.reply(`Hello #{n}: {req.method} {req.path}`)
+```
+
+Requests are handled one at a time, in order, so ordinary variables are safe. A slow client never blocks the others (bytes are read without waiting). An error inside the handler is printed to stderr and the client gets `500`; the server keeps running. If the handler did not reply, the client gets `500` too. `stop` ends the loop and closes the port.
+
+`http.serve(port, handler_or_routes[, options])` is the same loop with the reply built from the handler's return value: a string (`200`), a response (`http.json(...)`), a number (status), `none` (`404`), an `error` (`500`).
+
+### The request
+
+| field | meaning |
+|---|---|
+| `method`, `path` (decoded), `url`, `version` | request line |
+| `query` | object from `?a=1&b=x%20y` (the last value wins) |
+| `headers` | names in lower case, `-` → `_`: `req.headers.user_agent` |
+| `cookies`, `form`, `body` | cookies; urlencoded form; raw body |
+| `ip`, `ws`, `params` | client address; `true` for a WebSocket upgrade; route parameters |
+
+### Replies
+
+`req.reply("text")`, `req.reply(404)`, `req.reply("text", 201)`, `req.reply(response)`. Builders: `http.text`, `http.html`, `http.json(value[, status])`, `http.redirect(url[, status])`, `http.status(code[, text])`, `http.file(path)`, `http.static(req, dir[, prefix])`, `http.cookie(name, value[, [max_age, path, http_only, secure, same_site]])`. A response is an object `[status, headers, body]`; header names are written in `snake_case` (`content_type`). `set_cookie` may be an array.
+
+Files (`http.file`, `http.static`) live in the folder allowed by `--files DIR`; `..` is rejected, and a directory serves its `index.html`.
+
+### Routing
+
+```
+http.serve(8080, [
+    ["GET /", home],
+    ["GET /users/:id", show],          // req.params.id
+    ["POST|PUT /users", save],
+    ["GET /files/*path", download],    // req.params.path = "a/b/c"
+    ["ANY /ping", req -> "pong"]
+])
+```
+
+A wrong path gives `404`, a wrong method `405` with `Allow`. In the stream form use `req.route("GET /users/:id")` (returns the parameters or `none`) or `req.dispatch(routes)`.
+
+### WebSocket
+
+```
+http.listen(8080):: ev
+    ev.kind match
+        is "http" ->
+            is ev.ws -> ev.accept().send("welcome")
+            else -> ev.reply("plain page")
+        is "message" -> http.broadcast(`[{ev.id}] {ev.data}`)
+        is "close" -> print(`{ev.id} left ({ev.code})`)
+        else -> none
+```
+
+`ev.accept()` upgrades the request. Later events have `kind` `"message"` (`id`, `path`, `data`, `binary`) or `"close"` (`code`, `reason`). `ev.send(data)`, `ev.close([code])`, `http.broadcast(data[, except_id])`, `http.clients()`. The server answers pings, pings idle clients every 30 s and drops them after 90 s of silence; frames must be masked, messages ≤ 1 MiB, text must be valid UTF-8.
+
+### Options
+
+`[host, max_body (1 MiB), timeout (10000 ms), max_conns, cors, log, debug, quiet]`. `cors: true` adds `Access-Control-Allow-Origin: *` and answers preflight; `debug: true` shows error text in the `500` page; `log: true` prints one line per request.
+
+### What it does not do
+
+There is no built-in HTTPS/TLS: put a reverse proxy (Caddy, nginx) in front for a public site. No keep-alive (`Connection: close`), no multipart uploads, one listener per program, handlers do not run in parallel (`::par` is not allowed over a server stream). Header block ≤ 64 KB, body ≤ `max_body`, malformed or conflicting `Content-Length`/`Transfer-Encoding` is rejected. Examples: `examples/server/`.
+
 ## Time and concurrency
 
 `time.wait(ms)` pauses the program or a function. Inside a function, only that function waits and the rest keeps running. Calling such a function immediately returns a *task*, and `await` waits for its result. The program finishes when the main code and all the tasks are done.
@@ -911,7 +988,11 @@ A block is opened by a line that ends with `=` (a function header with parameter
 | `len(x)` | the length of a string, array or object |
 | `str(x)`, `type(x)` | the text of a value; the type name |
 | `int(x)`, `float(x)`, `div(a, b)` | conversions; integer division |
-| `abs`, `sqrt`, `floor`, `ceil`, `round`, `min`, `max` | numeric functions |
+| `abs`, `sqrt`, `floor`, `ceil`, `round(x[, n])` | numeric functions |
+| `min(a, b, …)`, `max(a, b, …)`, `min(xs)`, `max(xs)`, `sum(xs)` | smallest / largest / total of several numbers or of an array |
+| `pow`, `gcd`, `divmod`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `log10`, `ord`, `chr` | see "Math and text" |
+| `dec(x)`, `precision(n)` | exact decimal numbers (see "Numbers") |
+| `json_str(x)` | a value as a JSON string |
 | `random()` | a number from 0 to 1 |
 | `error(text)` | create an error value |
 | `from("module")` | load a module |
@@ -920,16 +1001,67 @@ A block is opened by a line that ends with `=` (a function header with parameter
 
 ### Methods
 
-| On | Methods |
-| --- | --- |
-| Arrays and streams | `filter`, `map`, `find`, `any`, `all`, `count`, `reduce(init, f)`, `sum`, `avg`, `min`, `max`, `take(n)`, `skip(n)`, `take_while`, `skip_while`, `sort`, `sort(-_.k)`, `sort([_.a, -_.b])`, `reverse`, `zip`, `flat`, `enumerate`, `unique`, `chunk(n)`, `window(n)`, `group_by(f)`, `expand(children)`, `expand(children, exit)`, `expand_bfs(children)`, `first`, `last`, `index_of`, `join(str)`, `to_list`, `par` |
-| Strings | `remove(i)`, `insert(i, text)` (return a new string), `len`, `upper`, `lower`, `trim`, `split(sep)`, `lines`, `chars`, `replace(a, b)`, `contains`, `starts_with`, `ends_with`, `to_int`, `to_float`, `interpret` |
-| Objects | `keys`, `values`, `copy`, `dcopy` |
-| Mutable arrays (`:=`) | `pop()`, `pop(index)`, `remove(index)`, `insert(index, x)`, `+= x`, `-= k` |
-| Functions | `.from(start)` — an infinite stream of repetition |
-| Input | `request.line()`, `request.lines()`, `request.words()`, `request.ints()` |
+An argument in `[brackets]` may be left out. Methods work on arrays, strings, objects and numbers; many of the array ones also work on streams. Most methods silently ignore extra arguments they do not use (`xs.first(2)` is just `xs.first()`). The call `x.f(a)` is `f(x, a)`, so your own functions work as methods too.
 
-Any function of yours can be called as a method (`x.f(a)` is `f(x, a)`).
+**Strings** (strings are immutable: every method returns a new value; indexes count characters)
+
+| Method | What it does |
+| --- | --- |
+| `len` / `len()` | the number of characters |
+| `upper()`, `lower()`, `capitalize()` | case (full Unicode rules) |
+| `trim()` | removes whitespace at both ends; takes no argument |
+| `split()` | splits on runs of whitespace (spaces, tabs, line breaks) and drops empty pieces: `"  a   b ".split()` is `["a", "b"]` |
+| `split(sep)` | splits on the exact separator and keeps empty pieces: `"a,,b".split(",")` is `["a", "", "b"]`. `split("")` gives the characters |
+| `split_once(sep)` | `[left, right]` at the first separator, or `none` |
+| `lines()` | splits at `\n`; a final line break does not add an empty line. |
+| `chars()` | an array of characters |
+| `contains(s)`, `starts_with(s)`, `ends_with(s)` | `true` / `false` |
+| `index_of(s)`, `last_index_of(s)` | the index of the first / last match, or `none` |
+| `count(sub)` | the number of non-overlapping matches |
+| `replace(a, b)` | replaces all occurrences |
+| `repeat(n)` | the string `n` times (`"ab" * 3` does the same) |
+| `pad_left(n[, c])`, `pad_right(n[, c])`, `center(n[, c])` | pads to width `n` with `c` (a space by default) |
+| `strip_prefix(p)`, `strip_suffix(s)` | removes the prefix / suffix if present |
+| `first()`, `last()`, `take(n)`, `skip(n)`, `reverse()` | the first / last character (`none` if empty), the first `n` characters, all but the first `n`, reversed |
+| `remove(i)`, `insert(i, text)` | a new string without / with the text at the index (a negative index counts from the end) |
+| `is_digit()`, `is_alpha()` | `true` if the string is not empty and has only ASCII digits / ASCII letters |
+| `to_int()`, `to_float()`, `to_number()` | parse the text (spaces around are allowed); an `error` value if it is not a number. `to_number()` gives an `int` for `"12"` and a `float` for `"1.5"`. `to_float()` wants plain decimal notation (no `1e3`); for another base use `int("ff", 16)` |
+| `json()`, `interpret()` | parse JSON; substitute `{name}` from the current variables |
+
+**Arrays and streams.** A function argument `f` is a lambda, a hole `_`, or a function name.
+
+| Method | What it does |
+| --- | --- |
+| `len` / `len()`, `first()`, `last()` | the length; the first / last element (`none` if empty) |
+| `map(f)`, `filter(f)`, `flat_map(f)`, `partition(f)` | transform; keep; transform and flatten one level; `[matching, not matching]` |
+| `find(f)` | the first element for which `f` is true, or `none` |
+| `any(f)`, `all(f)` | the function is required (`xs.all()` is an error) |
+| `count()`, `count(f)` | the number of elements / of matching elements (not a value: `xs.count(2)` is an error, use `xs.count(_ == 2)`) |
+| `contains(x)`, `index_of(x)` | membership (`x in xs` is the same); the index or `none` |
+| `reduce(init, f)`, `reduce(f)` | fold; without `init` the first element starts it |
+| `scan(init, f)`, `scan(f)` | running results |
+| `sum()`, `avg()`, `min()`, `max()` | numbers only; on an empty array `sum()` is `0`, the others are `none` |
+| `min_by(f)`, `max_by(f)` | the element with the smallest / largest key |
+| `sort()`, `sort(key)` | ascending; `key` is a function or an array of keys (`sort(-_.age)`, `sort([_.a, -_.b])`); the sort is stable and returns a new array |
+| `reverse()`, `unique()`, `flat()`, `enumerate()` | reversed; without repeats; one level flatter; `[index, element]` pairs |
+| `zip(other)` | pairs `[a, b]`, as long as the shorter one |
+| `take(n)`, `skip(n)`, `take_while(f)`, `skip_while(f)` | the beginning / the rest |
+| `chunk(n)`, `window(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |
+| `group_by(f)` | an object: key → array of elements |
+| `join()`, `join(sep)` | a string (no separator by default); elements are converted to text |
+| `repeat(n)`, `cycle()` | the array `n` times; an endless repetition (cut it with `take`) |
+| `expand`, `expand_bfs`, `expand_once`, `expand_bfs_once` | tree and graph traversals (see "Tree traversal") |
+| `to_list()`, `copy()`, `dcopy()`, `par` | a stream into an array; shallow / deep copy; parallel mode for `::` |
+
+**Mutable arrays** (in a `:=` variable): `pop()`, `pop(i)`, `remove(i)`, `insert(i, x)`, `+= x`, `-= k`. `pop()` and `remove(i)` return the removed element.
+
+**Objects:** `keys()`, `values()`, `has(key)`, `len()`, `copy()`, `dcopy()`. `key in obj` also works. `obj.len` (without the call) is the field named `len`, so use `obj.len()` or `len(obj)`.
+
+**Numbers:** `to_int()` (cuts the fraction: `-3.7` → `-3`), `to_float()`, `to_string()`, `to_string(base)` for an `int` (`(255).to_string(16)` is `"ff"`).
+
+**Functions:** `f.from(start)` is an infinite stream of repeated application.
+
+**Input:** `request.line()`, `request.lines()`, `request.words()`, `request.ints()`.
 
 ## Additions: bits, math, streams, errors
 

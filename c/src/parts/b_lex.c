@@ -74,6 +74,15 @@ static int cop_builtin(const char *s, int len) {
     for (int k = 0; B[k]; k++) if ((int)strlen(B[k]) == len && !memcmp(B[k], s, (size_t)len)) return 1;
     return 0;
 }
+/* hex-цифры подряд для \x и \u в строках: cnt цифр (или до '}' при cnt == 0) */
+static int lex_hex(const char *s, int n, int j, int cnt, uint32_t *out, int *used) {
+    uint32_t v = 0; int k = 0;
+    while (j + k < n && isxdigit((unsigned char)s[j + k]) && (cnt == 0 ? k < 7 : k < cnt)) {
+        char h = s[j + k]; v = v * 16 + (uint32_t)(h <= '9' ? h - '0' : (h | 32) - 'a' + 10); k++;
+    }
+    if (cnt ? k != cnt : k == 0) return 0;
+    *out = v; *used = k; return 1;
+}
 static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
     int i = 0, line = line0, ls = 0;
     while (i < n) {
@@ -139,6 +148,26 @@ static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
                     if (e == 'n') sb_c(&sb, '\n');
                     else if (e == 't') sb_c(&sb, '\t');
                     else if (e == '\\') sb_c(&sb, '\\');
+                    else if (e == 'r') sb_c(&sb, '\r');
+                    else if (e == '0' && !(j + 2 < n && isdigit((unsigned char)src[j + 2]))) sb_c(&sb, '\0');
+                    else if (e == 'x' || e == 'u') {
+                        uint32_t cp = 0; int used = 0, ok, adv;
+                        if (e == 'x') { ok = lex_hex(src, n, j + 2, 2, &cp, &used); adv = 2 + used; }
+                        else if (j + 2 < n && src[j + 2] == '{') { ok = lex_hex(src, n, j + 3, 0, &cp, &used) && j + 3 + used < n && src[j + 3 + used] == '}'; adv = 4 + used; }
+                        else {
+                            ok = lex_hex(src, n, j + 2, 4, &cp, &used); adv = 2 + used;
+                            if (ok && cp >= 0xD800 && cp < 0xDC00) {
+                                uint32_t lo; int u2;
+                                if (j + 7 < n && src[j + 6] == '\\' && src[j + 7] == 'u' && lex_hex(src, n, j + 8, 4, &lo, &u2) && lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); adv = 12; }
+                                else ok = 0;
+                            } else if (ok && cp >= 0xDC00 && cp < 0xE000) ok = 0;
+                        }
+                        if (!ok || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) synerr(vm, line, e == 'x' ? "bad \\x escape: two hex digits are required" : "bad \\u escape: use \\uXXXX or \\u{X...}");
+                        char b[4]; int k = u8_enc(cp, b);
+                        if (c == '`' && (cp == '{' || cp == '}')) sb_c(&sb, '\\');
+                        sb_add(&sb, b, k);
+                        j += adv; continue;
+                    }
                     else if (e == c || (c != '`' && (e == '"' || e == '\''))) sb_c(&sb, e);
                     else { sb_c(&sb, '\\'); if (e) sb_c(&sb, e); }
                     j += 2; continue;

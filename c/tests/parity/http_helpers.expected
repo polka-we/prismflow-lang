@@ -1,0 +1,9 @@
+[status: 200, headers: [content_type: "application/json; charset=utf-8"], body: "{\"a\":1,\"b\":[1,2]}"]
+[status: 404, headers: [content_type: "text/plain; charset=utf-8"], body: "404 Not Found\n"]
+[status: 302, headers: [content_type: "text/plain; charset=utf-8", location: "/x"], body: "Redirecting to /x\n"]
+a=b; Max-Age=5; HttpOnly; Path=/
+%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%20%D0%BC%D0%B8%D1%80%2F%3F a b cя
+[id: "42"] none none [rest: "42"]
+[rest: "b/c"]
+[status: 200, headers: [content_type: "text/plain; charset=utf-8"], body: "user 42"]
+[status: 405, headers: [content_type: "text/plain; charset=utf-8", allow: "GET"], body: "405 Method Not Allowed\n"]

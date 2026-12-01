@@ -1,0 +1,7 @@
+// Static files from ./public plus one dynamic route.
+//   prismflow --serve --files . static_site.pr
+http.serve(8080, [
+    ["GET /", req -> http.file("public/index.html")],
+    ["GET /time", req -> http.text(`{time.time().text}`)],
+    ["GET /public/*", req -> http.static(req, "public", "/public")]
+])

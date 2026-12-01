@@ -1,0 +1,11 @@
+print(http.json([a: 1, b: [1, 2]]))
+print(http.status(404))
+print(http.redirect("/x"))
+print(http.cookie("a", "b", [max_age: 5, http_only: true]))
+print(http.url_encode("привет мир/?"), http.url_decode("a%20b+c%D1%8F"))
+req = [method: "GET", path: "/users/42/"]
+print(route(req, "GET /users/:id"), route(req, "POST /users/:id"), route(req, "/users"), route(req, "/users/*rest"))
+print(route([method: "GET", path: "/a/b/c"], "/a/*"))
+h r = http.text("user " + r.params.id)
+print(dispatch(req, ["GET /users/:id": h]))
+print(dispatch([method: "POST", path: "/users/1"], [["GET /users/:id", h]]))

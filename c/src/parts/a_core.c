@@ -97,6 +97,7 @@ struct VM {
     int curline, curcol, rtcol, rtline;
     Env *freeenv;
     size_t maxrange;
+    TypeDef *srv_td[2]; void *srv; int srv_on;   /* HTTP-сервер: состояние и разрешение от хоста (по умолчанию выключено) */
 };
 
 /* ---------------------------------------------------------------- ошибки */

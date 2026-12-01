@@ -279,8 +279,11 @@ sort(-_.age) sort([_.a, -_.b])  // ключ-массив: по a, затем п�
 zip flat enumerate
 expand(дети) expand(дети, выход) expand_bfs(дети)  // обход вглубь / вширь
 unique chunk(n) window(n) group_by(f)
-len first last join split lines
-upper lower trim contains
+len first last join(разд) lines chars
+split()  // по любым пробелам, без пустых
+split(разд)  // по разделителю
+upper lower trim contains replace
+index_of count(f) scan partition flat_map min_by max_by
 to_int to_float interpret
 par copy dcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
@@ -431,8 +434,11 @@ sort(-_.age) sort([_.a, -_.b])  // array key: by a, then by b descending
 zip flat enumerate
 expand(kids) expand(kids, exit) expand_bfs(kids)  // depth / breadth walk
 unique chunk(n) window(n) group_by(f)
-len first last join split lines
-upper lower trim contains
+len first last join(sep) lines chars
+split()  // on any whitespace, no empty pieces
+split(sep)  // on the separator
+upper lower trim contains replace
+index_of count(f) scan partition flat_map min_by max_by
 remove(i) insert(i, s)  // strings: return a new string
 to_int to_float interpret
 par copy dcopy</pre></section>

@@ -31,12 +31,13 @@ PrismVM *prism_new(void) {
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; free(p->vm.froot); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p) return;
     free(p->vm.froot); p->vm.froot = NULL;
     if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && (dir[l - 1] == '/')) l--; p->vm.froot = (char *)malloc(l + 1); if (p->vm.froot) { memcpy(p->vm.froot, dir, l); p->vm.froot[l] = 0; } }
 }
+void prism_set_server(PrismVM *p, int enable) { if (p) p->vm.srv_on = enable ? 1 : 0; }
 void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p) { p->vm.http = fn; p->vm.httpud = user; } }
 void prism_set_threads(PrismVM *p, int n) { if (p) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }

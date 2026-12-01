@@ -56,6 +56,19 @@ It installs `prismflow` (the interpreter) and `prismcheck` (the static checker).
 from the latest release; everything else is built locally. Uninstall: delete both files from the install directory
 (the script prints it). Or build by hand with `make -C c install PREFIX=~/.local`.
 
+## Web server
+
+Prism can also receive requests (C engine): HTTP routes, static files, cookies, WebSocket.
+
+```
+http.serve(8080, [
+    ["GET /", req -> "Hello from Prism"],
+    ["GET /users/:id", req -> http.json([id: req.params.id])]
+])
+```
+
+Run it with `prismflow --serve server.pr`. See the tutorial section "Web server" and [`examples/server/`](examples/server). There is no built-in HTTPS; put Caddy or nginx in front for a public site.
+
 ## Run from source
 
 ```sh

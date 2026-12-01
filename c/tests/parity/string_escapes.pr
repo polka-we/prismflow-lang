@@ -1,0 +1,6 @@
+print(ord("\r"), "\x41\x42", "é", "\u{1F600}", len("\u{1F600}"), "😀" == "\u{1F600}")
+x = "a\0b"
+print(len(x), x == "a" + chr(0) + "b")
+print(`v\x7b{1+1}}`)
+print("\\r stays", """raw \r""", "\q", len("\0"))
+print(`tab\there \{x}`)

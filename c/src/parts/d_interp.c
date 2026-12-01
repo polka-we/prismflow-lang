@@ -394,7 +394,9 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
-enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_ARR = 100 };
+enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_ARR = 100 };
+static void srv_foreach(VM *vm, Value f, int line, int inl);
+static int srv_is_stream(Value v);
 struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_t i, k, e, st; Arr *a, *buf, *seen; Obj *vis; Iter **fr; Value *nd; int nfr, cfr; Env *renv; Clause *fc; Env *fenv; int fk; int32_t *uh; int ucap; int resume, jres; };
 static Iter *iter_new(VM *vm, Value v, int line);
 static int iter_next(VM *vm, Iter *it, Value *out);
@@ -1048,6 +1050,10 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
         obj_norm(o);
         for (int i = 0; i < o->n; i++) { Value a[2]; a[0] = V_str(o->k[i]); a[1] = o->v[i]; vm->loopcall = !n->flag; Value rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); vm->loopcall = 0; drain_val(vm, rr, n->line); if (vm->ctl) { int c = vm->ctl; if (c == 3) break; vm->ctl = 0; if (c == 2) break; } }
         return V_none();
+    }
+    if (srv_is_stream(src) && !n->op) {   /* поток запросов сервера: ошибка в обработчике — ответ 500, сервер живёт */
+        int sinl = f.t == T_FN && !f.u.fn->multi && !f.u.fn->target && f.u.fn->cl[0].async && !n->flag;
+        srv_foreach(vm, f, n->line, sinl); return V_none();
     }
     Iter *it = iter_new(vm, src, n->line); Value x; int64_t idx = 0;
     if (n->flag && vm->wid == 0 && vm->nthreads > 1 && f.t == T_FN && !f.u.fn->target) {

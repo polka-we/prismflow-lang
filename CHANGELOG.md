@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 — 2026-11-30
+**Web server.** Prism programs can now receive requests, not only send them (C engine; the browser cannot listen on a port).
+- `http.listen(port[, opts])` is a stream of requests (`http.listen(8080):: req` … `req.reply(...)`); `http.serve(port, handler_or_routes[, opts])` builds the reply from the handler's value. Off by default: CLI `--serve`, host API `prism_set_server(vm, 1)`; binds `127.0.0.1` unless `host` is given.
+- Request object (`method`, `path`, `url`, `query`, `headers`, `cookies`, `body`, `form`, `ip`, `params`), reply helpers `http.text/html/json/redirect/status/file/static/cookie`, `http.url_encode/url_decode`, routing (`GET /users/:id`, `*rest`, `A|B`, `ANY`; 404/405 with `Allow`) via `http.serve` routes, `req.route(...)` and `req.dispatch(...)`.
+- WebSocket: `req.accept()`, `message`/`close` events, `send`, `close`, `http.broadcast`, `http.clients`; pings, idle timeout, masked-frame/UTF-8/size checks.
+- Robust by design: sequential handlers, slow clients never block others (non-blocking poll loop), an error in a handler gives `500` and the server keeps running, flat memory per request, header/body limits, chunked bodies, request-smuggling checks, `..` rejected for files, CRLF injection checks, `Expect: 100-continue`, CORS option.
+- The pure helpers (`http.text/html/json/redirect/status/cookie/url_encode/url_decode`, `route`, `dispatch`) also exist in the JS engine (parity test `http_helpers`); `http.listen`/`http.serve` there return an `error` that says to use the C engine.
+- Not included: built-in HTTPS/TLS (use a reverse proxy such as Caddy or nginx), keep-alive, multipart uploads, several listeners, parallel handlers.
+- String escapes, both engines: `\r`, `\0`, `\xNN`, `\uXXXX` (with surrogate pairs) and `\u{X…}` (before, a backslash before these letters stayed in the string). A malformed `\x`/`\u` is a syntax error. Test `string_escapes`.
+- Tutorial (EN/RU): the reference now lists every string, array, object and number method with its optional arguments (`split()` without an argument splits on whitespace, `join()`, `pad_left(n[, c])`, `sort()`, `count()` …), the escape sequences of strings are described, and the built-in function table is complete.
+- Tests: `python3 tests/server/test_server.py ./prism` (routes, static files, cookies, chunked, limits, 60 parallel clients, WebSocket incl. random garbage); examples in `examples/server/`; tutorial section "Web server".
+
 ## 0.10.0 — 2026-11-29
 A large update since 0.9.0: JIT compiler, prismcheck, richer language and error messages. Everything below is new relative to 0.9.0.
 - Install: `curl -fsSL https://polka-we.github.io/prismflow-lang/install.sh | sh` (prebuilt binaries for Linux x86_64/aarch64, build from source elsewhere, incl. Termux); `make install [PREFIX=…]` / `make uninstall`; the release workflow now builds and tests both Linux architectures and attaches `prismflow-linux-*` / `prismcheck-linux-*`.

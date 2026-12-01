@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.1.0"
+#define PRISM_VERSION "0.11.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -41,6 +41,8 @@ void prism_free(PrismVM *vm);
 void prism_set_file_root(PrismVM *vm, const char *dir);
 /* Сеть: http.* вызывает fn. NULL — выключить (по умолчанию). */
 void prism_set_http_handler(PrismVM *vm, PrismHttpFn fn, void *user);
+/* HTTP-сервер и WebSocket (http.listen / http.serve): 1 — разрешить, 0 — запретить (по умолчанию запрещено). Слушает только 127.0.0.1, пока программа не укажет host. */
+void prism_set_server(PrismVM *vm, int enable);
 void prism_set_output(PrismVM *vm, PrismWriteFn fn, void *user);
 void prism_set_input(PrismVM *vm, PrismReadFn fn, void *user);
 /* Лимит памяти арены в байтах (по умолчанию 256 МБ). */

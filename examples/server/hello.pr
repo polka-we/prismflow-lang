@@ -1,0 +1,5 @@
+// Minimal server.  Run:  prismflow --serve hello.pr   then open http://127.0.0.1:8080/
+n := 0
+http.listen(8080):: req
+    n += 1
+    req.reply(`Hello! Request #{n}: {req.method} {req.path}`)

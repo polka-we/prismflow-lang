@@ -1,0 +1,16 @@
+// WebSocket chat.  prismflow --serve chat.pr   and open http://127.0.0.1:8080/ in two tabs.
+page = [
+    "<!doctype html><meta charset=utf-8><title>chat</title>",
+    "<input id=m><button onclick=\"ws.send(m.value);m.value=''\">send</button><pre id=log></pre>",
+    "<script>ws = new WebSocket('ws://' + location.host + '/ws')",
+    "ws.onmessage = e => log.textContent += e.data + '\\n'</script>"
+].join("\n")
+
+http.listen(8080):: ev
+    ev.kind match
+        is "http" ->
+            is ev.ws -> ev.accept().send("welcome")
+            else -> ev.reply(http.html(page))
+        is "message" -> http.broadcast(`[{ev.id}] {ev.data}`)
+        is "close" -> print(`client {ev.id} left`)
+        else -> none

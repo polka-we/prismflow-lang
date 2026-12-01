@@ -214,6 +214,7 @@ static Value nat_file_list(VM *vm, Value *a, int n) {
     free(names); return V_arr(r);
 }
 
+static void srv_register(VM *vm, Obj *ho);
 /* --- http: через колбэк хоста (TLS и сеть — забота хоста) --- */
 static Value http_do(VM *vm, const char *fn, Str *method, Str *url, const char *hdrs, Str *body, int timeout) {
     if (!vm->http) return V_err(vm, "http is disabled");
@@ -307,6 +308,7 @@ static void setup_io(VM *vm) {
     obj_set(vm, ho, S(vm, "put"), V_nat(reg_nat(vm, "http.put", nat_http_put)));
     obj_set(vm, ho, S(vm, "delete"), V_nat(reg_nat(vm, "http.delete", nat_http_delete)));
     obj_set(vm, ho, S(vm, "request"), V_nat(reg_nat(vm, "http.request", nat_http_request)));
+    srv_register(vm, ho);
     env_def(vm, g, S(vm, "http"), V_obj(ho), 0);
     env_def(vm, g, S(vm, "json_str"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }

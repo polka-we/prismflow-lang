@@ -1,0 +1,37 @@
+// A small JSON API with routes.  prismflow --serve rest_api.pr
+//   curl localhost:8080/todos
+//   curl -X POST localhost:8080/todos -d '{"title":"milk"}'
+//   curl -X DELETE localhost:8080/todos/1
+todos := [[id: 1, title: "learn Prism", done: false]]
+next_id := 2
+
+list req = http.json(todos)
+
+show req =
+    id = req.params.id.to_int()
+    t = todos.find(x -> x.id == id)
+    t match
+        is none -> http.status(404, "no such todo")
+        else -> http.json(t)
+
+create req =
+    body = req.body.json()
+    body match
+        is error -> http.status(400, "bad json")
+        else ->
+            t = [id: next_id, title: body.title, done: false]
+            next_id := next_id + 1
+            todos += t
+            http.json(t, 201)
+
+remove req =
+    id = req.params.id.to_int()
+    todos := todos.filter(x -> x.id != id)
+    http.status(204)
+
+http.serve(8080, [
+    ["GET /todos", list],
+    ["GET /todos/:id", show],
+    ["POST /todos", create],
+    ["DELETE /todos/:id", remove]
+], [log: true])
