@@ -1,3 +1,2 @@
-SyntaxError (line 1): expected identifier, got ")"
+SyntaxError (line 1): `where` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name
 1 | r = range(10).where(_ % 2 == 0).select(_ * 3)
-  | ^

@@ -75,6 +75,7 @@ function wherePass(src) {
   for (let guard = 0; guard < 5000; guard++) {
     const i = a.findIndex(isLow); if (i < 0) break;
     const kw = a[i];
+    if (i > 0 && a[i - 1].t === 'op' && a[i - 1].v === '.') throw syntaxErr('`' + kw.v + '` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name', kw.line);
     let s = i, d = 0;
     for (let k = i - 1; k >= 0; k--) {
       const x = a[k];

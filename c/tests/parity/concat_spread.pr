@@ -1,0 +1,19 @@
+// concat: склейка массивов без раскрытия вложенных; [...a, ...b]: слияние объектов
+a = [1, 2, 3].concat([4, 5, [6, 7]])
+print(a, a.len())
+print([1].concat([2], [3, 4], []))
+print([].concat())
+xs = [1, 2]
+ys = xs.concat([3])
+print(xs, ys)
+print(range(1, 4).concat([9]))
+bad xs = xs.concat(5)
+print(bad:([1]).catch_error(e -> e.message))
+p = [x: 1, y: 2]
+q = [y: 20, z: 3]
+print([...p, ...q])
+print([...q, ...p])
+print([...p, w: 5, ...q, y: 99])
+print([...[1, 2], ...[3]])
+mix() = [...p, 5]
+print(mix:().catch_error(e -> "error"))

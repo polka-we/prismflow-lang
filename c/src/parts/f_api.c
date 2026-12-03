@@ -109,7 +109,7 @@ PrismResult prism_run(PrismVM *p, const char *source) {
         Value top = exec_block(vm, prog, n, vm->user);
         if (vm->ctl == 3) vm->ctl = 0;
         else if (!vm->ctl && top.t == T_STREAM) { Iter *tit = iter_new(vm, top, 0); Value tx; while (iter_next(vm, tit, &tx)) {} }
-        if (vm->ctl) { vm->ctl = 0; rt(vm, vm->curline, "next/stop must be inside a :: loop or a stream stage (select, where, ...)"); }
+        if (vm->ctl) { vm->ctl = 0; rt(vm, vm->ctlline, "`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)"); }
     }
     sched_drain(vm);
     sched_shutdown(vm);

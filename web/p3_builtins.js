@@ -2,8 +2,8 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
-const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
-const STR_METHODS = ['capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
+const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
+const STR_METHODS = ['contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
 const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'insert']);
@@ -270,9 +270,9 @@ Object.assign(Interp.prototype, {
       if (!/^https?:\/\//.test(url)) return new PError(fn + ': url must start with http:// or https://');
       let r;
       try { r = self.opts.http(method, url, headers, body, timeout); }
-      catch (e) { if (e instanceof PrismError || e instanceof NeedInput) throw e; return new PError(fn + ': ' + (e && e.message || e)); }
-      if (r.status >= 400) return new PError(fn + ': HTTP ' + r.status);
+      catch (e) { if (e instanceof PrismError || e instanceof NeedInput) throw e; return new PError(fn + ': ' + (e && e.message || e), { kind: 'HttpError', status: 0n, ok: false, body: '', headers: {}, url }); }
       const h = {}; for (const k of Object.keys(r.headers || {})) h[k.toLowerCase().replace(/-/g, '_')] = String(r.headers[k]);
+      if (r.status >= 400) return new PError(fn + ': HTTP ' + r.status, { kind: 'HttpError', status: BigInt(r.status), ok: false, body: String(r.body == null ? '' : r.body), headers: h, url });
       return { status: BigInt(r.status), ok: true, body: String(r.body), headers: h };
     };
     const nobody = (fn, method) => a => {
@@ -481,12 +481,120 @@ Object.assign(Interp.prototype, {
     }
     return r;
   },
+  /* регулярные выражения (см. p27_regex.js): matches_re contains_re find_re find_all_re replace_re split_re */
+  rxMethod(s, name, a, n) {
+    const want = name === 'replace_re' ? 2 : 1;
+    if (a.length < want) throw this.err('.' + name + ': missing arguments', n);
+    if (typeof a[0] !== 'string') throw this.err('.' + name + '(pattern) needs a string pattern, got ' + typeOf(a[0]), n);
+    let rx;
+    try { rx = Rx.compile(a[0]); } catch (e) { if (e instanceof Rx.RxError) return new PError('invalid pattern: ' + e.message); throw e; }
+    const chars = Array.from(s), cps = chars.map(ch => ch.codePointAt(0)), len = cps.length;
+    const cut = (i, j) => chars.slice(i, j).join('');
+    const gstr = (sl, g) => (sl[2 * g] >= 0 ? cut(sl[2 * g], sl[2 * g + 1]) : null);
+    const mobj = sl => {
+      const groups = [], named = {};
+      for (let i = 1; i <= rx.ngroups; i++) { groups.push(gstr(sl, i)); if (rx.names[i]) named[rx.names[i]] = gstr(sl, i); }
+      return { text: gstr(sl, 0), start: BigInt(sl[0]), end: BigInt(sl[1]), groups, named };
+    };
+    const all = () => {
+      const out = []; let from = 0;
+      while (from <= len) {
+        const sl = Rx.search(rx, cps, from, 0);
+        if (!sl) break;
+        out.push(sl.slice()); from = sl[1];
+        if (sl[1] === sl[0]) { if (from >= len) break; from++; }
+      }
+      return out;
+    };
+    try {
+      switch (name) {
+        case 'matches_re': return Rx.search(rx, cps, 0, 1) !== null;
+        case 'contains_re': return Rx.search(rx, cps, 0, 0) !== null;
+        case 'find_re': { const sl = Rx.search(rx, cps, 0, 0); return sl ? mobj(sl) : null; }
+        case 'find_all_re': return all().map(mobj);
+        case 'replace_re': {
+          const rep = a[1];
+          if (rep instanceof Closure || rep instanceof Native) {
+            const ms = all(), objs = ms.map(mobj); let out = '', last = 0;
+            ms.forEach((sl, i) => { out += cut(last, sl[0]) + str(this.callFn(rep, [objs[i]], false, n)); last = sl[1]; });
+            return out + cut(last, len);
+          }
+          const t = Array.from(str(rep)), parts = []; let run = 0, i = 0;
+          const isD = c => c >= '0' && c <= '9';
+          while (i < t.length) {
+            if (t[i] !== '$') { i++; continue; }
+            if (i > run) parts.push(t.slice(run, i).join(''));
+            let g = -1, adv = 0; const c1 = i + 1 < t.length ? t[i + 1] : '';
+            if (c1 === '$') { parts.push('$'); i += 2; run = i; continue; }
+            if (isD(c1)) {
+              g = +c1; adv = 2; const c2 = i + 2 < t.length ? t[i + 2] : '';
+              if (isD(c2) && g * 10 + +c2 <= rx.ngroups) { g = g * 10 + +c2; adv = 3; }
+              if (g > rx.ngroups) return new PError('the replacement uses $' + g + ', but the pattern has only ' + rx.ngroups + ' group(s)');
+            } else if (c1 === '{') {
+              let j = i + 2; while (j < t.length && t[j] !== '}') j++;
+              if (j >= t.length) return new PError('unterminated ${...} in the replacement');
+              const nb = t.slice(i + 2, j).join('');
+              if (nb.length === 0 || nb.length >= 80) return new PError('bad ${...} in the replacement');
+              if (isD(nb[0])) { g = parseInt(nb, 10); if (g > rx.ngroups) return new PError('the replacement uses ${' + g + '}, but the pattern has only ' + rx.ngroups + ' group(s)'); }
+              else { for (let q = 1; q <= rx.ngroups; q++) if (rx.names[q] === nb) g = q; if (g < 0) return new PError('the pattern has no group named "' + nb + '"'); }
+              adv = j + 1 - i;
+            } else { i++; continue; }
+            parts.push(g); i += adv; run = i;
+          }
+          if (t.length > run) parts.push(t.slice(run).join(''));
+          let out = '', last = 0;
+          for (const sl of all()) {
+            out += cut(last, sl[0]);
+            for (const p of parts) { if (typeof p === 'string') out += p; else if (sl[2 * p] >= 0) out += cut(sl[2 * p], sl[2 * p + 1]); }
+            last = sl[1];
+          }
+          return out + cut(last, len);
+        }
+        default: {   // split_re
+          const out = []; let pos = 0, last = 0;
+          for (;;) {
+            const sl = Rx.search(rx, cps, pos, 0);
+            if (!sl) break;
+            const ms = sl[0], me = sl[1];
+            if (me === ms) { if (ms >= len) break; if (ms === last) { pos = ms + 1; continue; } }
+            out.push(cut(last, ms)); last = me; pos = me;
+          }
+          out.push(cut(last, len));
+          return out;
+        }
+      }
+    } catch (e) {
+      if (e instanceof Rx.RxLimit) return new PError('pattern gave up: too many steps (it backtracks too much on this text)');
+      throw e;
+    }
+  },
+  catchHandler(a, n) {
+    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)', n);
+    return a[0];
+  },
+  /* защищённый вызов: [значение, true] или [значение-ошибка, false] */
+  protCall(f, args, n) {
+    const lc = this.loopcall;
+    try { const r = this.callFn(f, args, false, n); return r instanceof PError ? [r, false] : [r, true]; }
+    catch (e) {
+      if (e instanceof LoopCtl || e instanceof NeedInput || e instanceof RetSig) throw e;
+      this.loopcall = lc;
+      if (e instanceof PrismError) return [new PError(e.message, { kind: e.kind === 'syntax' ? 'SyntaxError' : 'RuntimeError', line: BigInt(e.line || 0) }), false];
+      if (e instanceof RangeError) return [new PError('maximum recursion depth exceeded', { kind: 'RecursionError', line: 0n }), false];
+      throw e;
+    }
+  },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
+      if (name === 'catch_error') return nat(name, a => {
+        const h = this.catchHandler(a, n);
+        if (o instanceof Native && o.deferred) { const [r, ok] = this.protCall(o, [], n); return ok ? r : this.callFn(h, [r], false, n); }
+        return nat(o.name || 'call', args => { const [r, ok] = this.protCall(o, args, n); return ok ? r : this.callFn(h, [r], false, n); });
+      });
       const u = this.ufcs(o, name, n, env); if (u) return u;
-      throw this.err('function has only .from(value)', n);
+      throw this.err('function has only .from(value) and .catch_error(handler)', n);
     }
     if (o instanceof Stream) return this.iterMember(o, name, false, n, env) || (!ARR_ONLY.has(name) && this.ufcs(o, name, n, env)) || this.arrMember(Array.from(o), name, n, env, true);
     if (Array.isArray(o)) return this.iterMember(o, name, true, n, env) || this.arrMember(o, name, n, env, false);
@@ -502,7 +610,12 @@ Object.assign(Interp.prototype, {
       throw this.noMethod('number', name, NUM_METHODS, env, n);
     }
     if (typeof o === 'boolean') { const u = this.ufcs(o, name, n, env); if (u) return u; throw this.noMethod('bool', name, [], env, n); }
-    if (o instanceof PError) { if (name === 'message') return o.message; throw this.err('error has only .message', n); }
+    if (o instanceof PError) {
+      if (name === 'message') return o.message;
+      if (name === 'catch_error') return nat(name, a => this.callFn(this.catchHandler(a, n), [o], false, n));
+      if (o.ex && Object.prototype.hasOwnProperty.call(o.ex, name)) return o.ex[name];
+      return null;
+    }
     if (Object.prototype.hasOwnProperty.call(o, name)) return o[name];
     if (o instanceof TypeDef) throw this.err('type ' + o.name + ' has no member .' + name, n);
     switch (name) {
@@ -585,6 +698,14 @@ Object.assign(Interp.prototype, {
       case 'count': return nat(name, a => { let c = 0n; for (const x of src) if (!a.length || self.pred(a[0], x, n)) c++; return c; });
       case 'first': return nat(name, () => { for (const x of src) return x; return null; });
       case 'to_list': return nat(name, () => Array.from(src));
+      case 'concat': return nat(name, a => {
+        const out = Array.from(src);
+        for (const x of a) {
+          if (Array.isArray(x) || x instanceof Stream) { for (const y of x) out.push(y); }
+          else throw self.err('.concat(...) takes arrays, got ' + typeOf(x) + '; to add one element use xs += x or xs.concat([x])', n);
+        }
+        return out;
+      });
       case 'sum': return nat(name, () => { let s = 0n; for (const x of src) s = typeof s === 'bigint' && typeof x === 'bigint' ? s + x : self.add(s, x, n); return s; });
       case 'reduce': return nat(name, a => {
         let acc, started = false, f;
@@ -671,6 +792,7 @@ Object.assign(Interp.prototype, {
       case 'ends_with': return nat(name, a => s.endsWith(str(a[0])));
       case 'index_of': return nat(name, a => { const i = s.indexOf(str(a[0])); return i < 0 ? null : BigInt(sLen(s.slice(0, i))); });
       case 'replace': return nat(name, a => s.split(str(a[0])).join(str(a[1])));
+      case 'matches_re': case 'contains_re': case 'find_re': case 'find_all_re': case 'replace_re': case 'split_re': return nat(name, a => this.rxMethod(s, name, a, n));
       case 'reverse': return nat(name, () => Array.from(s).reverse().join(''));
       case 'repeat': return nat(name, a => { if (typeof a[0] !== 'bigint' || a[0] < 0n) throw this.err('repeat(n): n must be int >= 0', n); if (Number(a[0]) * s.length > 50000000) throw this.err('string too large', n); return s.repeat(Number(a[0])); });
       case 'pad_left': case 'pad_right': return nat(name, a => {

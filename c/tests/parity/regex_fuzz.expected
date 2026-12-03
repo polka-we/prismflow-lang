@@ -1,0 +1,327 @@
+(( +?[\d_]+?|^é{0,}b[ab]{2}){2}^\w*) | __x__ | none [] ["__x__"] false
+$é{1,2}?^ | a
+b | none [] ["a\nb"] false
+(?i)(?:\w{1,2}([^a]+?é?$\w?|\.+\b)+^x*?)*?\d{1,2}\.[ab]?? | a a a | none [] ["a a a"] false
+(?m)(1{1,2}?\s*b{2})?? | a
+b | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]]] ["a", "\n", "b"] false
+(?m)((a?)+|.??(\wa?x??\W?){1,2})$ | abcabc | [text: "abc", start: 3, end: 6, groups: ["abc", none, "c"], named: [:]] [[text: "abc", start: 3, end: 6, groups: ["abc", none, "c"], named: [:]], [text: "", start: 6, end: 6, groups: ["", "", none], named: [:]]] ["abc", ""] false
+_{1,2}c+?1_{0,} | __x__ | none [] ["__x__"] false
+(?:[\d_]+?(_)(\w??){1,2})(\.??[\d_]+|(?:c*a){1,2}?)*(?<n3>$\d??[\d_]{0,}( \b1*?[^a]+))+? | aab1 c_ | none [] ["aab1 c_"] false
+b{2} | ba ab | none [] ["ba ab"] false
+(?i)(?:c*\d[a-c]??){1,2} | a | none [] ["a"] false
+(?<n10>\d??(?<n79>\bé\s{1,2}\b)??\b)+.{1,2}$ | a | [text: "a", start: 0, end: 1, groups: ["", none], named: [n10: "", n79: none]] [[text: "a", start: 0, end: 1, groups: ["", none], named: [n10: "", n79: none]]] ["", ""] true
+(?<n22>c{1,2}?(?<n87>\W{2})*)?? | 1 22 333 | [text: "", start: 0, end: 0, groups: [none, none], named: [n22: none, n87: none]] [[text: "", start: 0, end: 0, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 1, end: 1, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 2, end: 2, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 3, end: 3, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 4, end: 4, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 5, end: 5, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 6, end: 6, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 7, end: 7, groups: [none, none], named: [n22: none, n87: none]], [text: "", start: 8, end: 8, groups: [none, none], named: [n22: none, n87: none]]] ["1", " ", "2", "2", " ", "3", "3", "3"] false
+1[\d_] | __x__ | none [] ["__x__"] false
+(?:[^a]{1,2}?_{1,2}){1,2}\.{2}.{2} | éaé b | none [] ["éaé b"] false
+[\d_]??[^a]{0,}c{1,2}? | __x__ | none [] ["__x__"] false
+[a-c]+?[ab]{1,2} | 1 22 333 | none [] ["1 22 333"] false
+a{2} *? | a | none [] ["a"] false
+\d+ *?([\d_]{1,2})+.{1,2} | a | none [] ["a"] false
+(?<n62>\b)?^(?<n10>(?:_[a-c]{1,2}_)+a?(?<n48>\W{1,2}\b\W[ab]+)?)+? | cc.cc | none [] ["cc.cc"] false
+(?i)c{0,}[a-c]*?_{1,2}?c+ | __x__ | none [] ["__x__"] false
+b(?:c?.{1,2}){1,2} | abc | [text: "bc", start: 1, end: 3, groups: [], named: [:]] [[text: "bc", start: 1, end: 3, groups: [], named: [:]]] ["a", ""] false
+\d+1*[^a]_* | éaé b | none [] ["éaé b"] false
+[ab]+\.{0,}[ab]??x{1,2}? | __x__ | none [] ["__x__"] false
+[a-c]{1,2} | a
+b | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "b", start: 2, end: 3, groups: [], named: [:]]] ["", "\n", ""] false
+.?_(?:x{2})\w*? | cc.cc | none [] ["cc.cc"] false
+\d{1,2}((c?\w??[ab]?\.|c{2}\s)?1?\.{2})* | 1 22 333 | [text: "1", start: 0, end: 1, groups: [none, none], named: [:]] [[text: "1", start: 0, end: 1, groups: [none, none], named: [:]], [text: "22", start: 2, end: 4, groups: [none, none], named: [:]], [text: "33", start: 5, end: 7, groups: [none, none], named: [:]], [text: "3", start: 7, end: 8, groups: [none, none], named: [:]]] ["", " ", " ", "", ""] false
+[ab]{0,}\.$[a-c]?? | __x__ | none [] ["__x__"] false
+(?:(?<n87>\W{1,2}a+)\w)(x{1,2}($)$)(?<n0>\wa\w){1,2}(x{2}|[a-c]??.{0,}(?<n19>\d+_{2})){2} | a | none [] ["a"] false
+\W{0,} | aab1 c_ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: " ", start: 4, end: 5, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 6, end: 6, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]]] ["a", "a", "b", "1", "c", "_"] false
+(?m)$(?<n77>(x\s??$\w|\d$c+?){1,2}\d)?\s{0,}[\d_]{2} | abcabc | none [] ["abcabc"] false
+\s | __x__ | none [] ["__x__"] false
+\d{2}.{1,2}?é?\.+ | 1 22 333 | none [] ["1 22 333"] false
+ ?.? | aab1 c_ | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 1, end: 2, groups: [], named: [:]], [text: "b", start: 2, end: 3, groups: [], named: [:]], [text: "1", start: 3, end: 4, groups: [], named: [:]], [text: " c", start: 4, end: 6, groups: [], named: [:]], [text: "_", start: 6, end: 7, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]]] ["", "", "", "", "", "", ""] false
+(?i)\W*\W | aab1 c_ | [text: " ", start: 4, end: 5, groups: [], named: [:]] [[text: " ", start: 4, end: 5, groups: [], named: [:]]] ["aab1", "c_"] false
+(?:c{2}a+_*)(?:é+)+?(\w*[ab]*?)*? | aab1 c_ | none [] ["aab1 c_"] false
+(?i)\s+?(1{1,2}\b($c*?|[\d_]{2})*1?|\b(?<n58>a{1,2}x)*$)*? | a | none [] ["a"] false
+(?m)_{2} | __x__ | [text: "__", start: 0, end: 2, groups: [], named: [:]] [[text: "__", start: 0, end: 2, groups: [], named: [:]], [text: "__", start: 3, end: 5, groups: [], named: [:]]] ["", "x", ""] false
+$1*?\.{1,2}? | cc.cc | none [] ["cc.cc"] false
+(?m)\W{0,}_(?<n55>$) | __x__ | [text: "_", start: 4, end: 5, groups: [""], named: [n55: ""]] [[text: "_", start: 4, end: 5, groups: [""], named: [n55: ""]]] ["__x_", ""] false
+(?m)\w{1,2}?([^a]+?)( {1,2}?|[^a]c*)*1 | abcabc | none [] ["abcabc"] false
+(?<n66>_é?? é{2})*?x{1,2} | abc | none [] ["abc"] false
+(?<n32>x{2}\s{1,2}){1,2}[\d_]{2}(x\.|a{0,}\s+?([^a]{0,}é+?$[^a]{2}|\w??)+?[a-c]){2} | 1 22 333 | none [] ["1 22 333"] false
+[a-c]{1,2} | a a a | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 2, end: 3, groups: [], named: [:]], [text: "a", start: 4, end: 5, groups: [], named: [:]]] ["", " ", " ", ""] false
+$(?<n29>\b.{2})+ {2} | abcabc | none [] ["abcabc"] false
+[a-c]*?((?:.??[ab]{1,2}?\.{1,2}){2})*?é | abcabc | none [] ["abcabc"] false
+(\b)*?\b\d*[ab] | éaé b | [text: "b", start: 4, end: 5, groups: [none], named: [:]] [[text: "b", start: 4, end: 5, groups: [none], named: [:]]] ["éaé ", ""] false
+(?m)\s ?(.*x??\d*?|(^\b.+?|\.\.){1,2}?\d??(x*|\.1+)\b)(é+?(?:^){1,2}?)+ | __x__ | none [] ["__x__"] false
+(\dé{1,2}?(?<n29>x_*1+))?^ | a a a | [text: "", start: 0, end: 0, groups: [none, none], named: [n29: none]] [[text: "", start: 0, end: 0, groups: [none, none], named: [n29: none]]] ["a a a"] false
+[\d_]??\W{0,} | a
+b | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "\n", start: 1, end: 2, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]]] ["a", "b"] false
+$(?:\b(_??|c)?_+$) | a a a | none [] ["a a a"] false
+(?m)c\d{2} | a
+b | none [] ["a\nb"] false
+x{0,}.{0,}b[a-c] | aab1 c_ | none [] ["aab1 c_"] false
+1 ??\d+? | a | none [] ["a"] false
+(éb?(?<n2>\s?){0,}(_.{2}1+?[\d_]{1,2}|a??))(_( *\W+\b|[a-c][\d_]+é{0,}[ab]{0,})\s{2}é??)^ | abc | none [] ["abc"] false
+1??(^.|_{1,2}?[^a]+?([a-c]{0,}\w\w*\w{0,})+){0,} |  | [text: "", start: 0, end: 0, groups: [none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none], named: [:]]] [""] true
+b\d{0,}\W??x |  | none [] [""] false
+(?m)é+\s | cc.cc | none [] ["cc.cc"] false
+(?<n88>(?:.{1,2}?){1,2}?(?<n8>[^a]*x*?){1,2}?[\d_]+?\.??)*?a | __x__ | none [] ["__x__"] false
+(?:(1{2}x+?a*)*) | __x__ | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]], [text: "", start: 4, end: 4, groups: [none], named: [:]], [text: "", start: 5, end: 5, groups: [none], named: [:]]] ["_", "_", "x", "_", "_"] false
+(?m)1* | cc.cc | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["c", "c", ".", "c", "c"] false
+.*?a | cc.cc | none [] ["cc.cc"] false
+(\d+?|\w.*)*a | abcabc | [text: "abca", start: 0, end: 4, groups: ["abc"], named: [:]] [[text: "abca", start: 0, end: 4, groups: ["abc"], named: [:]]] ["", "bc"] false
+(?i)(b{1,2}?c{1,2}_*?|([\d_]+?$\w*?c{1,2}|\b)\b_{2})*(?:(?:a??b\W^)*(1{2}| {2})+?a{1,2}?a)\d* | __x__ | none [] ["__x__"] false
+(?<n23>(ax{1,2}?){1,2}x*?(?<n29>\w??1c{2})+){1,2}\s*?[ab]{2} | aab1 c_ | none [] ["aab1 c_"] false
+\b[ab]??é\w{1,2}? |  | none [] [""] false
+((.??1{1,2}?$[\d_]*?|_??)+?(.[^a]+?[\d_]{0,})*?1{2}(\s|\d+?^){1,2}|a^^1{1,2}){1,2}.{0,}(a?)??\.?? | éaé b | none [] ["éaé b"] false
+\.*?c*?(b{1,2}?\.(_??x{2}.{0,}1+){1,2}?|\s{1,2}\d?\.)?? | a | [text: "", start: 0, end: 0, groups: [none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none], named: [:]], [text: "", start: 1, end: 1, groups: [none, none], named: [:]]] ["a"] false
+[\d_]*? +a+(?<n20>($|[ab]\W_+)+$\W*?)? | __x__ | none [] ["__x__"] false
+(?i)[a-c]^(?:[a-c]{1,2})*?\s{1,2} | __x__ | none [] ["__x__"] false
+(?i)\d*?a\s?? |  | none [] [""] false
+[a-c]??(\s*?\s(a*\s*?[ab]{2}|1*1{2})+(?:[\d_]{2})?|(x{1,2}\s*?|\w+?\b)+)*[a-c]([ab]*x{2}($x)|[ab]{0,}\d*(?:^_{1,2}[\d_]{1,2}?.*)*?)? | abc | [text: "ab", start: 0, end: 2, groups: [none, none, none, "b", none], named: [:]] [[text: "ab", start: 0, end: 2, groups: [none, none, none, "b", none], named: [:]], [text: "c", start: 2, end: 3, groups: [none, none, none, "", none], named: [:]]] ["", "", ""] false
+[\d_]+?b^ | éaé b | none [] ["éaé b"] false
+\s+?(?:c\b){0,}((?:\.*?[\d_]?)| {1,2}?){1,2} | éaé b | [text: " ", start: 3, end: 4, groups: [""], named: [:]] [[text: " ", start: 3, end: 4, groups: [""], named: [:]]] ["éaé", "b"] false
+(?i)\w+?(?:(1*\d{2}\w{1,2})+?c){0,} | aab1 c_ | [text: "a", start: 0, end: 1, groups: [none], named: [:]] [[text: "a", start: 0, end: 1, groups: [none], named: [:]], [text: "a", start: 1, end: 2, groups: [none], named: [:]], [text: "b", start: 2, end: 3, groups: [none], named: [:]], [text: "1", start: 3, end: 4, groups: [none], named: [:]], [text: "c", start: 5, end: 6, groups: [none], named: [:]], [text: "_", start: 6, end: 7, groups: [none], named: [:]]] ["", "", "", "", " ", "", ""] false
+\b.{1,2} | __x__ | [text: "__", start: 0, end: 2, groups: [], named: [:]] [[text: "__", start: 0, end: 2, groups: [], named: [:]]] ["", "x__"] false
+(\w*(\Wa{2}x{1,2}\W?|^)+?[^a])?? | éaé b | [text: "", start: 0, end: 0, groups: [none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none], named: [:]], [text: "", start: 1, end: 1, groups: [none, none], named: [:]], [text: "", start: 2, end: 2, groups: [none, none], named: [:]], [text: "", start: 3, end: 3, groups: [none, none], named: [:]], [text: "", start: 4, end: 4, groups: [none, none], named: [:]], [text: "", start: 5, end: 5, groups: [none, none], named: [:]]] ["é", "a", "é", " ", "b"] false
+(?:.*)?? | cc.cc | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["c", "c", ".", "c", "c"] true
+ +?$[\d_]{2} | __x__ | none [] ["__x__"] false
+((?:é)?a){2}_ | abc | none [] ["abc"] false
+(($b{0,}\w){0,}(é[a-c]+|b\w\b[\d_])*){2} | a | [text: "", start: 0, end: 0, groups: ["", none, none], named: [:]] [[text: "", start: 0, end: 0, groups: ["", none, none], named: [:]], [text: "", start: 1, end: 1, groups: ["", none, none], named: [:]]] ["a"] false
+c*?$ | a
+b | [text: "", start: 3, end: 3, groups: [], named: [:]] [[text: "", start: 3, end: 3, groups: [], named: [:]]] ["a\nb"] false
+\W\W*?\b1 | a a a | none [] ["a a a"] false
+(?i)\W{1,2}? | abc | none [] ["abc"] false
+[^a]+?c+c |  | none [] [""] false
+b{2}c+é{1,2}? | ba ab | none [] ["ba ab"] false
+\w{2} | a
+b | none [] ["a\nb"] false
+ {1,2}\W+ | a | none [] ["a"] false
+(?i)\b | a
+b | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]]] ["a", "\n", "b"] false
+(_+?[^a]??.+(a{2}[a-c]??^|\s?\W{2}c{1,2}?){1,2}?|(\s{0,}[a-c]b_{1,2})??a*$x??)*^\W*? | __x__ | [text: "", start: 0, end: 0, groups: [none, none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none, none], named: [:]]] ["__x__"] false
+(c\w+( ?|^a?[^a]*)+|(x{1,2}$)?)\.+\.?(\s+?^$(_+[^a]{0,}|\.+é+$\s+)|\.{2})?? |  | none [] [""] false
+[\d_]+? | 1 22 333 | [text: "1", start: 0, end: 1, groups: [], named: [:]] [[text: "1", start: 0, end: 1, groups: [], named: [:]], [text: "2", start: 2, end: 3, groups: [], named: [:]], [text: "2", start: 3, end: 4, groups: [], named: [:]], [text: "3", start: 5, end: 6, groups: [], named: [:]], [text: "3", start: 6, end: 7, groups: [], named: [:]], [text: "3", start: 7, end: 8, groups: [], named: [:]]] ["", " ", "", " ", "", "", ""] false
+é?[a-c]?(?<n67>($\.*?|[a-c]{0,} {2})[a-c]?[a-c]{2}b+) | abcabc | none [] ["abcabc"] false
+b?(?<n37>[\d_]*(.*\b1[\d_]?)+x{0,}c+?)\d | éaé b | none [] ["éaé b"] false
+(?i) +?(?:\.*?a??($|[a-c]{1,2}[^a])??\W{2}){2} | aab1 c_ | none [] ["aab1 c_"] false
+$^(?<n43>b).{1,2} | a | none [] ["a"] false
+(?m)(?:\d+.*\s{1,2}?){0,} ??\. | abcabc | none [] ["abcabc"] false
+x{1,2}[^a]{1,2}?\s* {2} | a
+b | none [] ["a\nb"] false
+(?i)é{2} | cc.cc | none [] ["cc.cc"] false
+(?:a+?)c([^a])\w{2} | aab1 c_ | none [] ["aab1 c_"] false
+(?:[a-c]{2}.{1,2}?){1,2}?\b[a-c]??\d{1,2}? | éaé b | none [] ["éaé b"] false
+(x*(?<n46>a{0,})+)*((x{2}cé{1,2}?_{1,2}?|\W{2}){1,2}?)+(.?(?:1??)+ *([a-c]+?x?\W??|\s{1,2}?\W+a+?\s+){1,2}?)*?\.+? | aab1 c_ | none [] ["aab1 c_"] false
+[\d_]{1,2}? | a
+b | none [] ["a\nb"] false
+(?i)\w | a | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]]] ["", ""] true
+.{1,2}?_{2} ?c+? | a | none [] ["a"] false
+[\d_]* | éaé b | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["é", "a", "é", " ", "b"] false
+(?i)x*[^a]{1,2}?\.^ | abcabc | none [] ["abcabc"] false
+é+(?<n54>( *$){0,} ) | a
+b | none [] ["a\nb"] false
+\b\d+[^a]* + | __x__ | none [] ["__x__"] false
+\w{1,2}?\.?\W?[^a] | a
+b | [text: "a\nb", start: 0, end: 3, groups: [], named: [:]] [[text: "a\nb", start: 0, end: 3, groups: [], named: [:]]] ["", ""] true
+(?m)\d{2} | aab1 c_ | none [] ["aab1 c_"] false
+.? | 1 22 333 | [text: "1", start: 0, end: 1, groups: [], named: [:]] [[text: "1", start: 0, end: 1, groups: [], named: [:]], [text: " ", start: 1, end: 2, groups: [], named: [:]], [text: "2", start: 2, end: 3, groups: [], named: [:]], [text: "2", start: 3, end: 4, groups: [], named: [:]], [text: " ", start: 4, end: 5, groups: [], named: [:]], [text: "3", start: 5, end: 6, groups: [], named: [:]], [text: "3", start: 6, end: 7, groups: [], named: [:]], [text: "3", start: 7, end: 8, groups: [], named: [:]], [text: "", start: 8, end: 8, groups: [], named: [:]]] ["", "", "", "", "", "", "", "", ""] false
+((\W??_*?)*?(x*?[^a]*?b+?\s*?)* {0,}|.?\w??_+?(\s*\d{2}c.?){1,2}?){2} |  | [text: "", start: 0, end: 0, groups: ["", none, none, none], named: [:]] [[text: "", start: 0, end: 0, groups: ["", none, none, none], named: [:]]] [""] true
+(.{1,2}?(^|\s*é*?)?[\d_]*.{1,2}?)a?(é|\d{1,2}(\d*^[\d_]{1,2}|_\w+? {2}[^a]??)?)*é{1,2}? | __x__ | none [] ["__x__"] false
+.{1,2}x{1,2}?\d | a
+b | none [] ["a\nb"] false
+1{0,}a | a
+b | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]]] ["", "\nb"] false
+(\w+\W{0,}\.*?)?\w+?(?:1??(?<n42>x{1,2}c*?1){1,2}?(?<n15>x+?\b\s_+?)?){2} | 1 22 333 | none [] ["1 22 333"] false
+[\d_]c\b |  | none [] [""] false
+$\b((?<n88>[\d_]{2}[\d_]+\w)+a+[a-c]{1,2}|(?:1\.?)+?$(?<n36>bc*)(c[ab]*1{1,2}?|b{1,2}\b)+){2} | éaé b | none [] ["éaé b"] false
+(?:é??($a*)??(?<n81>x??\s*?\w{2}\w??){0,})*?1*(?<n67>1{0,}(a{1,2}?|^x+\b){1,2}?[\d_]*?) | abcabc | [text: "a", start: 0, end: 1, groups: [none, none, "a", "a"], named: [n81: none, n67: "a"]] [[text: "a", start: 0, end: 1, groups: [none, none, "a", "a"], named: [n81: none, n67: "a"]], [text: "bca", start: 1, end: 4, groups: [none, "bc", "a", "a"], named: [n81: "bc", n67: "a"]]] ["", "", "bc"] false
+(?m)((?:a* *)??){2}_*[ab]{1,2}? | éaé b | [text: "a", start: 1, end: 2, groups: [""], named: [:]] [[text: "a", start: 1, end: 2, groups: [""], named: [:]], [text: " b", start: 3, end: 5, groups: [" "], named: [:]]] ["é", "é", ""] false
+(?i)_+ | 1 22 333 | none [] ["1 22 333"] false
+[^a]?\b(?<n77>[a-c]*?x{2}(?<n75>c+\b_?$)*?(\d{1,2}?a??)??){2}c{0,} | éaé b | none [] ["éaé b"] false
+(?i)\.?\W{1,2}é(?<n9>b{1,2}) | a | none [] ["a"] false
+(?:^){1,2}? | 1 22 333 | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]]] ["1 22 333"] false
+$ | 1 22 333 | [text: "", start: 8, end: 8, groups: [], named: [:]] [[text: "", start: 8, end: 8, groups: [], named: [:]]] ["1 22 333"] false
+(?m)b* | __x__ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["_", "_", "x", "_", "_"] false
+c?\s?? | a | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]]] ["a"] false
+(?i)(?:(?<n57>x{0,}1{2}a{1,2})+(?:^\W\W{2}\b))*(?:($|é{1,2}c{1,2}?.{2})?\d{0,} *?\b)* | abc | [text: "", start: 0, end: 0, groups: [none, none], named: [n57: none]] [[text: "", start: 0, end: 0, groups: [none, none], named: [n57: none]], [text: "", start: 1, end: 1, groups: [none, none], named: [n57: none]], [text: "", start: 2, end: 2, groups: [none, none], named: [n57: none]], [text: "", start: 3, end: 3, groups: [none, none], named: [n57: none]]] ["a", "b", "c"] false
+é\b[^a]*? | 1 22 333 | none [] ["1 22 333"] false
+^ | a a a | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]]] ["a a a"] false
+(\W{2}|\w*){1,2}?(_{1,2}?|$)+?b*? |  | [text: "", start: 0, end: 0, groups: ["", ""], named: [:]] [[text: "", start: 0, end: 0, groups: ["", ""], named: [:]]] [""] true
+^(\W?)[^a]+?((?<n20>^[a-c]x{1,2}?)?\s(\w|[a-c]+\d)|(\.*?\.{2}$|\b {2}){1,2}?(?:$))*? | __x__ | [text: "_", start: 0, end: 1, groups: ["", none, none, none, none], named: [n20: none]] [[text: "_", start: 0, end: 1, groups: ["", none, none, none, none], named: [n20: none]]] ["", "_x__"] true
+_{0,}b+?c{1,2}? | 1 22 333 | none [] ["1 22 333"] false
+c+[\d_]{2}\w{0,} | a a a | none [] ["a a a"] false
+(\W(_??\d*?\s+?[^a]{0,}|c{1,2} +c)*?\w+?(\.\d^){0,}|$)?? | éaé b | [text: "", start: 0, end: 0, groups: [none, none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none, none], named: [:]], [text: "", start: 1, end: 1, groups: [none, none, none], named: [:]], [text: "", start: 2, end: 2, groups: [none, none, none], named: [:]], [text: "", start: 3, end: 3, groups: [none, none, none], named: [:]], [text: "", start: 4, end: 4, groups: [none, none, none], named: [:]], [text: "", start: 5, end: 5, groups: [none, none, none], named: [:]]] ["é", "a", "é", " ", "b"] false
+[a-c] | a a a | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 2, end: 3, groups: [], named: [:]], [text: "a", start: 4, end: 5, groups: [], named: [:]]] ["", " ", " ", ""] false
+(?i)(?<n82>(?<n98>.*?a[^a]{1,2}){0,})? | a
+b | [text: "a\nb", start: 0, end: 3, groups: ["a\nb", "a\nb"], named: [n82: "a\nb", n98: "a\nb"]] [[text: "a\nb", start: 0, end: 3, groups: ["a\nb", "a\nb"], named: [n82: "a\nb", n98: "a\nb"]], [text: "", start: 3, end: 3, groups: ["", none], named: [n82: "", n98: none]]] ["", ""] true
+(?m)(?<n46>1) +[ab]{2} | 1 22 333 | none [] ["1 22 333"] false
+(?i) {1,2}\.{2}. | cc.cc | none [] ["cc.cc"] false
+c+?(é+([a-c]+ |\b)??c{2}|c*?\W{0,}c)+ | a | none [] ["a"] false
+(?<n4>[a-c]+? [ab]\s{1,2})?? | cc.cc | [text: "", start: 0, end: 0, groups: [none], named: [n4: none]] [[text: "", start: 0, end: 0, groups: [none], named: [n4: none]], [text: "", start: 1, end: 1, groups: [none], named: [n4: none]], [text: "", start: 2, end: 2, groups: [none], named: [n4: none]], [text: "", start: 3, end: 3, groups: [none], named: [n4: none]], [text: "", start: 4, end: 4, groups: [none], named: [n4: none]], [text: "", start: 5, end: 5, groups: [none], named: [n4: none]]] ["c", "c", ".", "c", "c"] false
+(?i)(?: *?(\W+\.[a-c]*|$[\d_]*$ {1,2}?)?) | a | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]]] ["a"] false
+(?i)$ | éaé b | [text: "", start: 5, end: 5, groups: [], named: [:]] [[text: "", start: 5, end: 5, groups: [], named: [:]]] ["éaé b"] false
+\s*? | 1 22 333 | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 6, end: 6, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]], [text: "", start: 8, end: 8, groups: [], named: [:]]] ["1", " ", "2", "2", " ", "3", "3", "3"] false
+(?m)\w{1,2}?[ab]?1*? | aab1 c_ | [text: "aa", start: 0, end: 2, groups: [], named: [:]] [[text: "aa", start: 0, end: 2, groups: [], named: [:]], [text: "b", start: 2, end: 3, groups: [], named: [:]], [text: "1", start: 3, end: 4, groups: [], named: [:]], [text: "c", start: 5, end: 6, groups: [], named: [:]], [text: "_", start: 6, end: 7, groups: [], named: [:]]] ["", "", "", " ", "", ""] false
+(?m)(?i)(( {1,2}[ab]*?$\d)(x{1,2}?)?(é)*?b{1,2}|\s??([ab]^)*(?:$ ?.)x?)(c+([a-c]*)*?_*é??){0,} | a | none [] ["a"] false
+é{0,}c?? | cc.cc | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["c", "c", ".", "c", "c"] false
+[\d_]b(é?(?<n48>1b\W??)*)+?([a-c]??|\w+)?? | abc | none [] ["abc"] false
+1 | a a a | none [] ["a a a"] false
+\.+?x??([ab]\b|\b\Wc(?:\b\W{1,2}\b)??)([^a](?:[a-c]+?_?$)??)? |  | none [] [""] false
+(?i) ? | __x__ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["_", "_", "x", "_", "_"] false
+^ | aab1 c_ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]]] ["aab1 c_"] false
+(\b\s+?$|\s?[ab]?){1,2}?[\d_]+?\w+?(ac.?(\W?a{1,2}[ab]{1,2}|\W{1,2}1\W{1,2}[\d_])){1,2}? | a | none [] ["a"] false
+\.?(($){1,2}\.+(c??|.??){1,2}|\b)?[\d_]{1,2}? | éaé b | none [] ["éaé b"] false
+_? | abc | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]]] ["a", "b", "c"] false
+(?<n61>é{1,2}x+\W+?(\w\W+[a-c]??))+[a-c]+?\w+_{2} | a | none [] ["a"] false
+(?m)1?^^[\d_]+ | éaé b | none [] ["éaé b"] false
+[ab]{1,2} | ba ab | [text: "ba", start: 0, end: 2, groups: [], named: [:]] [[text: "ba", start: 0, end: 2, groups: [], named: [:]], [text: "ab", start: 3, end: 5, groups: [], named: [:]]] ["", " ", ""] false
+($$1{2}[^a]+?)? | cc.cc | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]], [text: "", start: 4, end: 4, groups: [none], named: [:]], [text: "", start: 5, end: 5, groups: [none], named: [:]]] ["c", "c", ".", "c", "c"] false
+(?i)\s(?:c+([\d_]\s?[^a]{2}x{2}){0,}\s??){0,} | a | none [] ["a"] false
+_*[ab]{2} |  | none [] [""] false
+( 1+\d*\s*|^^\W+?(\d??|\s\.{1,2}){0,})+?$_ | a
+b | none [] ["a\nb"] false
+(\b\d{1,2})?? | abcabc | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]], [text: "", start: 4, end: 4, groups: [none], named: [:]], [text: "", start: 5, end: 5, groups: [none], named: [:]], [text: "", start: 6, end: 6, groups: [none], named: [:]]] ["a", "b", "c", "a", "b", "c"] false
+(b+\W)+?(x+( {2}é??\.?|_){1,2}_+\w{2}|(?<n89>.*?)?(\s{1,2}?|\d{0,}[\d_]{2}){2}c)+?1 |  | none [] [""] false
+é+\d*c | a
+b | none [] ["a\nb"] false
+(?:\w??a)\W{2} | éaé b | none [] ["éaé b"] false
+\s_\d? | ba ab | none [] ["ba ab"] false
+\w | a a a | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 2, end: 3, groups: [], named: [:]], [text: "a", start: 4, end: 5, groups: [], named: [:]]] ["", " ", " ", ""] false
+b*[a-c]{2} |  | none [] [""] false
+c+ [ab]\W?? |  | none [] [""] false
+([a-c]{0,}\s+.+)?\W(\.?|(?<n34>^\W{2}\s*\.{0,})+\d(a??|.$)*(?:a{1,2}.{1,2}\d{2}x+?)*)a+ | éaé b | none [] ["éaé b"] false
+b*_{0,} | a a a | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["a", " ", "a", " ", "a"] false
+(_|b*?)? | a | [text: "", start: 0, end: 0, groups: [""], named: [:]] [[text: "", start: 0, end: 0, groups: [""], named: [:]], [text: "", start: 1, end: 1, groups: [""], named: [:]]] ["a"] false
+\d\.+[ab]+? | a a a | none [] ["a a a"] false
+(?:\s{1,2}?)+ | aab1 c_ | [text: " ", start: 4, end: 5, groups: [], named: [:]] [[text: " ", start: 4, end: 5, groups: [], named: [:]]] ["aab1", "c_"] false
+((?:é{2}a*x??)*1*?){1,2}\W?_[^a]?? | abcabc | none [] ["abcabc"] false
+[\d_]{1,2}$a | a | none [] ["a"] false
+(?<n72>(\W?\w*)*?\w+\w)+(^(?:\d[^a]{1,2}\W??){1,2}|.??\.{0,}$\b)??[\d_]+? |  | none [] [""] false
+x | abc | none [] ["abc"] false
+(([^a]{0,}^\w{0,}1{1,2}){2}^[^a]|(^|\d*?$\b){1,2}[^a]{1,2}?)?([^a](\w*1+?\b)(?:\W+?\w?)|\d([\d_]*?|_{0,}[ab]{2}\.)?)+? | abc | none [] ["abc"] false
+c*?\W??(?<n14> {1,2}(?:\b){1,2}?(xa{2}[a-c]\d+?|\.){0,}[\d_]{1,2}?){0,}(?<n35>_{2}_??b??)? | __x__ | [text: "__", start: 0, end: 2, groups: [none, none, "__"], named: [n14: none, n35: "__"]] [[text: "__", start: 0, end: 2, groups: [none, none, "__"], named: [n14: none, n35: "__"]], [text: "", start: 2, end: 2, groups: [none, none, none], named: [n14: none, n35: none]], [text: "__", start: 3, end: 5, groups: [none, none, "__"], named: [n14: none, n35: "__"]], [text: "", start: 5, end: 5, groups: [none, none, none], named: [n14: none, n35: none]]] ["", "x", ""] false
+1\.?? | a | none [] ["a"] false
+x\b((?:\W{2}[^a]*?\W){1,2}?(?<n26>é*?x{2}[^a]{1,2}){1,2}|é[ab]) |  | none [] [""] false
+(\W+ +c+?1{2})[ab]*?(a{2}b{1,2}|[\d_]$[a-c]\W*) | __x__ | none [] ["__x__"] false
+^((\b é){2}\.($|^){1,2}?|[\d_]*?c{1,2}b{1,2}?[a-c]+){1,2}(\w+?c?(?<n8>^c)+.?|^)\. | aab1 c_ | none [] ["aab1 c_"] false
+.*b+(?:_[a-c]\s(?<n50>x+\s*?[^a]b))?? | a
+b | [text: "b", start: 2, end: 3, groups: [none], named: [n50: none]] [[text: "b", start: 2, end: 3, groups: [none], named: [n50: none]]] ["a\n", ""] false
+($x{1,2}[a-c])??((?:[a-c]{1,2}?\W{1,2}?\W[ab])a+(\d*))+? | a
+b | none [] ["a\nb"] false
+(?<n31>\bx{2}x{1,2})+?\W{2} | a a a | none [] ["a a a"] false
+\b | a a a | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["a", " ", "a", " ", "a"] false
+[ab]\b |  | none [] [""] false
+(?m)c+ | 1 22 333 | none [] ["1 22 333"] false
+(?:(.{2}|$1*){1,2})+?( +\.{2}\W{1,2}?[\d_]?|([ab]*?_{0,})x?) | ba ab | [text: "ba a", start: 0, end: 4, groups: [" a", "", ""], named: [:]] [[text: "ba a", start: 0, end: 4, groups: [" a", "", ""], named: [:]], [text: "", start: 5, end: 5, groups: ["", "", ""], named: [:]]] ["", "b"] true
+$b\s?? |  | none [] [""] false
+(?m)(?i)é+\w(?<n30>\d{0,}$)? | a | none [] ["a"] false
+(?m)\d{1,2}?a+?1*x? | 1 22 333 | none [] ["1 22 333"] false
+x+ | a a a | none [] ["a a a"] false
+[a-c](é?){0,}  | a a a | [text: "a ", start: 0, end: 2, groups: [none], named: [:]] [[text: "a ", start: 0, end: 2, groups: [none], named: [:]], [text: "a ", start: 2, end: 4, groups: [none], named: [:]]] ["", "", "a"] false
+(?<n38>b??b[ab][a-c]?)+?1{1,2}?(?<n66>\s*){2}a |  | none [] [""] false
+(^[a-c])(?:\W?$)+?$ | abcabc | none [] ["abcabc"] false
+( *[ab](.+\s??[a-c]c*)?[a-c]{1,2}?|[ab]?) | ba ab | [text: "ba ab", start: 0, end: 5, groups: ["ba ab", "a a"], named: [:]] [[text: "ba ab", start: 0, end: 5, groups: ["ba ab", "a a"], named: [:]], [text: "", start: 5, end: 5, groups: ["", none], named: [:]]] ["", ""] true
+(b+?x*?\b|[a-c]+\.){0,} | aab1 c_ | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]], [text: "", start: 4, end: 4, groups: [none], named: [:]], [text: "", start: 5, end: 5, groups: [none], named: [:]], [text: "", start: 6, end: 6, groups: [none], named: [:]], [text: "", start: 7, end: 7, groups: [none], named: [:]]] ["a", "a", "b", "1", " ", "c", "_"] false
+(?i)^(.(\.??){1,2}$|x(?<n66>\b\W{0,}1+ +)([a-c]+?\d+?)+?){2}(?:_{1,2}?b+?([a-c]{2}){1,2}c)? | abcabc | none [] ["abcabc"] false
+(?:^.?\b)??(1{2}(?:b\W*[\d_]{2}\b)+(é$)??){0,}(?:(?<n62>é{0,}\sc{1,2}[a-c]?){1,2}? +[^a]*?)*[^a]+? | éaé b | [text: "é", start: 0, end: 1, groups: [none, none, none], named: [n62: none]] [[text: "é", start: 0, end: 1, groups: [none, none, none], named: [n62: none]], [text: "é", start: 2, end: 3, groups: [none, none, none], named: [n62: none]], [text: " ", start: 3, end: 4, groups: [none, none, none], named: [n62: none]], [text: "b", start: 4, end: 5, groups: [none, none, none], named: [n62: none]]] ["", "a", "", "", ""] false
+\w([^a]+([ab]+?^[a-c]+?)x+?|$$)x{1,2} | a
+b | none [] ["a\nb"] false
+\s?.+(?<n20>\.*1{0,}\b\d*?)+ | abcabc | [text: "abcabc", start: 0, end: 6, groups: [""], named: [n20: ""]] [[text: "abcabc", start: 0, end: 6, groups: [""], named: [n20: ""]]] ["", ""] true
+(?:[\d_][ab]{1,2}?)?[\d_]\w{1,2}? | éaé b | none [] ["éaé b"] false
+(?m)(?:(?:[ab]^\d?){1,2}(?<n78>^\d??){2})1+?(?:\W{1,2}?[a-c]x*[\d_]+){1,2}? | cc.cc | none [] ["cc.cc"] false
+(?m)[ab]*?((c*?é{0,}a+?)[\d_]+?[a-c]+\b)*.{1,2} | a | [text: "a", start: 0, end: 1, groups: [none, none], named: [:]] [[text: "a", start: 0, end: 1, groups: [none, none], named: [:]]] ["", ""] true
+(?i)^$[\d_]*?$ | cc.cc | none [] ["cc.cc"] false
+(?i)[a-c]{1,2}?(?:b{1,2})\b.{1,2} | a a a | none [] ["a a a"] false
+\w*?\d+ | cc.cc | none [] ["cc.cc"] false
+é{1,2}?.{2}a{2}([\d_]??(?<n88>$)*?\s+)?? | a | none [] ["a"] false
+(?i)(\s{1,2}?1?)* | abcabc | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "", start: 1, end: 1, groups: [none], named: [:]], [text: "", start: 2, end: 2, groups: [none], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]], [text: "", start: 4, end: 4, groups: [none], named: [:]], [text: "", start: 5, end: 5, groups: [none], named: [:]], [text: "", start: 6, end: 6, groups: [none], named: [:]]] ["a", "b", "c", "a", "b", "c"] false
+(?i)\b | aab1 c_ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]]] ["aab1", " ", "c_"] false
+c+?é(?:[a-c]+a{0,}[a-c]+){0,}^ | éaé b | none [] ["éaé b"] false
+(?i)\W+? | éaé b | [text: " ", start: 3, end: 4, groups: [], named: [:]] [[text: " ", start: 3, end: 4, groups: [], named: [:]]] ["éaé", "b"] false
+(?m)(?i)b*?x+_+?é{0,} | a
+b | none [] ["a\nb"] false
+\.(?:1b{1,2}?)? | aab1 c_ | none [] ["aab1 c_"] false
+(?i)_x[\d_] | a a a | none [] ["a a a"] false
+\d{1,2} | a | none [] ["a"] false
+b{1,2}(c+)[\d_]*?\w* | a
+b | none [] ["a\nb"] false
+1??\W+ | aab1 c_ | [text: "1 ", start: 3, end: 5, groups: [], named: [:]] [[text: "1 ", start: 3, end: 5, groups: [], named: [:]]] ["aab", "c_"] false
+b?$(?<n11>(a*|\b\.{0,}$\s+){1,2}\s{2}[\d_]+)?? | aab1 c_ | [text: "", start: 7, end: 7, groups: [none, none], named: [n11: none]] [[text: "", start: 7, end: 7, groups: [none, none], named: [n11: none]]] ["aab1 c_"] false
+(?i)(?<n5>é{1,2}?(1?\.\d+\W*?)(1?|[a-c]\s{1,2}){0,})?(?<n85>.{1,2}c+?)b{2}(?:(\.+?[\d_]a*?) {0,}^)? | __x__ | none [] ["__x__"] false
+_{0,} |  | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]]] [""] true
+c |  | none [] [""] false
+((?<n21>[ab]+?)+?| *\s{1,2}) *($|\d??)? |  | none [] [""] false
+(?m)(?:[\d_]*(?:_ {1,2}\W+?\b)+?\bc??)\d(?<n33>\W?(?:\.*){2}\.+?)+? |  | none [] [""] false
+(?i)((_\W^)+?)?1{0,} | abc | [text: "", start: 0, end: 0, groups: [none, none], named: [:]] [[text: "", start: 0, end: 0, groups: [none, none], named: [:]], [text: "", start: 1, end: 1, groups: [none, none], named: [:]], [text: "", start: 2, end: 2, groups: [none, none], named: [:]], [text: "", start: 3, end: 3, groups: [none, none], named: [:]]] ["a", "b", "c"] false
+(?i).*? | 1 22 333 | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 6, end: 6, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]], [text: "", start: 8, end: 8, groups: [], named: [:]]] ["1", " ", "2", "2", " ", "3", "3", "3"] true
+(?<n68>(é*?[a-c])+){0,}\.{1,2}?x*( ??1(?:c?[ab]+?[\d_]*b?)*|$x1{2})+? | abc | none [] ["abc"] false
+[ab]*?[\d_]*?(?:\W*([a-c]?é\.{0,}){2}^)( (\b[ab]*?|[a-c]*1+\b_{0,})*?(?:\W+?){1,2}?[a-c]{2}|(?<n71>[\d_]?){1,2}?é+?) | cc.cc | none [] ["cc.cc"] false
+^\s+\w??((1+x+?\s+|.é??){0,}x{1,2}? \w{1,2}|$$[\d_]x{2}){0,} | aab1 c_ | none [] ["aab1 c_"] false
+\d(\bbx\.{1,2})?^ | __x__ | none [] ["__x__"] false
+[\d_]{2} | a | none [] ["a"] false
+\w\W{0,} | aab1 c_ | [text: "a", start: 0, end: 1, groups: [], named: [:]] [[text: "a", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 1, end: 2, groups: [], named: [:]], [text: "b", start: 2, end: 3, groups: [], named: [:]], [text: "1 ", start: 3, end: 5, groups: [], named: [:]], [text: "c", start: 5, end: 6, groups: [], named: [:]], [text: "_", start: 6, end: 7, groups: [], named: [:]]] ["", "", "", "", "", "", ""] false
+ *?x+? | cc.cc | none [] ["cc.cc"] false
+(?:\w*?c)é+?.(?<n23>\W{1,2}(a??\w{2}[^a]{0,}\w{0,}|1?\.\w*)+){2} | ba ab | none [] ["ba ab"] false
+\.??(é{0,}(?:1+?[ab]*\W*$)\w*|\w{2}_+?){0,}_+\.?? | 1 22 333 | none [] ["1 22 333"] false
+(?i)\s{2} | aab1 c_ | none [] ["aab1 c_"] false
+x(?<n30>(?<n94>x*?\w?\w{1,2}?)??[\d_]{2}) + | aab1 c_ | none [] ["aab1 c_"] false
+(?m)é{1,2}_*?\.*?[ab]{1,2}? | a
+b | none [] ["a\nb"] false
+[^a] | abcabc | [text: "b", start: 1, end: 2, groups: [], named: [:]] [[text: "b", start: 1, end: 2, groups: [], named: [:]], [text: "c", start: 2, end: 3, groups: [], named: [:]], [text: "b", start: 4, end: 5, groups: [], named: [:]], [text: "c", start: 5, end: 6, groups: [], named: [:]]] ["a", "", "a", "", ""] false
+\b(1+?b{2}(x{0,}_{1,2}|$\.)c)*\d{2}.? | abcabc | none [] ["abcabc"] false
+[a-c][ab]*(b*1+?)*?\s | ba ab | [text: "ba ", start: 0, end: 3, groups: [none], named: [:]] [[text: "ba ", start: 0, end: 3, groups: [none], named: [:]]] ["", "ab"] false
+(?:_??)(b[ab]*)+  | __x__ | none [] ["__x__"] false
+(?i) +?((x?_?[^a]*?[a-c]*?|[ab]*?)){1,2}?\s | abcabc | none [] ["abcabc"] false
+[\d_]*(?:($_+c??|[a-c][\d_]){2}[ab]{1,2}?){2} |  | none [] [""] false
+é |  | none [] [""] false
+(?i)(c)*?\b | abc | [text: "", start: 0, end: 0, groups: [none], named: [:]] [[text: "", start: 0, end: 0, groups: [none], named: [:]], [text: "c", start: 2, end: 3, groups: ["c"], named: [:]], [text: "", start: 3, end: 3, groups: [none], named: [:]]] ["ab", ""] false
+[\d_]*^ +(a{1,2}(?:$_)??[^a]|_+){2} | a
+b | none [] ["a\nb"] false
+ ??\b$ | 1 22 333 | [text: "", start: 8, end: 8, groups: [], named: [:]] [[text: "", start: 8, end: 8, groups: [], named: [:]]] ["1 22 333"] false
+\d{0,}(x{0,}(_??\b ??)*?|x{1,2}?é{0,}$) | cc.cc | [text: "", start: 0, end: 0, groups: ["", none], named: [:]] [[text: "", start: 0, end: 0, groups: ["", none], named: [:]], [text: "", start: 1, end: 1, groups: ["", none], named: [:]], [text: "", start: 2, end: 2, groups: ["", none], named: [:]], [text: "", start: 3, end: 3, groups: ["", none], named: [:]], [text: "", start: 4, end: 4, groups: ["", none], named: [:]], [text: "", start: 5, end: 5, groups: ["", none], named: [:]]] ["c", "c", ".", "c", "c"] false
+\s{1,2}?((?:\.{1,2}?.{2}\W*)+(?:^)+b+?[^a]{2}|\.{2})[^a].{1,2}? | ba ab | none [] ["ba ab"] false
+_?é{1,2}?\s{0,}(?<n14>([\d_]??[^a]{0,}|\.+)*?) | éaé b | [text: "é", start: 0, end: 1, groups: ["", none], named: [n14: ""]] [[text: "é", start: 0, end: 1, groups: ["", none], named: [n14: ""]], [text: "é ", start: 2, end: 4, groups: ["", none], named: [n14: ""]]] ["", "a", "b"] false
+1{1,2}(\d*){1,2}?\b | aab1 c_ | [text: "1", start: 3, end: 4, groups: [""], named: [:]] [[text: "1", start: 3, end: 4, groups: [""], named: [:]]] ["aab", " c_"] false
+b(\w*?( {1,2}|b+)+?| ?1{1,2}(?<n71>^x*?)(\..{0,}\b[a-c]*?)*)*?(?:\dé){2} | abcabc | none [] ["abcabc"] false
+\W+$ | aab1 c_ | none [] ["aab1 c_"] false
+ {0,}é{1,2}? ?? | __x__ | none [] ["__x__"] false
+\s?? | aab1 c_ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 6, end: 6, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]]] ["a", "a", "b", "1", " ", "c", "_"] false
+(\b +?( ?é+?1$)_*|(éc{1,2}?a*?\W|\.{1,2}b+x??)*(?: *?x.*?)+?(?:\W\s)??){0,}_{1,2}a+? | 1 22 333 | none [] ["1 22 333"] false
+(1(\b|b?\s*)+?(?<n55>x\d\b){1,2}?(?:\d{1,2}$){1,2}?| )+?\b(?<n33>[^a]*){1,2}.{0,} | abcabc | none [] ["abcabc"] false
+\.é*?(.[ab]{1,2})* |  | none [] [""] false
+a*?a?a{0,}1? | 1 22 333 | [text: "1", start: 0, end: 1, groups: [], named: [:]] [[text: "1", start: 0, end: 1, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]], [text: "", start: 6, end: 6, groups: [], named: [:]], [text: "", start: 7, end: 7, groups: [], named: [:]], [text: "", start: 8, end: 8, groups: [], named: [:]]] ["", " ", "2", "2", " ", "3", "3", "3"] false
+\.??é?b{2}(c*? {1,2}?[a-c]*(?<n17>_+b){1,2})* | abcabc | none [] ["abcabc"] false
+^ {2} | éaé b | none [] ["éaé b"] false
+(?m)é{2}[ab]{2}(\b ??|(?<n53>_+?\b\w??\.+)+?(_{1,2}?)\d*\d+)+ | aab1 c_ | none [] ["aab1 c_"] false
+(?m)[\d_]{1,2}x{0,} | abc | none [] ["abc"] false
+^ | a
+b | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]]] ["a\nb"] false
+(?m)[ab]+?[^a]{1,2}?[^a]+[a-c]?? | ba ab | none [] ["ba ab"] false
+$((\d{2} {1,2}?[^a][\d_]|^\b)+?(x*?[a-c]{0,}$\W*)+b*(\w??)+){2} | 1 22 333 | none [] ["1 22 333"] false
+(?<n92>1([ab]??^_??$|_+?b??)){1,2}?b?? | éaé b | none [] ["éaé b"] false
+ b{0,} |  | none [] [""] false
+a+?é+ | a | none [] ["a"] false
+\w | éaé b | [text: "é", start: 0, end: 1, groups: [], named: [:]] [[text: "é", start: 0, end: 1, groups: [], named: [:]], [text: "a", start: 1, end: 2, groups: [], named: [:]], [text: "é", start: 2, end: 3, groups: [], named: [:]], [text: "b", start: 4, end: 5, groups: [], named: [:]]] ["", "", "", " ", ""] false
+(?<n80>_\W+?(?:[^a]{2}[\d_]??[^a]*?)($|.)){0,}\dé | a
+b | none [] ["a\nb"] false
+((x?a{0,}\.|\d{0,})[\d_](b? {1,2}|$a+){0,}|[ab]{2}[a-c]*?)(a??)((?:\w*\W{2})?\w??^|(?:\b\s+é?)?[^a]{2}c) | a
+b | none [] ["a\nb"] false
+(?i).+ | abcabc | [text: "abcabc", start: 0, end: 6, groups: [], named: [:]] [[text: "abcabc", start: 0, end: 6, groups: [], named: [:]]] ["", ""] true
+(?i)(?:1.{1,2}?a[ab]??)*b{0,}c | ba ab | none [] ["ba ab"] false
+(?i) [ab]*?[a-c]*b{1,2}? | a | none [] ["a"] false
+(c{0,}){0,}\s[ab] | abcabc | none [] ["abcabc"] false
+\b[^a]+? | 1 22 333 | [text: "1", start: 0, end: 1, groups: [], named: [:]] [[text: "1", start: 0, end: 1, groups: [], named: [:]], [text: " ", start: 1, end: 2, groups: [], named: [:]], [text: "2", start: 2, end: 3, groups: [], named: [:]], [text: " ", start: 4, end: 5, groups: [], named: [:]], [text: "3", start: 5, end: 6, groups: [], named: [:]]] ["", "", "", "2", "", "33"] true
+(?i)\W{1,2}[^a][\d_] | abcabc | none [] ["abcabc"] false
+(?i)((?:^a{1,2})+?|_{0,}\b)?(\w{2}c+?\W{0,}_|[\d_]+\.*?\s??){2}b*?(b*?c?|x{2}c*?b+)+ | cc.cc | none [] ["cc.cc"] false
+[^a]\.+(?: \b[\d_]{0,}é)\d{2} | __x__ | none [] ["__x__"] false
+[^a]*(?<n46>([ab]{1,2}?\w??[ab]??\s)*?[\d_]{1,2})*é{2}(?:1+?\W?1{1,2}) | éaé b | none [] ["éaé b"] false
+\b(?<n68>(?<n43>a{2}[^a]{2}[ab]*\s+?){1,2}b{2}\bx{0,})+?((^|[\d_]$){1,2}){0,} | cc.cc | none [] ["cc.cc"] false
+(?:(?<n93>\w??)+?_{2}(x+?|x+)?\w*?)\s{1,2}1??\W{0,} | cc.cc | none [] ["cc.cc"] false
+(?i)^((?:^b+)^\.{2}|([^a]x?[a-c]+?b)+(x{1,2}a| ??[\d_]*?x{1,2}.+)+?a+?)*[^a]{2}\W? | cc.cc | [text: "cc.", start: 0, end: 3, groups: [none, none, none], named: [:]] [[text: "cc.", start: 0, end: 3, groups: [none, none, none], named: [:]]] ["", "cc"] false
+[\d_]{1,2}1+1{1,2}[\d_] | aab1 c_ | none [] ["aab1 c_"] false
+(?m)\.{0,}\b | __x__ | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["__x__"] false
+b{1,2} | __x__ | none [] ["__x__"] false
+[^a]{2} | a | none [] ["a"] false
+x{0,} | a a a | [text: "", start: 0, end: 0, groups: [], named: [:]] [[text: "", start: 0, end: 0, groups: [], named: [:]], [text: "", start: 1, end: 1, groups: [], named: [:]], [text: "", start: 2, end: 2, groups: [], named: [:]], [text: "", start: 3, end: 3, groups: [], named: [:]], [text: "", start: 4, end: 4, groups: [], named: [:]], [text: "", start: 5, end: 5, groups: [], named: [:]]] ["a", " ", "a", " ", "a"] false
+(\W(?<n96>é+?c)+é|(\w{1,2}$x{2}a+?){0,}$[ab]{1,2}?(?<n64>\b)+)*(\d*?(?:b{0,}.\W{1,2}){1,2}?_?^){2}\s | ba ab | none [] ["ba ab"] false
+(?:\.+?c+(?<n14>1??1)+?){1,2}?\bx | a | none [] ["a"] false
+c{2}((?<n87>1?){1,2}|b\W+([^a]\.{0,})_*)*?_ | aab1 c_ | none [] ["aab1 c_"] false
+[ab]+(?<n47>a?\s*_)+a{2} | ba ab | none [] ["ba ab"] false
+b{0,}[\d_]{1,2}?\d | ba ab | none [] ["ba ab"] false
+\W\b\w{2}^ | a | none [] ["a"] false
+(?m)\.{1,2}é??((?:_$){0,}[\d_]\s)* | a a a | none [] ["a a a"] false

@@ -396,6 +396,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 typedef struct Iter Iter;
 enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_ARR = 100 };
 static void srv_foreach(VM *vm, Value f, int line, int inl);
+static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line);
 static int srv_is_stream(Value v);
 struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_t i, k, e, st; Arr *a, *buf, *seen; Obj *vis; Iter **fr; Value *nd; int nfr, cfr; Env *renv; Clause *fc; Env *fenv; int fk; int32_t *uh; int ucap; int resume, jres; };
 static Iter *iter_new(VM *vm, Value v, int line);
@@ -521,6 +522,10 @@ static Value run_clause(VM *vm, Clause *c, Env *env) {
     int lc = vm->loopcall; vm->loopcall = 0;
     Value r = c->isBlock ? exec_block(vm, c->body, c->nbody, env) : ev(vm, c->expr, env);
     if (__builtin_expect(vm->ctl == 3, 0) && !lc) { vm->ctl = 0; r = vm->retv; }   /* return из ветки: значение функции */
+    else if (__builtin_expect(vm->ctl, 0) && !lc && vm->ctl != 3 && c->decl) {
+        int cc = vm->ctl, ln = vm->ctlline; vm->ctl = 0;
+        rt(vm, ln, "`%s` is used inside a function, but it only works directly in the body of a `::` loop or of a stream stage; a function cannot end the caller's iteration. Use `return` to leave the function, or move the `%s` check into the loop body", cc == 2 ? "stop" : "next", cc == 2 ? "stop" : "next");
+    }
     return r;
 }
 static Value construct(VM *vm, TypeDef *td, Value *args, int n, int line) {
@@ -568,6 +573,7 @@ static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line
         rt(vm, line, "expected a function, got %s %s", type_of(fv), sb.b ? sb.b : "");
     }
     Fn *f = fv.u.fn;
+    if (f->chand) return call_caught(vm, f, args, nargs, line);
     if (f->target) {
         if (f->mname && f->nb == -1) {   /* несвязанный метод: первый аргумент — получатель */
             if (nargs < 1) rt(vm, line, "method .%s needs a value to call it on", f->mname->s);
@@ -668,6 +674,7 @@ static void hoist(VM *vm, Node **st, int n, Env *env) {
                 }
                 rt(vm, s->line, "name \"%s\" is already defined in this scope", s->name->s);
             }
+            for (int ci = 0; ci < s->ncl; ci++) s->cl[ci].decl = 1;
             env_def(vm, env, s->name, mk_fn(vm, s->cl, s->ncl, env, s->name), 0);
         } else if (s->type == N_TYPEDECL) {
             if (env_own(env, s->name)) rt(vm, s->line, "name \"%s\" is already defined in this scope", s->name->s);
@@ -1486,7 +1493,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
     switch (n->type) {
         case N_INT: case N_STR: case N_BOOL: return n->v;
         case N_NONE: return V_none();
-        case N_CTL: vm->ctl = n->flag; return V_none();
+        case N_CTL: vm->ctl = n->flag; vm->ctlline = n->line; return V_none();
         case N_RETURN: return do_return(vm, n, env);
         case N_IDENT: {
             Var *b = env_find_c(env, n);
@@ -1500,14 +1507,24 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
             return b->v;
         }
         case N_ARR: {
-            Arr *a = arr_new(vm, n->n);
+            Arr *a = arr_new(vm, n->n); Obj *mo = NULL;   /* [...a, ...b]: если все элементы — spread объектов, это слияние объектов (позже стоящие ключи побеждают) */
             for (int i = 0; i < n->n; i++) {
                 Node *x = n->list[i];
                 if (x->type == N_SPREAD) {
-                    Value v = ev(vm, x->a, env), it; iter_of(vm, v, &it, x->line);
+                    Value v = ev(vm, x->a, env), it;
+                    if (v.t == T_OBJ) {
+                        int all = 1; for (int j = 0; j < n->n; j++) if (n->list[j]->type != N_SPREAD) all = 0;
+                        if (!all || a->n > 0) rtn(vm, n, "cannot mix an object spread with array elements; to merge objects write [...a, ...b], to add a field write [...a, key: value]");
+                        if (!mo) mo = obj_new(vm);
+                        for (int j = 0; j < v.u.o->n; j++) obj_set(vm, mo, v.u.o->k[j], v.u.o->v[j]);
+                        continue;
+                    }
+                    if (mo) rtn(vm, n, "cannot mix an object spread with an array spread: [...a, ...b] needs all objects or all arrays");
+                    iter_of(vm, v, &it, x->line);
                     for (int j = 0; j < it.u.a->n; j++) arr_push(vm, a, arr_at(it.u.a, j));
                 } else arr_push(vm, a, ev(vm, x, env));
             }
+            if (mo) return V_obj(mo);
             if (n->n == 0 && vm->wid == 0 && !a->kind) {   /* пустой [] — компактный (целые): первое же не-целое развернёт его; зато циклы с += доступны JIT */
                 a->cap = a->cap > 0 ? a->cap : 4; a->raw = amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap); a->kind = AK_INT;
             }

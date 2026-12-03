@@ -1,0 +1,16 @@
+["12", "345", "6", "78"]
+12-345 5 11 ["12", "345"]
+true false true
+tel: 345/12, 78/6; ok
+tel: <2>-<3>, <1>-<2>; ok
+["a", "b", "c", ""]
+["a", "b", "c"]
+[y: "2026", mo: "12", d: "03"]
+[["Привет", 0], ["мир", 8]]
+true a none
+-a-b-c- -a--c-
+error("invalid pattern: unmatched ( (position 1)")
+error("invalid pattern: backreferences are not supported (position 2)")
+error("pattern gave up: too many steps (it backtracks too much on this text)")
+["foo", "bar"] ["a", "b", "", "c"]
+[] aab

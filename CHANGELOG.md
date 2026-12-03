@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.11.2 — 2026-12-03
+**Regular expressions** (both engines, one shared implementation of the algorithm; no external library).
+- New string methods: `matches_re`, `contains_re`, `find_re`, `find_all_re`, `replace_re` (string template with `$1`, `${name}`, `$$`, or a function), `split_re`. A match is an object `[text:, start:, end:, groups:, named:]`; positions are character indices.
+- Syntax: `.`, classes, `\d \w \s \D \W \S`, `^ $ \b \B`, groups `(...)` `(?:...)` `(?<name>...)`, `|`, `* + ? {n} {n,} {n,m}` with lazy variants, escapes, flags `(?i) (?m) (?s)` at the start. Not supported (clear error): backreferences, look-around, possessive repeats.
+- A bad pattern, a bad replacement or a pattern that backtracks too long (step limit, no hanging) gives an `error` value that `.catch_error` can handle.
+- Tests: parity `regex`, `regex_more`, `regex_fuzz`; the engine was also checked against Python's `re` on thousands of random patterns (same match positions and groups) and C against JS.
+- JS engine: calling a method on an error value gives the same message as the C engine.
+
+## 0.11.1 — 2026-12-02
+**Error handling and fixes** (both engines unless noted).
+- `.catch_error(h)`: on a function it returns a function that calls `h(e)` instead of failing (also when the function returns an `error`); `f:(args).catch_error(h)` calls at once; on an `error` value it calls `h`. Runtime errors, `RecursionError` included, no longer have to stop the program.
+- Error values have fields: `.message`, `.kind` (`RuntimeError`/`SyntaxError`/`RecursionError`), `.line`.
+- http: an error response (status ≥ 400) or a failed connection is an `error` that keeps `.status`, `.body`, `.headers`, `.url`, `.ok`; the body of a failed call is no longer lost.
+- `fn` is an ordinary name now (`fn x = 1` declares a function called `fn`).
+- `xs.concat(a, b, ...)`: a new array from several arrays; inner arrays are not flattened. `[...a, ...b]` merges objects (later keys win).
+- Clearer messages: `next`/`stop` inside a function declared by name (explains that they work only in a `::` body or a stream stage, the line of the `next` is reported), `unexpected ":" / "=" / "->" / a value after expression` now say what the symbol is for, `.select`/`.where` written as methods.
+- Installer: no longer fails where `/tmp` does not exist (Termux); it tries `$TMPDIR`, `$PREFIX/tmp`, `/tmp`, `~/.cache`, `~`.
+- Tests: parity `catch_error`, `concat_spread`, `fn_name`, `fn_const`, `next_in_fn`, `next_top`, `next_in_lambda`, `colon_hint`, `select_method`; tutorial (EN/RU) has a "Catching errors" section.
+
 ## 0.11.0 — 2026-11-30
 **Web server.** Prism programs can now receive requests, not only send them (C engine; the browser cannot listen on a port).
 - `http.listen(port[, opts])` is a stream of requests (`http.listen(8080):: req` … `req.reply(...)`); `http.serve(port, handler_or_routes[, opts])` builds the reply from the handler's value. Off by default: CLI `--serve`, host API `prism_set_server(vm, 1)`; binds `127.0.0.1` unless `host` is given.

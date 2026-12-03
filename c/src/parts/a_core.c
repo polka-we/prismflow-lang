@@ -54,7 +54,7 @@ typedef struct Value {
 struct Arr { int n, cap; Value *g; void *raw; int kind; };
 struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
 struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: первая клауза + служебные клаузы параметров по умолчанию; вызов точного числа аргументов идёт как у одноклаузной */
-    Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; };
+    Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; Value *chand; /* chand: обработчик f.catch_error(h); target — исходная функция */ };
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
@@ -90,6 +90,7 @@ struct VM {
     uint64_t rng;
     char *froot; PrismHttpFn http; void *httpud;   /* file/http: корень файлов и обработчик HTTP от хоста (NULL — выключено) */
     int loopcall; Value retv;   /* ctl==3: return из ветки is/else — выходит из ближайшей функции */
+    int ctlline;   /* строка последнего next/stop */
     int ctl;   /* 1 — next, 2 — stop: ждёт обработки в ближайшем цикле :: или в select/where/… */
     int jit;   /* JIT: -1 — спросить у PRISM_JIT, 0 — выключен, 1 — исполнитель на C, 2 — машинный код */
     int prec;   /* precision(n): 0 — float это double, n > 0 — десятичные дробные числа с n знаками */
@@ -263,6 +264,18 @@ static inline Value V_str(Str *s) { Value v = { T_STR, { 0 } }; v.u.s = s; retur
 static inline Value V_arr(Arr *a) { Value v = { T_ARR, { 0 } }; v.u.a = a; return v; }
 static inline Value V_obj(Obj *o) { Value v = { T_OBJ, { 0 } }; v.u.o = o; return v; }
 static Value V_err(VM *vm, const char *msg) { Value v = V_none(); v.t = T_ERR; v.u.s = cstr(vm, msg); return v; }
+/* ошибка с дополнительными полями (status, body, line…): за текстом сообщения лежит указатель на объект, asc == 7 — признак */
+static Value V_err_ex(VM *vm, const char *msg, Obj *ex) {
+    size_t n = strlen(msg), off = (n + 1 + 7u) & ~(size_t)7u;
+    char *mem = (char *)amalloc(vm, sizeof(Str) + off + sizeof(Obj *));
+    Str *s = (Str *)mem; s->len = (int)n; s->s = mem + sizeof(Str); memcpy(s->s, msg, n + 1); s->asc = 7;
+    *(Obj **)(s->s + off) = ex;
+    Value v = V_none(); v.t = T_ERR; v.u.s = s; return v;
+}
+static Obj *err_ex(Value v) {
+    Str *s = v.u.s; if (v.t != T_ERR || s->asc != 7) return NULL;
+    return *(Obj **)(s->s + (((size_t)s->len + 1 + 7u) & ~(size_t)7u));
+}
 
 
 /* ---- освобождение памяти итерации цикла ::: арена откатывается, если ничто из созданного в итерации не попало в старые данные */

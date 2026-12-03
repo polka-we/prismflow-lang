@@ -1,0 +1,2 @@
+SyntaxError (line 1): `select` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name
+1 | print([1, 2].select(x -> x))

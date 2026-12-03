@@ -3,7 +3,7 @@
 class PrismError extends Error {
   constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; this.col = null; }
 }
-class LoopCtl extends PrismError { constructor(ctl, line) { super('next/stop must be inside a :: loop or a stream stage (select, where, ...)', line); this.ctl = ctl; } }
+class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)', line); this.ctl = ctl; } }
 /* «Did you mean»: как в Python — ближайшее по расстоянию Левенштейна имя, если оно достаточно близко */
 function levDist(a, b) {
   if (a.length > 60 || b.length > 60) return 99;
@@ -27,7 +27,7 @@ function suggestName(name, cands) {
 }
 class RetSig { constructor(v) { this.v = v; } }   /* return из ветки is/else: выход из ближайшей функции */
 class NeedInput extends Error { constructor() { super('input required'); } }
-class PError { constructor(message) { this.message = message; } }
+class PError { constructor(message, ex) { this.message = message; this.ex = ex || null; } }   /* ex: поля ошибки (kind, line, status, body, ...) */
 class Stream { constructor(mk, stateful) { this.mk = mk; this.stateful = !!stateful; } [Symbol.iterator]() { return this.mk(); } }
 const TYPE = Symbol('type'); /* скрытая метка типа у объекта */
 class TypeDef { constructor(name, fields, env) { this.name = name; this.fields = fields; this.env = env; } }
@@ -36,7 +36,17 @@ class Closure { constructor(params, body, env, isBlock, name) { this.params = pa
 class Native { constructor(name, fn) { this.name = name; this.fn = fn; } }
 class Task { constructor(gen) { this.gen = gen; this.done = false; this.value = null; this.error = null; this.wake = undefined; this.waitFor = null; this.running = false; this.awaited = false; } }
 
-const KW = new Set(['fn', 'return', 'match', 'is', 'else', 'as', 'and', 'or', 'not', 'true', 'false', 'none', 'when', 'in', 'await', 'next', 'stop']);
+function afterHint(t) {   /* пояснение к «unexpected X after expression» */
+  if (t.t === 'op') {
+    if (t.v === ':') return ' (the statement is already complete). A colon is used only in a field [key: value], a named argument f(name: value), in := and in ::';
+    if (t.v === '=') return ' (the statement is already complete). `=` declares a name at the start of a statement (name = value); to compare, write ==';
+    if (t.v === ')' || t.v === ']' || t.v === '}') return ' (there is a closing bracket without an opening one)';
+    if (t.v === '->') return ' (the statement is already complete). `->` belongs to a function: x -> expression';
+  }
+  if (t.t === 'id' || t.t === 'int' || t.t === 'num' || t.t === 'flt' || t.t === 'str' || t.t === 'istr') return ' (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)';
+  return '';
+}
+const KW = new Set(['return', 'match', 'is', 'else', 'as', 'and', 'or', 'not', 'true', 'false', 'none', 'when', 'in', 'await', 'next', 'stop']);
 const OPS2 = ['..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>'];
 const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$';
 const COP_CH = '+-*/%<>=&|^~!?@$.:';
@@ -247,7 +257,7 @@ class Parser {
         ts.forEach((tg, k) => out.push({ type: 'ExprStmt', expr: { type: 'Assign', target: tg, op: mop, value: { type: 'Ident', name: '$m' + mid + '_' + k, line: ml }, line: ml }, line: ml }));
         const e2 = this.peek();
         if (e2.t === 'nl' || e2.t === 'eof' || this.isOp('}')) continue;
-        this.fail('unexpected ' + this.desc(e2) + ' after expression');
+        this.fail('unexpected ' + this.desc(e2) + ' after expression' + afterHint(e2));
       }
       const pv = out[out.length - 1];
       if (st.type === 'FnDecl' && st.head && pv && pv.type === 'FnDecl' && pv.head && pv.name === st.name) pv.clauses.push(...st.clauses);
@@ -257,7 +267,7 @@ class Parser {
       } else out.push(st);
       const e = this.peek(), prev = this.toks[this.pos - 1];
       if (e.t === 'nl' || e.t === 'eof' || this.isOp('}') || (prev && prev.t === 'op' && prev.v === '}')) continue;
-      this.fail('unexpected ' + this.desc(e) + ' after expression');
+      this.fail('unexpected ' + this.desc(e) + ' after expression' + afterHint(e));
     }
     return out;
   }

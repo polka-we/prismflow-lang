@@ -1,3 +1,3 @@
-SyntaxError (line 1): unexpected "x" after expression
+SyntaxError (line 1): unexpected "x" after expression (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)
 1 | if x
   |    ^

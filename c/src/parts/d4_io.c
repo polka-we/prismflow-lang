@@ -215,20 +215,10 @@ static Value nat_file_list(VM *vm, Value *a, int n) {
 }
 
 static void srv_register(VM *vm, Obj *ho);
-/* --- http: через колбэк хоста (TLS и сеть — забота хоста) --- */
-static Value http_do(VM *vm, const char *fn, Str *method, Str *url, const char *hdrs, Str *body, int timeout) {
-    if (!vm->http) return V_err(vm, "http is disabled");
-    PrismHttpResponse rs; memset(&rs, 0, sizeof rs);
-    int rc = vm->http(cz(vm, method), cz(vm, url), hdrs ? hdrs : "", body ? body->s : "", body ? (size_t)body->len : 0, timeout, &rs, vm->httpud);
-    if (rc != 0) { char m[400]; snprintf(m, sizeof m, "%s: %.300s", fn, rs.error ? rs.error : "request failed"); free(rs.error); free(rs.body); free(rs.headers); return V_err(vm, m); }
-    if (rs.status >= 400) {
-        char m[400]; snprintf(m, sizeof m, "%s: HTTP %d", fn, rs.status);
-        free(rs.error); free(rs.body); free(rs.headers); return V_err(vm, m);
-    }
-    Value body_v = V_str(mkstr(vm, rs.body ? rs.body : "", (int)rs.blen));
+static Obj *http_hdrs_obj(VM *vm, const char *hdrs) {   /* "name: value\n" — имена в нижнем регистре, '-' -> '_' */
     Obj *h = obj_new(vm);
-    if (rs.headers) {   /* "name: value\n" — имена в нижнем регистре */
-        const char *p = rs.headers;
+    if (hdrs) {
+        const char *p = hdrs;
         while (*p) {
             const char *e = strchr(p, '\n'); if (!e) e = p + strlen(p);
             const char *c = memchr(p, ':', (size_t)(e - p));
@@ -242,6 +232,32 @@ static Value http_do(VM *vm, const char *fn, Str *method, Str *url, const char *
             p = *e ? e + 1 : e;
         }
     }
+    return h;
+}
+/* ошибка http: сообщение плюс поля status / body / headers / url — тело ответа не пропадает */
+static Value http_err(VM *vm, const char *msg, int status, const char *body, size_t blen, const char *hdrs, Str *url) {
+    Obj *ex = obj_new(vm);
+    obj_set(vm, ex, S(vm, "kind"), V_str(S(vm, "HttpError")));
+    obj_set(vm, ex, S(vm, "status"), V_int(status));
+    obj_set(vm, ex, S(vm, "ok"), V_bool(0));
+    obj_set(vm, ex, S(vm, "body"), V_str(mkstr(vm, body ? body : "", (int)blen)));
+    obj_set(vm, ex, S(vm, "headers"), V_obj(http_hdrs_obj(vm, hdrs)));
+    if (url) obj_set(vm, ex, S(vm, "url"), V_str(url));
+    return V_err_ex(vm, msg, ex);
+}
+/* --- http: через колбэк хоста (TLS и сеть — забота хоста) --- */
+static Value http_do(VM *vm, const char *fn, Str *method, Str *url, const char *hdrs, Str *body, int timeout) {
+    if (!vm->http) return V_err(vm, "http is disabled");
+    PrismHttpResponse rs; memset(&rs, 0, sizeof rs);
+    int rc = vm->http(cz(vm, method), cz(vm, url), hdrs ? hdrs : "", body ? body->s : "", body ? (size_t)body->len : 0, timeout, &rs, vm->httpud);
+    if (rc != 0) { char m[400]; snprintf(m, sizeof m, "%s: %.300s", fn, rs.error ? rs.error : "request failed"); Value ev = http_err(vm, m, 0, rs.body, rs.blen, rs.headers, url); free(rs.error); free(rs.body); free(rs.headers); return ev; }
+    if (rs.status >= 400) {
+        char m[400]; snprintf(m, sizeof m, "%s: HTTP %d", fn, rs.status);
+        Value ev = http_err(vm, m, rs.status, rs.body, rs.blen, rs.headers, url);
+        free(rs.error); free(rs.body); free(rs.headers); return ev;
+    }
+    Value body_v = V_str(mkstr(vm, rs.body ? rs.body : "", (int)rs.blen));
+    Obj *h = http_hdrs_obj(vm, rs.headers);
     Obj *o = obj_new(vm);
     obj_set(vm, o, S(vm, "status"), V_int(rs.status));
     obj_set(vm, o, S(vm, "ok"), V_bool(1));

@@ -220,7 +220,11 @@ class Interp {
       if (!f.isBlock) return this.ev(f.body, env);
       const r = this.exec(f.body, env);
       return r ? r.ret : this.last;
-    } catch (e) { if (e instanceof RetSig && !lc) return e.v; throw e; }
+    } catch (e) {
+      if (e instanceof RetSig && !lc) return e.v;
+      if (e instanceof LoopCtl && !lc && f.decl) { const w = e.ctl === 2 ? 'stop' : 'next'; throw new PrismError('`' + w + '` is used inside a function, but it only works directly in the body of a `::` loop or of a stream stage; a function cannot end the caller\'s iteration. Use `return` to leave the function, or move the `' + w + '` check into the loop body', e.line); }
+      throw e;
+    }
   }
   bindParams(f, args, par, n, muts) {
     const env = new Env(f.env, par);
@@ -258,10 +262,10 @@ class Interp {
   }
   mkFn(s, env) {
     markCap(env);
-    const mk = (c, blk) => { const f = new Closure(c.params, c.body, env, blk, s.name); f.async = !!c.async; return f; };
+    const mk = (c, blk) => { const f = new Closure(c.params, c.body, env, blk, s.name); f.async = !!c.async; f.decl = true; return f; };
     if (!s.clauses) return mk(s, s.isBlock !== false);
     if (s.clauses.length === 1 && !s.clauses[0].params.some(p => this.hasLit(p))) { const c = s.clauses[0]; return mk(c, c.isBlock); }
-    const f = new Closure([], null, env, true, s.name); f.clauses = s.clauses; return f;
+    const f = new Closure([], null, env, true, s.name); f.clauses = s.clauses; f.decl = true; return f;
   }
   runBlock(stmts, env) { const r = this.exec(stmts, env); return r ? r.ret : this.last; } /* без return значение блока = значение его последнего выражения */
 
@@ -473,11 +477,20 @@ class Interp {
       case 'None': return null;
       case 'Ident': { const b = env.lookup(n.name); if (!b) return this.undefVarOrMethod(n.name, env, n); return b.v; }
       case 'Arr': {
-        const out = [];
+        const out = []; let mo = null;   /* [...a, ...b]: если все элементы — spread объектов, это слияние объектов (позже стоящие ключи побеждают) */
         for (const x of n.items) {
-          if (x.type === 'Spread') { const v = this.ev(x.arg, env); for (const y of this.iterOf(v, x)) out.push(y); } else out.push(this.ev(x, env));
+          if (x.type === 'Spread') {
+            const v = this.ev(x.arg, env);
+            if (isPlain(v)) {
+              if (out.length > 0 || n.items.some(q => q.type !== 'Spread')) throw this.err('cannot mix an object spread with array elements; to merge objects write [...a, ...b], to add a field write [...a, key: value]', n);
+              if (!mo) mo = {};
+              Object.assign(mo, v); continue;
+            }
+            if (mo) throw this.err('cannot mix an object spread with an array spread: [...a, ...b] needs all objects or all arrays', n);
+            for (const y of this.iterOf(v, x)) out.push(y);
+          } else out.push(this.ev(x, env));
         }
-        return out;
+        return mo || out;
       }
       case 'Obj': {
         const o = {};
@@ -593,10 +606,11 @@ class Interp {
     const f = this.ev(n.callee, env);
     if (!(f instanceof Closure || f instanceof Native)) throw this.err('f:(...) requires a function, got ' + typeOf(f), n);
     const args = n.args.map(a => this.ev(a, env));
-    return new Native((f.name || 'call') + ':(…)', extra => {
+    const bn = new Native((f.name || 'call') + ':(…)', extra => {
       if (extra.length) throw this.err('bound call f:(...) takes no arguments, got ' + extra.length, n);
       return this.callFn(f, args, false, n);
     });
+    bn.deferred = true; return bn;
   }
   evCall(n, env) {
     let f;
@@ -604,6 +618,10 @@ class Interp {
       const recv = this.evRaw(n.callee.obj, env);
       if (n.callee.opt && recv === null) return null;
       f = this.getMember(recv, n.callee.name, n.callee, env);
+      if (recv instanceof PError && !(f instanceof Closure || f instanceof Native)) {
+        if (recv.ex && Object.prototype.hasOwnProperty.call(recv.ex, n.callee.name)) throw this.err('"' + n.callee.name + '" is a field of the error, not a method: write e.' + n.callee.name + ' without ()', n);
+        throw this.err('an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)', n);
+      }
     } else f = this.ev(n.callee, env);
     const na = n.args, args = new Array(na.length);
     let hasObj = false;

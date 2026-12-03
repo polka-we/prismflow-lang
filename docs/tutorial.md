@@ -93,6 +93,40 @@ Escapes inside `"…"` and backticks: `\n` (new line), `\t` (tab), `\\` (a backs
 
 A regular quoted string does not substitute `{name}` by itself. The substitution is done by `.interpret()` or by backticks.
 
+### Regular expressions
+
+Patterns are written as strings and used through methods whose names end in `_re`. All of them work on the characters of a string (the positions are character indices, as everywhere else).
+
+```
+text = "Order 12: 3 pcs, order 345: 10 pcs"
+print(text.find_all_re("""\d+""").map(m -> m.text))   // ["12", "3", "345", "10"]
+m = text.find_re("""(?<id>\d+): (\d+) pcs""")
+print(m.text, m.start, m.end)                       // 12: 3 pcs 6 15
+print(m.groups, m.named)                            // ["12", "3"] [id: "12"]
+print("abc".find_re("""\d"""))                      // none
+print("2026-12-03".matches_re("""\d{4}-\d\d-\d\d""")) // true
+print("a1b22".replace_re("""\d+""", "<$0>"))          // a<1>b<22>
+print("John Smith".replace_re("""(\w+) (\w+)""", "$2, $1"))   // Smith, John
+print("a1b22".replace_re("""\d+""", m -> (m.text.to_int() * 2).to_string()))   // a2b44
+print("one, two;three".split_re("""[,;]\s*"""))     // ["one", "two", "three"]
+print("(".find_re("("))                             // error("invalid pattern: unmatched ( (position 1)")
+```
+
+| Method | Result |
+|---|---|
+| `matches_re(p)` | `true` if the whole string matches |
+| `contains_re(p)` | `true` if the pattern matches somewhere |
+| `find_re(p)` | the first match or `none`: an object `[text:, start:, end:, groups:, named:]` |
+| `find_all_re(p)` | an array of such objects, non-overlapping, from left to right |
+| `replace_re(p, r)` | replaces every match; `r` is a string (`$0` the whole match, `$1`..`$99` groups, `${name}`, `$$` a dollar sign) or a function that gets the match and returns a string |
+| `split_re(p)` | splits on the matches (an empty match splits between characters) |
+
+`groups` holds the text of each group in order (`none` for a group that took no part), `named` holds the named ones. A bad pattern, a bad replacement or a pattern that backtracks for too long (the step limit protects the program from hanging on something like `(a+)+c`) gives an `error` value, which you can handle with `.catch_error`. A pattern that is not a string is a normal runtime error.
+
+What is supported: literal characters; `.` (any character except a line break); classes `[abc]`, `[^abc]`, `[a-z]`; `\d` `\w` `\s` and their negations `\D` `\W` `\S`; anchors `^` `$` (whole string) and `\b` `\B`; groups `(...)`, `(?:...)` and `(?<name>...)`; alternation `|`; repeats `*` `+` `?` `{n}` `{n,}` `{n,m}` with a lazy variant (`*?`, `+?`, `??`, `{n,m}?`); the escapes `\n` `\t` `\r` `\xNN` `\uXXXX` `\u{...}` and `\.`-style escaped symbols. Flags go at the very start: `(?i)` ignores case, `(?m)` makes `^` and `$` work per line, `(?s)` lets `.` match a line break. `\d` is only `0`-`9`; `\w` is letters (including Cyrillic, Greek and other scripts with letter case, and CJK), digits and `_`. Not supported: backreferences (`\1`), look-ahead and look-behind, possessive repeats; they give a clear error.
+
+Write patterns in triple quotes (`"""\d+\.\d+"""`): such strings are raw, so the pattern reaches the engine exactly as written. In an ordinary string Prism first processes the escapes it knows (`\\`, `\"`, `\n`, `\xNN` and so on), so a backslash before them has to be doubled.
+
 ## Arrays and objects
 
 An array is `[1, 2, 3]`. An object is a named array: `[key: value]`. The empty ones are `[]` for an array and `[:]` for an object. You cannot mix keyed and unkeyed elements in one pair of brackets.
@@ -169,6 +203,8 @@ user = [name: "Anna", age: 20]
 print(name, age, years, first, rest)    // Anna 20 20 1 [2, 3]
 print([...[1, 2], 3], [...user, city: "Paris"])   // spread: [1, 2, 3] [name: "Anna", ...]
 ```
+
+To glue arrays together, use `.concat(...)`: it takes any number of arrays and returns a new one, and the inner arrays are not opened up: `[1, 2, 3].concat([4, 5, [6, 7]])` is `[1, 2, 3, 4, 5, [6, 7]]`. To merge objects, spread them all: `[...a, ...b]`. If a key repeats, the later one wins. In such a list, every element must be a spread of an object; to add a field, write it with a key: `[...a, key: value]`.
 
 ### Checking and traversing
 
@@ -274,7 +310,7 @@ print(user?.name ?? "anonymous")     // anonymous
 
 ## Functions
 
-A function is declared with a header: the name, the parameters separated by spaces, `=`, and an expression. There can be no parameters: `f() = ...`. The parentheses in a call are required.
+A function is declared with a header: the name, the parameters separated by spaces, `=`, and an expression. There can be no parameters: `f() = ...`. The parentheses in a call are required. `fn` is an ordinary name, not a reserved word.
 
 ```
 square n = n ** 2
@@ -484,7 +520,7 @@ The language will not get a `while`: repetition is set by streams and `::`. For 
 
 ### next and stop
 
-`next` skips the current element, and `stop` ends the traversal. They work in the body of `::` and in the stream stages `map`, `filter`, `flat_map` (and in `select`/`where`). In `map`, `next` drops the element from the result, and `stop` cuts the stream off. They are reserved words, and outside a loop or a stream stage they are an error. You cannot use them in `::par`.
+`next` skips the current element, and `stop` ends the traversal. They work in the body of `::` and in the stream stages `map`, `filter`, `flat_map` (and in `select`/`where`). In `map`, `next` drops the element from the result, and `stop` cuts the stream off. They are reserved words, and outside a loop or a stream stage they are an error. A function declared by name cannot end the iteration of the code that called it, so `next` or `stop` inside such a function is an error with an explanation: use `return` there, or move the check into the loop body. You cannot use them in `::par`.
 
 ```
 s := 0
@@ -723,7 +759,28 @@ print(safe(4), safe(-1))         // 8 error("negative")
 print(safe(-1) is error)         // true
 ```
 
-A search that finds nothing returns `none`: `[1, 2, 3].find(_ > 5) ?? "not found"`. Syntax errors and violations of the language rules (changing a constant, `b = a` for a mutable `a`, a wrong type) are no longer values. They stop the program with a message and a line number.
+A search that finds nothing returns `none`: `[1, 2, 3].find(_ > 5) ?? "not found"`. Violations of the language rules (changing a constant, `b = a` for a mutable `a`, a wrong type) are not values: they stop the program with a message and a line number, unless you catch them (see below).
+
+### Catching errors: `.catch_error`
+
+A runtime error (a wrong type, `1 + none`, a call of something that is not a function, too deep recursion) normally stops the program with a message and a line number. To handle it instead, put `.catch_error(handler)` on a function. `f.catch_error(h)` is a new function: it calls `f`, and if `f` fails or returns an `error`, it returns `h(e)` in place of the result. To make one call right away, defer it with `f:(args)` and add `.catch_error(h)`. On an `error` value it simply calls the handler with that value.
+
+```
+parse s = s.to_int()
+print(parse:("x").catch_error(e -> 0))          // 0
+print(parse:("42").catch_error(e -> 0))         // 42
+
+risky n =
+    is n > 2 -> 1 + none
+    else -> n * 10
+safe = risky.catch_error(e -> -1)               // a new function: errors become -1
+print(safe(1), safe(5))                          // 10 -1
+r = risky:(5).catch_error(e -> [e.kind, e.line, e.message])
+print(r)                                         // ["RuntimeError", 6, "cannot add int and none"]
+print("abc".to_int().catch_error(e -> e.message))   // "abc" is not a valid int
+```
+
+The handler receives an error with the fields `.message`, `.kind` (`"RuntimeError"`, `"SyntaxError"` or `"RecursionError"`) and `.line`. An error made by `error("text")` or returned by a built-in has only `.message`; the other fields are `none`. A syntax error in the program text itself is found before the program starts, so it cannot be caught.
 
 ## Input, output and modules
 
@@ -799,7 +856,7 @@ r match
 
 ### HTTP
 
-The response is an object `[status:, ok:, body:, headers:]`. Statuses 400 and above are returned as `error("http.get: HTTP 404")`. Header names are written with an underscore instead of a hyphen, so `content_type` is `Content-Type`. The response works the same way: `r.headers.content_type`.
+The response is an object `[status:, ok:, body:, headers:]`. Statuses 400 and above are returned as `error("http.get: HTTP 404")`, and the body of such a response is not lost: the error has the fields `.status`, `.body`, `.headers` and `.url` (and `.ok` is `false`). A failure to connect gives `.status` equal to `0` and an empty body. You can read them straight from the value (`r.status`, `r.body.json()`) or in a handler: `http.get:(url).catch_error(e -> e.body)`. Header names are written with an underscore instead of a hyphen, so `content_type` is `Content-Type`. The response works the same way: `r.headers.content_type`.
 
 ```
 r = http.get("https://example.com/api")
@@ -1013,6 +1070,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `split()` | splits on runs of whitespace (spaces, tabs, line breaks) and drops empty pieces: `"  a   b ".split()` is `["a", "b"]` |
 | `split(sep)` | splits on the exact separator and keeps empty pieces: `"a,,b".split(",")` is `["a", "", "b"]`. `split("")` gives the characters |
 | `split_once(sep)` | `[left, right]` at the first separator, or `none` |
+| `matches_re(p)`, `contains_re(p)`, `find_re(p)`, `find_all_re(p)`, `replace_re(p, r)`, `split_re(p)` | regular expressions, see the section above |
 | `lines()` | splits at `\n`; a final line break does not add an empty line. |
 | `chars()` | an array of characters |
 | `contains(s)`, `starts_with(s)`, `ends_with(s)` | `true` / `false` |
@@ -1044,6 +1102,8 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `min_by(f)`, `max_by(f)` | the element with the smallest / largest key |
 | `sort()`, `sort(key)` | ascending; `key` is a function or an array of keys (`sort(-_.age)`, `sort([_.a, -_.b])`); the sort is stable and returns a new array |
 | `reverse()`, `unique()`, `flat()`, `enumerate()` | reversed; without repeats; one level flatter; `[index, element]` pairs |
+| `concat(a, b, ...)` | a new array: the elements of the receiver, then of each argument array; inner arrays stay as they are |
+| `f.catch_error(h)` | on a function: a function that returns `h(e)` instead of failing; `f:(args).catch_error(h)` calls at once; on an `error` value it calls `h` |
 | `zip(other)` | pairs `[a, b]`, as long as the shorter one |
 | `take(n)`, `skip(n)`, `take_while(f)`, `skip_while(f)` | the beginning / the rest |
 | `chunk(n)`, `window(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |

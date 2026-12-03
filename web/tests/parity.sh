@@ -9,11 +9,11 @@ for f in c/tests/parity/*.pr; do
   total=$((total+1))
   IN=/dev/null; [ -f "$b.stdin" ] && IN="$b.stdin"
   # time-dependent and thread tests are not comparable
-  node web/run.js "$f" "$IN" > /tmp/pf_js.$$ 2>&1
+  node web/run.js "$f" "$IN" > ${TMPDIR:-/tmp}/pf_js.$$ 2>&1
   # the caret line of an error context ("  |   ^") is a best-effort position; the two engines may place it differently
-  grep -v '^ *| *\^$' /tmp/pf_js.$$ > /tmp/pf_js2.$$; grep -v '^ *| *\^$' "$b.expected" > /tmp/pf_ex2.$$
-  if cmp -s /tmp/pf_js2.$$ /tmp/pf_ex2.$$; then :; else echo "DIFF $f"; fail=$((fail+1)); fi
+  grep -v '^ *| *\^$' ${TMPDIR:-/tmp}/pf_js.$$ > ${TMPDIR:-/tmp}/pf_js2.$$; grep -v '^ *| *\^$' "$b.expected" > ${TMPDIR:-/tmp}/pf_ex2.$$
+  if cmp -s ${TMPDIR:-/tmp}/pf_js2.$$ ${TMPDIR:-/tmp}/pf_ex2.$$; then :; else echo "DIFF $f"; fail=$((fail+1)); fi
 done
-rm -f /tmp/pf_js.$$ /tmp/pf_js2.$$ /tmp/pf_ex2.$$
+rm -f ${TMPDIR:-/tmp}/pf_js.$$ ${TMPDIR:-/tmp}/pf_js2.$$ ${TMPDIR:-/tmp}/pf_ex2.$$
 echo "JS engine: $((total-fail)) of $total parity tests match"
 [ $fail -eq 0 ]

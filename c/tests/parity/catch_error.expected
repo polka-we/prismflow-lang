@@ -1,0 +1,8 @@
+10 -1
+cannot add int and none
+["RuntimeError", 3]
+0 42
+RecursionError
+10
+fallback
+true

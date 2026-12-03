@@ -51,7 +51,7 @@ static void tv_splice(VM *vm, TokVec *tv, int s, int del, const Tok *ins, int ni
     tv->v = nv; tv->n = nn; tv->cap = nn + 16;
 }
 
-static const char *KEYWORDS[] = { "fn", "return", "match", "is", "else", "as", "and", "or", "not", "true", "false", "none", "when", "in", "await", "next", "stop", NULL };
+static const char *KEYWORDS[] = { "return", "match", "is", "else", "as", "and", "or", "not", "true", "false", "none", "when", "in", "await", "next", "stop", NULL };
 
 static int op_is(const Tok *t, const char *o) { return t->t == TK_OP && strcmp(t->o, o) == 0; }
 static int kw_is(const Tok *t, const char *k) { return t->t == TK_KW && strcmp(t->str->s, k) == 0; }
@@ -306,6 +306,7 @@ static void where_pass(VM *vm, TokVec *tv) {
         int i = -1;
         for (int k = 0; k < n; k++) if (is_low(&a[k])) { i = k; break; }
         if (i < 0) break;
+        if (i > 0 && a[i - 1].t == TK_OP && !strcmp(a[i - 1].o, ".")) synerr(vm, a[i].line, "`%s` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name", a[i].str ? a[i].str->s : "select");
         Tok kw = a[i];
         int s = i, d = 0;
         for (int k = i - 1; k >= 0; k--) {

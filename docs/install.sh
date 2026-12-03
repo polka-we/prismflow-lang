@@ -15,7 +15,17 @@ elif [ -w /usr/local/bin ]; then BIN=/usr/local/bin
 else BIN="$HOME/.local/bin"; fi
 mkdir -p "$BIN"
 
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# Temp dir: /tmp does not exist everywhere (e.g. Termux), so try several places
+mk_tmp() {
+  for d in "${TMPDIR:-}" "${PREFIX:+$PREFIX/tmp}" /data/data/com.termux/files/usr/tmp /tmp "${HOME:-}/.cache" "${HOME:-}"; do
+    [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+    t=$(mktemp -d "$d/prismflow.XXXXXX" 2>/dev/null) && [ -d "$t" ] && { echo "$t"; return 0; }
+    t="$d/prismflow.$$"; mkdir "$t" 2>/dev/null && { echo "$t"; return 0; }
+  done
+  return 1
+}
+TMP=$(mk_tmp) || die "cannot create a temporary directory (set TMPDIR to a writable folder)"
+trap 'rm -rf "$TMP"' EXIT
 OS=$(uname -s); ARCH=$(uname -m)
 TERMUX=0; [ -d /data/data/com.termux ] && TERMUX=1
 

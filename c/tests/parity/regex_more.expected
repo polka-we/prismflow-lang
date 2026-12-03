@@ -1,0 +1,19 @@
+[["2026", "12", "03"], ["1999", "01", "31"]]
+Hell0 W0rld
+["one", "two", "three"]
+a$b$c
+a[bb]c
+x(1-2)y(3-5)
+["line1", "line2"]
+0
+false true
+["ёж", "и", "Ёлка"]
+true
+["999"]
+invalid pattern: unterminated [...] (position 1)
+invalid pattern: bad repeat count: max is less than min (position 6)
+invalid pattern: unsupported group syntax (only (?:...) and (?<name>...) exist) (position 2)
+the replacement uses $5, but the pattern has only 0 group(s)
+the pattern has no group named "y"
+fallback
+2 [""] 1

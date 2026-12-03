@@ -235,7 +235,7 @@ f([a, b]) = a + b       // шаблон в скобках
 f([age:, name:]) = name // шаблон объекта
 inc = _ + 1             // безымянная: _ , _1 , _2
 twice(_ * 2, 5)         // _ в аргументе вызова
-add(1, _)               // голый _ - частичный вызов</pre><p>Параметры названы в заголовке или это «дырки» <code>_</code>. Одиночный <code>_</code> - один и тот же аргумент, для нескольких <code>_1</code>, <code>_2</code>. В аргументе метода (<code>.map(_ * 2)</code>), в теле <code>::</code> и в правой части <code>x = ...</code> дырки образуют функцию. Лямбда в одну строку: <code>x -> x + 1</code>. Заголовок без параметров: <code>имя =</code> и тело ниже. Если в теле есть <code>_</code>, это функция (<code>k = _</code> называет параметр <code>k</code>), иначе - значение блока. Блочная функция (заголовок кончается на <code>=</code>) возвращает значение последнего выражения в теле либо то, что указано в <code>return</code>; если последняя строка - присваивание, результат <code>none</code>. Старые <code>fn</code> и <code>@имя</code> пока работают.</p></section>
+add(1, _)               // голый _ - частичный вызов</pre><p>Параметры названы в заголовке или это «дырки» <code>_</code>. Одиночный <code>_</code> - один и тот же аргумент, для нескольких <code>_1</code>, <code>_2</code>. В аргументе метода (<code>.map(_ * 2)</code>), в теле <code>::</code> и в правой части <code>x = ...</code> дырки образуют функцию. Лямбда в одну строку: <code>x -> x + 1</code>. Заголовок без параметров: <code>имя =</code> и тело ниже. Если в теле есть <code>_</code>, это функция (<code>k = _</code> называет параметр <code>k</code>), иначе - значение блока. Блочная функция (заголовок кончается на <code>=</code>) возвращает значение последнего выражения в теле либо то, что указано в <code>return</code>; если последняя строка - присваивание, результат <code>none</code>.</p></section>
       <section><h3>Диапазоны и перебор</h3><pre>range(5)::print          // 0..4
 range(1, 10, 3)::print  // 1 4 7
 range(10, 0, -1)        // 10..1
@@ -305,6 +305,11 @@ a ?? "запасное"       // для none/error
 user?.name            // none, если user none
 [...a, 0, ...b]       // раскрытие
 [...old, age: 19]
+[...a, ...b]          // слияние объектов
+s.find_all_re("""\d+""")   // регулярные выражения: find_re, replace_re, split_re…
+xs.concat(ys)         // склейка массивов, вложенные не раскрываются
+f.catch_error(e -> 0)       // перехват ошибок
+f:(x).catch_error(e -> e.message)
 s.skip(1) s.take(3) s - 1
 "а б  в".split()</pre></section>
       <section><h3>Переносы строк</h3><pre>range(10)
@@ -468,6 +473,11 @@ a ?? "fallback"       // for none/error
 user?.name            // none if user is none
 [...a, 0, ...b]       // spread
 [...old, age: 19]
+[...a, ...b]          // merge objects
+s.find_all_re("""\d+""")   // regular expressions: find_re, replace_re, split_re...
+xs.concat(ys)         // join arrays, inner ones stay
+f.catch_error(e -> 0)       // catch errors
+f:(x).catch_error(e -> e.message)
 s.skip(1) s.take(3) s - 1
 "a b  c".split()</pre></section>
       <section><h3>Line breaks</h3><pre>range(10)

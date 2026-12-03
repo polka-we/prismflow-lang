@@ -1,3 +1,3 @@
-SyntaxError (line 2): unexpected "->" after expression
+SyntaxError (line 2): unexpected "->" after expression (the statement is already complete). `->` belongs to a function: x -> expression
 2 |     5 -> 1
   |       ^

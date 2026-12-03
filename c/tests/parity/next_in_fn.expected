@@ -1,0 +1,4 @@
+1
+after 1
+RuntimeError (line 2): `next` is used inside a function, but it only works directly in the body of a `::` loop or of a stream stage; a function cannot end the caller's iteration. Use `return` to leave the function, or move the `next` check into the loop body
+2 |     is x == 2 -> next

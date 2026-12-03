@@ -14,6 +14,7 @@ struct Pat {
 
 struct Clause {
     Pat **params; int np;
+    int decl;                 /* объявлена как функция с именем (а не анонимная лямбда): next/stop из неё наружу — ошибка */
     int async;                /* в теле есть time.wait / await: вызов запускает задачу */
     Node **body; int nbody;   /* блок */
     Node *expr;               /* выражение (если не блок) */
@@ -92,6 +93,18 @@ static const char *desc(Parser *p, Tok *t) {
         case TK_COP: snprintf(p->dbuf, sizeof p->dbuf, "\"%s%s\"", t->str->s, t->i ? "=" : ""); return p->dbuf;
         default: snprintf(p->dbuf, sizeof p->dbuf, "\"%s\"", t->o); return p->dbuf;
     }
+}
+static const char *after_hint(Tok *t) {   /* пояснение к «unexpected X after expression»: что здесь обычно имелось в виду */
+    if (t->t == TK_OP && !t->o[1]) {
+        switch (t->o[0]) {
+            case ':': return " (the statement is already complete). A colon is used only in a field [key: value], a named argument f(name: value), in := and in ::";
+            case '=': return " (the statement is already complete). `=` declares a name at the start of a statement (name = value); to compare, write ==";
+            case ')': case ']': case '}': return " (there is a closing bracket without an opening one)";
+        }
+    }
+    if (t->t == TK_OP && !strcmp(t->o, "->")) return " (the statement is already complete). `->` belongs to a function: x -> expression";
+    if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return " (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)";
+    return "";
 }
 static void pfail(Parser *p, Tok *t, const char *fmt, ...) {
     char tmp[300]; va_list ap; va_start(ap, fmt); vsnprintf(tmp, sizeof tmp, fmt, ap); va_end(ap);
@@ -251,7 +264,7 @@ static Node **parseStatements(Parser *p, int untilBrace, int *outn) {
             }
             Tok *e2 = peek(p, 0);
             if (e2->t == TK_NL || e2->t == TK_EOF || isOp(p, "}", 0)) continue;
-            pfail(p, NULL, "unexpected %s after expression", desc(p, e2));
+            pfail(p, NULL, "unexpected %s after expression%s", desc(p, e2), after_hint(e2));
         }
         Node *pv = out.n ? out.v[out.n - 1] : NULL;
         if (st->type == N_FNDECL && st->flag && pv && pv->type == N_FNDECL && pv->flag && pv->name == st->name) {
@@ -269,7 +282,7 @@ static Node **parseStatements(Parser *p, int untilBrace, int *outn) {
         } else nv_push(p->vm, &out, st);
         Tok *e = peek(p, 0); Tok *prev = &p->t[p->pos > 0 ? p->pos - 1 : 0];
         if (e->t == TK_NL || e->t == TK_EOF || isOp(p, "}", 0) || (prev->t == TK_OP && !strcmp(prev->o, "}"))) continue;
-        pfail(p, NULL, "unexpected %s after expression", desc(p, e));
+        pfail(p, NULL, "unexpected %s after expression%s", desc(p, e), after_hint(e));
     }
     *outn = out.n;
     return out.v;
