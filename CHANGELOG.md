@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.3 — 2026-12-03
+- Fix: `http.request`/`http.post` with a body (`--http`) failed with "cannot create temp file" where `/tmp` does not exist (Termux). The temporary file for the body is now created in `$TMPDIR`, `$PREFIX/tmp`, `/tmp`, `$HOME` or the current folder (the first that works), with an exclusive 0600 file, and removed afterwards. The error message now says how to fix it.
+
 ## 0.11.2 — 2026-12-03
 **Regular expressions** (both engines, one shared implementation of the algorithm; no external library).
 - New string methods: `matches_re`, `contains_re`, `find_re`, `find_all_re`, `replace_re` (string template with `$1`, `${name}`, `$$`, or a function), `split_re`. A match is an object `[text:, start:, end:, groups:, named:]`; positions are character indices.

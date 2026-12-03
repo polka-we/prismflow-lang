@@ -7,6 +7,8 @@
 #include <string.h>
 #ifdef __unix__
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <pthread.h>
 static long g_mem = 0;   /* --mem MB: лимит памяти (по умолчанию 256) */
 static int g_jit = -1;   /* --jit N / --no-jit; -1 — как решит PRISM_JIT (по умолчанию выключен) */
@@ -39,12 +41,30 @@ static void shq(char *dst, size_t cap, const char *s) {   /* строка в о�
     for (; *s && n + 5 < cap; s++) { if (*s == '\'') { memcpy(dst + n, "'\\''", 4); n += 4; } else dst[n++] = *s; }
     dst[n++] = '\''; dst[n] = 0;
 }
+/* временный файл для тела запроса: не фиксированный /tmp (в Termux его нет): $TMPDIR, $PREFIX/tmp, /tmp, $HOME, текущая папка */
+static FILE *make_tmp(char *path, size_t cap) {
+    const char *pre = getenv("PREFIX"); char pt[400] = "";
+    if (pre && *pre) snprintf(pt, sizeof pt, "%s/tmp", pre);
+    const char *dirs[] = { getenv("TMPDIR"), pt[0] ? pt : NULL, "/data/data/com.termux/files/usr/tmp", "/tmp", getenv("HOME"), ".", NULL };
+    static unsigned ctr = 0;
+    for (int i = 0; dirs[i] || i < 5; i++) {
+        const char *d = dirs[i]; if (!d || !*d) continue;
+        for (int k = 0; k < 20; k++) {
+            snprintf(path, cap, "%s/prismflow_%d_%u.body", d, (int)getpid(), ctr++);
+            int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+            if (fd < 0) { if (errno == EEXIST) continue; break; }
+            FILE *f = fdopen(fd, "wb"); if (f) return f;
+            close(fd); remove(path); break;
+        }
+    }
+    path[0] = 0; return NULL;
+}
 /* HTTP через curl (Termux/Linux/macOS): prismflow --http */
 static int curl_http(const char *method, const char *url, const char *headers, const char *body, size_t blen,
                      int timeout_ms, PrismHttpResponse *rs, void *u) {
     (void)u;
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) { rs->error = strdup("url must start with http:// or https://"); return 1; }
-    char tmp[64] = ""; size_t cap = 4096 + strlen(url) * 4 + strlen(headers) * 4; char *cmd = (char *)malloc(cap);
+    char tmp[600] = ""; size_t cap = 4096 + strlen(url) * 4 + strlen(headers) * 4; char *cmd = (char *)malloc(cap);
     if (!cmd) return 1;
     char q[8192]; int n = snprintf(cmd, cap, "curl -sS -i -L --max-redirs 5 --proto '=http,https' --max-time %d -X ", (timeout_ms + 999) / 1000);
     shq(q, sizeof q, method); n += snprintf(cmd + n, cap - (size_t)n, "%s", q);
@@ -54,8 +74,8 @@ static int curl_http(const char *method, const char *url, const char *headers, c
         p = *e ? e + 1 : e;
     }
     if (blen) {
-        snprintf(tmp, sizeof tmp, "/tmp/prismflow_%d.body", (int)getpid());
-        FILE *f = fopen(tmp, "wb"); if (!f) { free(cmd); rs->error = strdup("cannot create temp file"); return 1; }
+        FILE *f = make_tmp(tmp, sizeof tmp);
+        if (!f) { free(cmd); rs->error = strdup("cannot create a temporary file (set TMPDIR to a writable folder)"); return 1; }
         fwrite(body, 1, blen, f); fclose(f);
         shq(q, sizeof q, tmp); n += snprintf(cmd + n, cap - (size_t)n, " --data-binary @%s", q);
     }
