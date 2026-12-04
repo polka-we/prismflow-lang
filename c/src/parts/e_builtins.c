@@ -1181,6 +1181,14 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     }
     if (!strcmp(m, "json")) return json_parse_str(vm, s);
     if (!strcmp(m, "trim")) return V_str(trim_str(vm, s));
+    if (!strcmp(m, "sort")) {   /* новая строка с отсортированными символами (по коду символа); sort(ключ) — по ключу, как у массивов */
+        int L = str_nchars(s); Arr *ar = arr_new(vm, L > 0 ? L : 1); int pos = 0;
+        for (int i = 0; i < L; i++) { int l = u8_len((unsigned char)s->s[pos]); arr_push(vm, ar, V_str(mkstr(vm, s->s + pos, l))); pos += l; }
+        Value sv = sort_arr(vm, ar, n ? a[0] : V_none(), n > 0, line);
+        SB sb; sb_init(vm, &sb);
+        for (int i = 0; i < sv.u.a->n; i++) { Str *c1 = arr_at(sv.u.a, i).u.s; sb_add(&sb, c1->s, c1->len); }
+        return V_str(sb_str(&sb));
+    }
     if (!strcmp(m, "chars")) { Value t; iter_of(vm, V_str(s), &t, line); return t; }
     if (!strcmp(m, "lines")) {
         r = arr_new(vm, 4); int st = 0;
@@ -1340,7 +1348,7 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 }
 
 static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
-static const char *const STR_METHODS[] = { "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
+static const char *const STR_METHODS[] = { "sort", "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);

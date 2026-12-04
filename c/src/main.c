@@ -8,6 +8,7 @@
 #ifdef __unix__
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <pthread.h>
 static long g_mem = 0;   /* --mem MB: лимит памяти (по умолчанию 256) */
@@ -84,6 +85,16 @@ static int curl_http(const char *method, const char *url, const char *headers, c
     if (!p) { if (tmp[0]) remove(tmp); rs->error = strdup("cannot run curl"); return 1; }
     char *out = read_all(p); int rc = pclose(p); if (tmp[0]) remove(tmp);
     if (!out) return 1;
+    /* curl запущен через sh с 2>&1: предупреждения динамического загрузчика Android ("linker: ...", бывает без /proc) попадают
+       в начало вывода. Отбрасываем такие строки, чтобы не принять их за ответ или за текст ошибки. */
+    { char *w = out, *r = out;
+      while (*r) {
+          char *e = strchr(r, '\n'); size_t ln = e ? (size_t)(e - r) + 1 : strlen(r);
+          int noise = !strncmp(r, "linker:", 7) || !strncmp(r, "WARNING: linker:", 16) || !strncmp(r, "CANNOT LINK EXECUTABLE", 22);
+          if (!noise) { if (w != r) memmove(w, r, ln); w += ln; }
+          r += ln;
+      }
+      *w = 0; }
     size_t L = strlen(out);
     if (strncmp(out, "HTTP/", 5)) { while (L && (out[L - 1] == '\n' || out[L - 1] == '\r')) out[--L] = 0; rs->error = strdup(out[0] ? out : (rc ? "curl failed (is curl installed?)" : "empty response")); free(out); return 1; }
     /* последний блок заголовков (после редиректов) */
@@ -130,6 +141,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--http")) { g_http = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "-e")) break;
         else i++;
+    }
+    if (g_files) {   /* --files ждёт папку; частая ошибка — указать после него файл программы */
+        struct stat sb;
+        if (stat(g_files, &sb) == 0 && !S_ISDIR(sb.st_mode)) {
+            fprintf(stderr, "--files needs a folder (the folder the program may read and write), but \"%s\" is a file.\nExample: prismflow --files . --http %s\n", g_files, g_files);
+            return 2;
+        }
     }
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) { printf("Prismflow %s\n", prism_version()); return 0; }
     if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {

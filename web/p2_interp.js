@@ -725,11 +725,25 @@ class Interp {
       return Number(v);
     };
     const L = isS ? sLen(o) : o.length;
-    let a = bound(n.start, 0), b = bound(n.end, L);
-    a = a < 0 ? Math.max(0, L + a) : Math.min(a, L);
-    b = b < 0 ? Math.max(0, L + b) : Math.min(b, L);
-    if (a >= b) return isS ? '' : [];
-    return isS ? sSlice(o, a, b) : o.slice(a, b);
+    let step = 1;
+    if (n.step) {
+      const sv = this.ev(n.step, env);
+      if (typeof sv !== 'bigint') throw this.err('slice step must be an int, got ' + typeOf(sv), n);
+      if (sv === 0n) throw this.err('slice step cannot be 0', n);
+      step = sv > 1000000000n ? 1000000000 : sv < -1000000000n ? -1000000000 : Number(sv);
+    }
+    const lower = step > 0 ? 0 : -1, upper = step > 0 ? L : L - 1;
+    const clampB = v => { if (v < 0) v += L; return v < lower ? lower : v > upper ? upper : v; };
+    const a = n.start ? clampB(bound(n.start, 0)) : (step > 0 ? lower : upper);
+    const b = n.end ? clampB(bound(n.end, 0)) : (step > 0 ? upper : lower);
+    if (step === 1) {
+      if (a >= b) return isS ? '' : [];
+      return isS ? sSlice(o, a, b) : o.slice(a, b);
+    }
+    const out = [];
+    if (step > 0) for (let i = a; i < b; i += step) out.push(i); else for (let i = a; i > b; i += step) out.push(i);
+    if (isS) { const chars = Array.from(o); return out.map(i => chars[i]).join(''); }
+    return out.map(i => o[i]);
   }
   matchArm(arm, subj, env) {
     const aenv = new Env(env);

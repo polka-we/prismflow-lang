@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4 — 2026-12-04
+- Slices with a step: `xs[a..b..step]` for arrays and strings, negative steps go backwards, `xs[a...step]` omits the end (`xs[...-1]` reverses). Same rules as Python's `xs[a:b:step]` (checked against it on 400 random slices); a step of `0` or a non-int step is an error.
+- `sort()` / `sort(key)` on strings: returns a new string with the characters sorted.
+- http (`--http`): warnings printed by the Android dynamic linker in the `curl` output (`linker: ...`, seen where `/proc` is missing) are ignored and no longer treated as the response or as the error text.
+- `--files` followed by a file now stops at once with an explanation (it expects a folder; the program file goes as a separate argument), instead of waiting silently for a program on stdin.
+
 ## 0.11.3 — 2026-12-03
 - Fix: `http.request`/`http.post` with a body (`--http`) failed with "cannot create temp file" where `/tmp` does not exist (Termux). The temporary file for the body is now created in `$TMPDIR`, `$PREFIX/tmp`, `/tmp`, `$HOME` or the current folder (the first that works), with an exclusive 0600 file, and removed afterwards. The error message now says how to fix it.
 

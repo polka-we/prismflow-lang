@@ -610,14 +610,19 @@ class Parser {
           this.next();
           const r = this.withArrows(() => {
             this.skipNl();
-            let a = null, slice = false, b = null;
-            if (!this.isOp('..')) a = this.parseExpr();
-            if (this.isOp('..')) { this.next(); slice = true; if (!this.isOp(']') && this.peek().t !== 'nl') b = this.parseExpr(); }
+            let a = null, slice = false, b = null, step = null;
+            if (!this.isOp('..') && !this.isOp('...')) a = this.parseExpr();
+            if (this.isOp('...')) { this.next(); slice = true; step = this.parseExpr(); }   // xs[a...шаг]: от a до конца с шагом
+            else if (this.isOp('..')) {
+              this.next(); slice = true;
+              if (!this.isOp(']') && this.peek().t !== 'nl') b = this.parseExpr();
+              if (this.isOp('..')) { this.next(); step = this.parseExpr(); }   // xs[a..b..шаг]
+            }
             this.skipNl();
-            return { a, slice, b };
+            return { a, slice, b, step };
           });
           this.expectOp(']');
-          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
+          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, step: r.step, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
           continue;
         }
         if (t.v === '.') {

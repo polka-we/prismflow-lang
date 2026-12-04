@@ -2861,13 +2861,20 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 next(p);
                 int sv = p->noArrow; p->noArrow = 0;
                 skipNl(p);
-                Node *a = NULL, *b = NULL; int slice = 0;
-                if (!isOp(p, "..", 0)) a = parseExpr(p);
-                if (isOp(p, "..", 0)) { next(p); slice = 1; if (!isOp(p, "]", 0) && peek(p, 0)->t != TK_NL) b = parseExpr(p); }
+                Node *a = NULL, *b = NULL, *stp = NULL; int slice = 0;
+                if (!isOp(p, "..", 0) && !isOp(p, "...", 0)) a = parseExpr(p);
+                if (isOp(p, "...", 0)) { next(p); slice = 1; stp = parseExpr(p); }   /* xs[a...шаг]: от a до конца с шагом (конец опущен) */
+                else if (isOp(p, "..", 0)) {
+                    next(p); slice = 1;
+                    if (!isOp(p, "]", 0) && peek(p, 0)->t != TK_NL) b = parseExpr(p);
+                    if (isOp(p, "..", 0)) { next(p); stp = parseExpr(p); }   /* xs[a..b..шаг] */
+                }
                 skipNl(p);
                 p->noArrow = sv;
                 expectOp(p, "]");
-                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->col = t->col; n->a = e; n->b = a; n->c = b; e = n; continue;
+                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->col = t->col; n->a = e; n->b = a; n->c = b;
+                if (stp) { n->list = (Node **)amalloc(p->vm, sizeof(Node *)); n->list[0] = stp; n->n = 1; }
+                e = n; continue;
             }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = expectId(p);
@@ -4212,13 +4219,41 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     int isS = o.t == T_STR;
     if (!isS && o.t != T_ARR) rtn(vm, n, "slice requires an array or string, got %s", type_of(o));
     int L = isS ? str_nchars(o.u.s) : o.u.a->n;
-    int a = slice_bound(vm, n->b, env, 0, n->line), b = slice_bound(vm, n->c, env, L, n->line);
-    a = a < 0 ? (L + a < 0 ? 0 : L + a) : (a > L ? L : a);
-    b = b < 0 ? (L + b < 0 ? 0 : L + b) : (b > L ? L : b);
-    if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
-    if (isS) return str_slice(vm, o.u.s, a, b);
-    Arr *r = arr_new(vm, b - a);
-    for (int i = a; i < b; i++) arr_push(vm, r, arr_at(o.u.a, i));
+    int step = 1;
+    if (n->n) {
+        Value sv = ev(vm, n->list[0], env);
+        if (sv.t != T_INT) rtn(vm, n, "slice step must be an int, got %s", type_of(sv));
+        if (sv.u.i == 0) rtn(vm, n, "slice step cannot be 0");
+        step = sv.u.i > 1000000000 ? 1000000000 : sv.u.i < -1000000000 ? -1000000000 : (int)sv.u.i;
+    }
+    int lower = step > 0 ? 0 : -1, upper = step > 0 ? L : L - 1;
+    int a, b;
+    if (n->b) { a = slice_bound(vm, n->b, env, 0, n->line); if (a < 0) a += L; a = a < lower ? lower : a > upper ? upper : a; } else a = step > 0 ? lower : upper;
+    if (n->c) { b = slice_bound(vm, n->c, env, 0, n->line); if (b < 0) b += L; b = b < lower ? lower : b > upper ? upper : b; } else b = step > 0 ? upper : lower;
+    if (step == 1) {
+        if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
+        if (isS) return str_slice(vm, o.u.s, a, b);
+        Arr *r = arr_new(vm, b - a);
+        for (int i = a; i < b; i++) arr_push(vm, r, arr_at(o.u.a, i));
+        return V_arr(r);
+    }
+    int cnt = step > 0 ? (a < b ? (int)(((long)b - a + step - 1) / step) : 0) : (a > b ? (int)(((long)a - b + (-(long)step) - 1) / (-(long)step)) : 0);
+    if (isS) {
+        if (cnt == 0) return V_str(vm->s_empty);
+        SB sb; sb_init(vm, &sb);
+        Str *ss = o.u.s;
+        if (str_ascii(ss)) { for (int k = 0; k < cnt; k++) sb_add(&sb, ss->s + a + k * step, 1); }
+        else {   /* UTF-8: сначала смещения символов (один проход), потом выбор */
+            int *off = (int *)malloc(sizeof(int) * (size_t)(L + 1)); int pos = 0;
+            for (int i = 0; i < L; i++) { off[i] = pos; pos += u8_len((unsigned char)ss->s[pos]); }
+            off[L] = pos;
+            for (int k = 0; k < cnt; k++) { int i = a + k * step; sb_add(&sb, ss->s + off[i], off[i + 1] - off[i]); }
+            free(off);
+        }
+        return V_str(sb_str(&sb));
+    }
+    Arr *r = arr_new(vm, cnt > 0 ? cnt : 1);
+    for (int k = 0; k < cnt; k++) arr_push(vm, r, arr_at(o.u.a, a + k * step));
     return V_arr(r);
 }
 static int ev_in(VM *vm, Value a, Value b, int line) {
@@ -9727,6 +9762,14 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     }
     if (!strcmp(m, "json")) return json_parse_str(vm, s);
     if (!strcmp(m, "trim")) return V_str(trim_str(vm, s));
+    if (!strcmp(m, "sort")) {   /* новая строка с отсортированными символами (по коду символа); sort(ключ) — по ключу, как у массивов */
+        int L = str_nchars(s); Arr *ar = arr_new(vm, L > 0 ? L : 1); int pos = 0;
+        for (int i = 0; i < L; i++) { int l = u8_len((unsigned char)s->s[pos]); arr_push(vm, ar, V_str(mkstr(vm, s->s + pos, l))); pos += l; }
+        Value sv = sort_arr(vm, ar, n ? a[0] : V_none(), n > 0, line);
+        SB sb; sb_init(vm, &sb);
+        for (int i = 0; i < sv.u.a->n; i++) { Str *c1 = arr_at(sv.u.a, i).u.s; sb_add(&sb, c1->s, c1->len); }
+        return V_str(sb_str(&sb));
+    }
     if (!strcmp(m, "chars")) { Value t; iter_of(vm, V_str(s), &t, line); return t; }
     if (!strcmp(m, "lines")) {
         r = arr_new(vm, 4); int st = 0;
@@ -9886,7 +9929,7 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 }
 
 static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
-static const char *const STR_METHODS[] = { "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
+static const char *const STR_METHODS[] = { "sort", "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
@@ -12330,7 +12373,7 @@ static void ck_expr(Chk *k, Node *n, CScope *s) {
             ck_expr(k, n->a, s); ck_list(k, n->list, n->n, s); break;
         }
         case N_MEMBER: ck_expr(k, n->a, s); break;
-        case N_INDEX: case N_SLICE: ck_expr(k, n->a, s); ck_expr(k, n->b, s); ck_expr(k, n->c, s); break;
+        case N_INDEX: case N_SLICE: ck_expr(k, n->a, s); ck_expr(k, n->b, s); ck_expr(k, n->c, s); if (n->type == N_SLICE && n->n) ck_expr(k, n->list[0], s); break;
         case N_BIN: case N_WHEN: ck_expr(k, n->a, s); ck_expr(k, n->b, s); break;
         case N_CHAIN: ck_list(k, n->list, n->n, s); break;
         case N_IS: for (int i = 0; i < n->n; i++) ck_arm(k, n->list[i], s, 0); break;

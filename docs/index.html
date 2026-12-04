@@ -308,6 +308,7 @@ user?.name            // none, если user none
 [...a, ...b]          // слияние объектов
 s.find_all_re("""\d+""")   // регулярные выражения: find_re, replace_re, split_re…
 xs.concat(ys)         // склейка массивов, вложенные не раскрываются
+xs[0..9..2]  xs[...-1]    // срез с шагом; "abc".sort() — новая строка
 f.catch_error(e -> 0)       // перехват ошибок
 f:(x).catch_error(e -> e.message)
 s.skip(1) s.take(3) s - 1
@@ -476,6 +477,7 @@ user?.name            // none if user is none
 [...a, ...b]          // merge objects
 s.find_all_re("""\d+""")   // regular expressions: find_re, replace_re, split_re...
 xs.concat(ys)         // join arrays, inner ones stay
+xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
 f.catch_error(e -> 0)       // catch errors
 f:(x).catch_error(e -> e.message)
 s.skip(1) s.take(3) s - 1
@@ -1218,14 +1220,19 @@ class Parser {
           this.next();
           const r = this.withArrows(() => {
             this.skipNl();
-            let a = null, slice = false, b = null;
-            if (!this.isOp('..')) a = this.parseExpr();
-            if (this.isOp('..')) { this.next(); slice = true; if (!this.isOp(']') && this.peek().t !== 'nl') b = this.parseExpr(); }
+            let a = null, slice = false, b = null, step = null;
+            if (!this.isOp('..') && !this.isOp('...')) a = this.parseExpr();
+            if (this.isOp('...')) { this.next(); slice = true; step = this.parseExpr(); }   // xs[a...шаг]: от a до конца с шагом
+            else if (this.isOp('..')) {
+              this.next(); slice = true;
+              if (!this.isOp(']') && this.peek().t !== 'nl') b = this.parseExpr();
+              if (this.isOp('..')) { this.next(); step = this.parseExpr(); }   // xs[a..b..шаг]
+            }
             this.skipNl();
-            return { a, slice, b };
+            return { a, slice, b, step };
           });
           this.expectOp(']');
-          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
+          e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, step: r.step, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
           continue;
         }
         if (t.v === '.') {
@@ -2526,11 +2533,25 @@ class Interp {
       return Number(v);
     };
     const L = isS ? sLen(o) : o.length;
-    let a = bound(n.start, 0), b = bound(n.end, L);
-    a = a < 0 ? Math.max(0, L + a) : Math.min(a, L);
-    b = b < 0 ? Math.max(0, L + b) : Math.min(b, L);
-    if (a >= b) return isS ? '' : [];
-    return isS ? sSlice(o, a, b) : o.slice(a, b);
+    let step = 1;
+    if (n.step) {
+      const sv = this.ev(n.step, env);
+      if (typeof sv !== 'bigint') throw this.err('slice step must be an int, got ' + typeOf(sv), n);
+      if (sv === 0n) throw this.err('slice step cannot be 0', n);
+      step = sv > 1000000000n ? 1000000000 : sv < -1000000000n ? -1000000000 : Number(sv);
+    }
+    const lower = step > 0 ? 0 : -1, upper = step > 0 ? L : L - 1;
+    const clampB = v => { if (v < 0) v += L; return v < lower ? lower : v > upper ? upper : v; };
+    const a = n.start ? clampB(bound(n.start, 0)) : (step > 0 ? lower : upper);
+    const b = n.end ? clampB(bound(n.end, 0)) : (step > 0 ? upper : lower);
+    if (step === 1) {
+      if (a >= b) return isS ? '' : [];
+      return isS ? sSlice(o, a, b) : o.slice(a, b);
+    }
+    const out = [];
+    if (step > 0) for (let i = a; i < b; i += step) out.push(i); else for (let i = a; i > b; i += step) out.push(i);
+    if (isS) { const chars = Array.from(o); return out.map(i => chars[i]).join(''); }
+    return out.map(i => o[i]);
   }
   matchArm(arm, subj, env) {
     const aenv = new Env(env);
@@ -3306,7 +3327,7 @@ const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
 const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
-const STR_METHODS = ['contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
+const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
 const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'insert']);
@@ -4095,6 +4116,7 @@ Object.assign(Interp.prototype, {
       case 'ends_with': return nat(name, a => s.endsWith(str(a[0])));
       case 'index_of': return nat(name, a => { const i = s.indexOf(str(a[0])); return i < 0 ? null : BigInt(sLen(s.slice(0, i))); });
       case 'replace': return nat(name, a => s.split(str(a[0])).join(str(a[1])));
+      case 'sort': return nat(name, a => Array.from(s).sort(this.cmpFor(a[0], n)).join(''));   // новая строка; sort(ключ) — по ключу
       case 'matches_re': case 'contains_re': case 'find_re': case 'find_all_re': case 'replace_re': case 'split_re': return nat(name, a => this.rxMethod(s, name, a, n));
       case 'reverse': return nat(name, () => Array.from(s).reverse().join(''));
       case 'repeat': return nat(name, a => { if (typeof a[0] !== 'bigint' || a[0] < 0n) throw this.err('repeat(n): n must be int >= 0', n); if (Number(a[0]) * s.length > 50000000) throw this.err('string too large', n); return s.repeat(Number(a[0])); });

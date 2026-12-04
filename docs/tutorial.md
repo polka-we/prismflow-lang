@@ -93,6 +93,21 @@ Escapes inside `"…"` and backticks: `\n` (new line), `\t` (tab), `\\` (a backs
 
 A regular quoted string does not substitute `{name}` by itself. The substitution is done by `.interpret()` or by backticks.
 
+### Slices with a step, sorting a string
+
+A slice `s[a..b]` works on arrays and strings; the end is not included, negative numbers count from the end. A third number is the step: `xs[a..b..step]`. A negative step goes backwards, and then `a` should be larger than `b`. If the end is omitted, write three dots before the step: `xs[a...step]`, and `xs[...-1]` is the whole array reversed. A step of `0` is an error. The rules are the same as in Python's `xs[a:b:step]`.
+
+```
+xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+print(xs[2..5], xs[..3], xs[-3..])      // [2, 3, 4] [0, 1, 2] [7, 8, 9]
+print(xs[0..10..3], xs[1..8..2])        // [0, 3, 6, 9] [1, 3, 5, 7]
+print(xs[8..1..-2], xs[...-1])          // [8, 6, 4, 2] [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+print("abcdefghij"[1...3], "hello"[..4..2])   // beh hl
+print("hello".sort(), "hello".sort(c -> -c.ord()))   // ehllo ollhe
+```
+
+`sort()` on a string returns a new string with the characters in order of their codes (the original does not change); `sort(key)` sorts by a key, as for arrays.
+
 ### Regular expressions
 
 Patterns are written as strings and used through methods whose names end in `_re`. All of them work on the characters of a string (the positions are character indices, as everywhere else).
@@ -1016,7 +1031,7 @@ In the playground, waiting time does not count toward the ten-second run limit, 
 | Comment | `// text` |
 | Array / object | `[1, 2]` / `[k: v]`; empty `[]` / `[:]` |
 | Destructuring | `[a:, b:] = obj`, `[a: x] = obj`, `[h, ...t] = arr` |
-| Slice | `s[1..4]`, `s[..3]`, `s[-3..]` |
+| Slice | `s[1..4]`, `s[..3]`, `s[-3..]`, with a step `s[0..9..2]` |
 | Schema | `rows as [age, name]` |
 | Condition | `is c -> a else -> b`; a chain of `is` lines |
 | Callback on a condition | `f when c` |
@@ -1070,6 +1085,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `split()` | splits on runs of whitespace (spaces, tabs, line breaks) and drops empty pieces: `"  a   b ".split()` is `["a", "b"]` |
 | `split(sep)` | splits on the exact separator and keeps empty pieces: `"a,,b".split(",")` is `["a", "", "b"]`. `split("")` gives the characters |
 | `split_once(sep)` | `[left, right]` at the first separator, or `none` |
+| `sort()`, `sort(key)` | a new string with the characters sorted |
 | `matches_re(p)`, `contains_re(p)`, `find_re(p)`, `find_all_re(p)`, `replace_re(p, r)`, `split_re(p)` | regular expressions, see the section above |
 | `lines()` | splits at `\n`; a final line break does not add an empty line. |
 | `chars()` | an array of characters |

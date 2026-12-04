@@ -742,13 +742,20 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 next(p);
                 int sv = p->noArrow; p->noArrow = 0;
                 skipNl(p);
-                Node *a = NULL, *b = NULL; int slice = 0;
-                if (!isOp(p, "..", 0)) a = parseExpr(p);
-                if (isOp(p, "..", 0)) { next(p); slice = 1; if (!isOp(p, "]", 0) && peek(p, 0)->t != TK_NL) b = parseExpr(p); }
+                Node *a = NULL, *b = NULL, *stp = NULL; int slice = 0;
+                if (!isOp(p, "..", 0) && !isOp(p, "...", 0)) a = parseExpr(p);
+                if (isOp(p, "...", 0)) { next(p); slice = 1; stp = parseExpr(p); }   /* xs[a...шаг]: от a до конца с шагом (конец опущен) */
+                else if (isOp(p, "..", 0)) {
+                    next(p); slice = 1;
+                    if (!isOp(p, "]", 0) && peek(p, 0)->t != TK_NL) b = parseExpr(p);
+                    if (isOp(p, "..", 0)) { next(p); stp = parseExpr(p); }   /* xs[a..b..шаг] */
+                }
                 skipNl(p);
                 p->noArrow = sv;
                 expectOp(p, "]");
-                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->col = t->col; n->a = e; n->b = a; n->c = b; e = n; continue;
+                Node *n = mknode(p, slice ? N_SLICE : N_INDEX, t->line); n->col = t->col; n->a = e; n->b = a; n->c = b;
+                if (stp) { n->list = (Node **)amalloc(p->vm, sizeof(Node *)); n->list[0] = stp; n->n = 1; }
+                e = n; continue;
             }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = expectId(p);

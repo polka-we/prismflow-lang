@@ -256,7 +256,7 @@ static void ck_expr(Chk *k, Node *n, CScope *s) {
             ck_expr(k, n->a, s); ck_list(k, n->list, n->n, s); break;
         }
         case N_MEMBER: ck_expr(k, n->a, s); break;
-        case N_INDEX: case N_SLICE: ck_expr(k, n->a, s); ck_expr(k, n->b, s); ck_expr(k, n->c, s); break;
+        case N_INDEX: case N_SLICE: ck_expr(k, n->a, s); ck_expr(k, n->b, s); ck_expr(k, n->c, s); if (n->type == N_SLICE && n->n) ck_expr(k, n->list[0], s); break;
         case N_BIN: case N_WHEN: ck_expr(k, n->a, s); ck_expr(k, n->b, s); break;
         case N_CHAIN: ck_list(k, n->list, n->n, s); break;
         case N_IS: for (int i = 0; i < n->n; i++) ck_arm(k, n->list[i], s, 0); break;

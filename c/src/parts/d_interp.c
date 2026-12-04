@@ -930,13 +930,41 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     int isS = o.t == T_STR;
     if (!isS && o.t != T_ARR) rtn(vm, n, "slice requires an array or string, got %s", type_of(o));
     int L = isS ? str_nchars(o.u.s) : o.u.a->n;
-    int a = slice_bound(vm, n->b, env, 0, n->line), b = slice_bound(vm, n->c, env, L, n->line);
-    a = a < 0 ? (L + a < 0 ? 0 : L + a) : (a > L ? L : a);
-    b = b < 0 ? (L + b < 0 ? 0 : L + b) : (b > L ? L : b);
-    if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
-    if (isS) return str_slice(vm, o.u.s, a, b);
-    Arr *r = arr_new(vm, b - a);
-    for (int i = a; i < b; i++) arr_push(vm, r, arr_at(o.u.a, i));
+    int step = 1;
+    if (n->n) {
+        Value sv = ev(vm, n->list[0], env);
+        if (sv.t != T_INT) rtn(vm, n, "slice step must be an int, got %s", type_of(sv));
+        if (sv.u.i == 0) rtn(vm, n, "slice step cannot be 0");
+        step = sv.u.i > 1000000000 ? 1000000000 : sv.u.i < -1000000000 ? -1000000000 : (int)sv.u.i;
+    }
+    int lower = step > 0 ? 0 : -1, upper = step > 0 ? L : L - 1;
+    int a, b;
+    if (n->b) { a = slice_bound(vm, n->b, env, 0, n->line); if (a < 0) a += L; a = a < lower ? lower : a > upper ? upper : a; } else a = step > 0 ? lower : upper;
+    if (n->c) { b = slice_bound(vm, n->c, env, 0, n->line); if (b < 0) b += L; b = b < lower ? lower : b > upper ? upper : b; } else b = step > 0 ? upper : lower;
+    if (step == 1) {
+        if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
+        if (isS) return str_slice(vm, o.u.s, a, b);
+        Arr *r = arr_new(vm, b - a);
+        for (int i = a; i < b; i++) arr_push(vm, r, arr_at(o.u.a, i));
+        return V_arr(r);
+    }
+    int cnt = step > 0 ? (a < b ? (int)(((long)b - a + step - 1) / step) : 0) : (a > b ? (int)(((long)a - b + (-(long)step) - 1) / (-(long)step)) : 0);
+    if (isS) {
+        if (cnt == 0) return V_str(vm->s_empty);
+        SB sb; sb_init(vm, &sb);
+        Str *ss = o.u.s;
+        if (str_ascii(ss)) { for (int k = 0; k < cnt; k++) sb_add(&sb, ss->s + a + k * step, 1); }
+        else {   /* UTF-8: сначала смещения символов (один проход), потом выбор */
+            int *off = (int *)malloc(sizeof(int) * (size_t)(L + 1)); int pos = 0;
+            for (int i = 0; i < L; i++) { off[i] = pos; pos += u8_len((unsigned char)ss->s[pos]); }
+            off[L] = pos;
+            for (int k = 0; k < cnt; k++) { int i = a + k * step; sb_add(&sb, ss->s + off[i], off[i + 1] - off[i]); }
+            free(off);
+        }
+        return V_str(sb_str(&sb));
+    }
+    Arr *r = arr_new(vm, cnt > 0 ? cnt : 1);
+    for (int k = 0; k < cnt; k++) arr_push(vm, r, arr_at(o.u.a, a + k * step));
     return V_arr(r);
 }
 static int ev_in(VM *vm, Value a, Value b, int line) {
