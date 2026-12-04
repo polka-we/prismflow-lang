@@ -36,7 +36,7 @@ static char *read_all(FILE *f) {
     b[n] = 0; return b;
 }
 
-static const char *g_files = NULL; static int g_http = 0, g_serve = 0;
+static const char *g_files = NULL, *g_native = NULL; static int g_http = 0, g_serve = 0;
 static void shq(char *dst, size_t cap, const char *s) {   /* строка в одинарных кавычках для sh */
     size_t n = 0; dst[n++] = '\'';
     for (; *s && n + 5 < cap; s++) { if (*s == '\'') { memcpy(dst + n, "'\\''", 4); n += 4; } else dst[n++] = *s; }
@@ -120,6 +120,7 @@ static void *run_job(void *arg) {
     prism_set_input(vm, in_cb, NULL);
     if (j->dir) prism_set_module_dir(vm, j->dir);
     if (g_files) prism_set_file_root(vm, g_files);
+    if (g_native) prism_set_native_dir(vm, g_native);
     if (g_http) prism_set_http_handler(vm, curl_http, NULL);
     if (g_serve) prism_set_server(vm, 1);
     PrismResult r = prism_run(vm, j->src);
@@ -132,7 +133,8 @@ static void *run_job(void *arg) {
 int main(int argc, char **argv) {
     const char *src = NULL; char *owned = NULL;
     for (int i = 1; i < argc;) {   /* флаги доступа: --files DIR, --http */
-        if (!strcmp(argv[i], "--files") && i + 1 < argc) { g_files = argv[i + 1]; memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        if (!strcmp(argv[i], "--native") && i + 1 < argc) { g_native = argv[i + 1]; memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--files") && i + 1 < argc) { g_files = argv[i + 1]; memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--jit") && i + 1 < argc) { g_jit = atoi(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) { g_mem = atol(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--no-closed")) { setenv("PRISM_CLOSED", "0", 1); memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
@@ -151,7 +153,7 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) { printf("Prismflow %s\n", prism_version()); return 0; }
     if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
+        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --native DIR  allow native modules (DIR/name.so, see include/prism_ext.h; native code is not sandboxed);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "-e")) src = argv[2];

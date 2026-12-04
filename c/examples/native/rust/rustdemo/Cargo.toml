@@ -1,0 +1,13 @@
+[package]
+name = "rustdemo"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+prism-ext = { path = "../prism-ext" }
+
+[profile.release]
+opt-level = 3

@@ -1259,6 +1259,39 @@ print(func(...obj))        // 13       ... spreads an object into named argument
 - Built-in functions and bound methods do not accept named arguments.
 - `func(obj)` still passes the object itself as one argument. Use `func(...obj)` to unpack it.
 
+## Native modules (C, C++, Rust)
+
+Heavy computations, an existing C library or a fast algorithm can live in a **native module**: a shared library (`.so`) that the program loads with `from("name")` and uses like ordinary functions. This works in the C engine only (`prismflow`), not in the browser playground.
+
+Native code is **off by default** and is not sandboxed: it runs with the rights of the whole process, so load only libraries you trust. Allow it with a folder: `prismflow --native libs program.pr` (from C: `prism_set_native_dir`). `from("mylib")` looks for `libs/mylib.so` (or `libmylib.so`); after the `.pr` files, so a Prismflow module of the same name wins.
+
+```
+m = from("mylib")
+print(m.add(2, 3))             // 5
+print(m.sum([1, 2, 3.5]))      // 6.5
+```
+
+The interface is a small stable C ABI in `include/prism_ext.h`. A module in C:
+
+```c
+#include "prism_ext.h"
+static PrismV add(PrismCtx *c, int n, const PrismV *a) {
+    return prism_int(c, prism_get_int(c, a[0]) + prism_get_int(c, a[1]));
+}
+static void init(PrismReg *r) { prism_add(r, "add", add); prism_add_int(r, "ANSWER", 42); }
+PRISM_MODULE(init)
+```
+
+Build it with `cc -shared -fPIC -O2 -Iinclude mylib.c -o libs/mylib.so`. C++ is the same (`c++ -shared -fPIC`; the header has `extern "C"` built in). For Rust there is the crate `prism-ext` (`examples/native/rust`): build a `cdylib` and declare `prism_module! { "fib" => fib }`, where each function is `fn(&Ctx, &[V]) -> V`.
+
+Rules:
+- Values are handles (`PrismV`) valid only during the call; strings are UTF-8 with a length (not necessarily zero-terminated); `0` is `none`. Numeric arrays are copied in bulk by `prism_read_floats` / `prism_read_ints` and created by `prism_floats` / `prism_ints`.
+- A wrong type or index never crashes: the call fails with a RuntimeError such as `mylib.add: expected int, got string`. A Rust panic is caught and reported the same way. For an error as a value, return `prism_error(c, "message")`.
+- Streams are passed as arrays. Native functions are refused inside `::par`. The JIT treats a native call as an ordinary call.
+- The host refuses a module built for another ABI version (`PRISM_ABI`); a broken `.so` is an error message, not a crash. A crash inside native code (a segmentation fault) still kills the process, as in any language.
+
+Examples with tests: `examples/native/` (C, C++, Rust) and `tests/native/run.sh`.
+
 ## Practice
 
 Eight small complete programs. Each one has been checked in the playground and in the C version, and the result is given in the comments.

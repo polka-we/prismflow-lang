@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "prism.h"
+#include "prism_ext.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -67,7 +68,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
-    Mod *mods; int nmods, capmods; char *moddir;
+    Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat;
     Block *blocks;
     size_t total, limit;
     Env *globals, *user;

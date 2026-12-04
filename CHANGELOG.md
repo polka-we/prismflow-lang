@@ -1,7 +1,12 @@
 # Changelog
 
+## 0.12.0 — 2026-12-04
+- **Native modules (C engine).** Write a module in C, C++ or Rust, build a shared library and load it with `from("name")`; its functions and constants are used like ordinary ones. Interface: a small stable C ABI, `include/prism_ext.h` (values are handles, numeric arrays are copied in bulk, errors become RuntimeError or error values; ABI version is checked). Off by default and not sandboxed: allow with `prismflow --native DIR` (C API `prism_set_native_dir`). `from("x")` loads `DIR/x.so` or `DIR/libx.so`, after `.pr` modules. Streams are passed as arrays; native calls are refused inside `::par`; a broken or foreign-ABI `.so` is an error message. Rust crate `prism-ext` (`prism_module!`, panics are caught). Examples in `examples/native/` (C, C++, Rust), tests in `tests/native/run.sh` (also clean under ASan/UBSan). The browser playground has no native modules.
+- The installer replaces `prismflow` by copying next to it and renaming, so updating while a bot is running no longer fails with "Text file busy".
+- Docs: the slice-with-step examples used a syntax the engines do not accept; they now show `xs[...-1]` and `xs[a...step]`.
+
 ## 0.11.4 — 2026-12-04
-- Slices with a step: `xs[a..b..step]` for arrays and strings, negative steps go backwards, `xs[a...step]` omits the end (`xs[...-1]` reverses). Same rules as Python's `xs[a:b:step]` (checked against it on 400 random slices); a step of `0` or a non-int step is an error.
+- Slices with a step: `xs[a..b..step]` for arrays and strings, negative steps go backwards, an omitted end is left empty: `xs[a...step]` (`xs[...-1]` reverses). Same rules as Python's `xs[a:b:step]` (checked against it on 400 random slices); a step of `0` or a non-int step is an error.
 - `sort()` / `sort(key)` on strings: returns a new string with the characters sorted.
 - http (`--http`): warnings printed by the Android dynamic linker in the `curl` output (`linker: ...`, seen where `/proc` is missing) are ignored and no longer treated as the response or as the error text.
 - `--files` followed by a file now stops at once with an explanation (it expects a folder; the program file goes as a separate argument), instead of waiting silently for a program on stdin.

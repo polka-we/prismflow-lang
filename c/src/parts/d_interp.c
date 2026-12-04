@@ -539,7 +539,7 @@ static Value construct(VM *vm, TypeDef *td, Value *args, int n, int line) {
     return V_obj(o);
 }
 typedef Value (*NatFn)(VM *, Value *, int);
-#define MAX_NATS 128
+#define MAX_NATS 1152   /* встроенные (меньше 128) + нативные функции модулей .so */
 static NatFn NATS[MAX_NATS];
 static const char *NATNAMES[MAX_NATS];
 static const char *nat_name(int id) { return NATNAMES[id] ? NATNAMES[id] : "builtin"; }
@@ -567,7 +567,7 @@ static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   
 }
 static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
     if (fv.t == T_TYPE) return construct(vm, fv.u.td, args, nargs, line);
-    if (fv.t == T_NAT) { if (line > 0) vm->curline = line; return NATS[fv.u.nat](vm, args, nargs); }
+    if (fv.t == T_NAT) { if (line > 0) vm->curline = line; vm->curnat = fv.u.nat; return NATS[fv.u.nat](vm, args, nargs); }
     if (fv.t != T_FN) {
         SB sb; sb_init(vm, &sb); repr_to(&sb, fv, 0);
         rt(vm, line, "expected a function, got %s %s", type_of(fv), sb.b ? sb.b : "");

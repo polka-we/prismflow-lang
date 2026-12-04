@@ -1,0 +1,6 @@
+[package]
+name = "prism-ext"
+version = "0.1.0"
+edition = "2021"
+description = "Write native modules for Prismflow in Rust (C ABI version 1, see include/prism_ext.h)"
+license = "MIT"

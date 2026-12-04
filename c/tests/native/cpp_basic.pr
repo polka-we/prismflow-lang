@@ -1,0 +1,5 @@
+c = from("cppdemo")
+print(c.sort_floats([3, 1.5, 2, -1]))
+print(c.join(["a", "b", "c"], ", "))
+print(c.join([], "-") == "")
+print(c.word_count("a b a c b a"))

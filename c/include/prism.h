@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.11.4"
+#define PRISM_VERSION "0.12.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -67,6 +67,8 @@ void prism_add_module(PrismVM *vm, const char *name, const char *source);
 void prism_set_module_dir(PrismVM *vm, const char *dir);
 /* Number of threads for ::par (default: number of CPUs, at most 8; 1 = sequential). */
 void prism_set_threads(PrismVM *vm, int n);
+/* Native modules (.so, see prism_ext.h): from("name") loads <dir>/name.so. NULL = off (default). Native code is NOT sandboxed. */
+void prism_set_native_dir(PrismVM *vm, const char *dir);
 const char *prism_version(void);
 
 /* Static checker (no execution): syntax, undeclared names, wrong calls, constant reassignment, unused names...

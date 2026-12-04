@@ -120,6 +120,16 @@ and runs in the interpreter, and a loop that deopts repeatedly is blacklisted.
 Pure recursive functions over numbers (e.g. `fib`) are compiled as a whole: `fib(35)` takes 0.07 s instead of 2 s. Deep recursion, overflow to big integers or non-numeric arguments simply fall back to the interpreter. Embedders: `prism_set_jit(vm, mode)`.
 The AArch64 backend is verified by an encoder test and emulator, not yet on real hardware — please report problems.
 
+## Native modules (C, C++, Rust)
+
+Libraries written in C, C++ or Rust load with `from("name")` through a small stable C ABI (`c/include/prism_ext.h`):
+
+```sh
+prismflow --native libs program.pr    # from("mylib") loads libs/mylib.so; off by default, not sandboxed
+```
+
+C engine only. Examples for all three languages (including a Rust crate) are in `c/examples/native/`; see the tutorial section "Native modules".
+
 ## Repository layout
 
 | Path | Contents |

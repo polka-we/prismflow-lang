@@ -31,7 +31,7 @@ PrismVM *prism_new(void) {
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p) return;
     free(p->vm.froot); p->vm.froot = NULL;
@@ -47,6 +47,7 @@ void prism_set_jit(PrismVM *p, int mode) { p->vm.jit = mode < 0 ? 0 : mode > 2 ?
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }
 void prism_add_module(PrismVM *p, const char *name, const char *source) { if (p && name && source) mod_add(&p->vm, name, source, strlen(source)); }
 void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
+void prism_set_native_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; free(v->natdir); v->natdir = NULL; if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') l--; v->natdir = (char *)malloc(l + 1); if (v->natdir) { memcpy(v->natdir, dir, l); v->natdir[l] = 0; } } }
 const char *prism_version(void) { return PRISM_VERSION; }
 
 /* Контекст ошибки: строка исходника и «^» под столбцом (если он известен). Одинаково в обоих движках. */

@@ -611,11 +611,10 @@ class Parser {
           const r = this.withArrows(() => {
             this.skipNl();
             let a = null, slice = false, b = null, step = null;
-            if (!this.isOp('..') && !this.isOp('...')) a = this.parseExpr();
-            if (this.isOp('...')) { this.next(); slice = true; step = this.parseExpr(); }   // xs[a...шаг]: от a до конца с шагом
-            else if (this.isOp('..')) {
+            if (!this.isOp('..')) a = this.parseExpr();
+            if (this.isOp('..')) {
               this.next(); slice = true;
-              if (!this.isOp(']') && this.peek().t !== 'nl') b = this.parseExpr();
+              if (!this.isOp(']') && !this.isOp('..') && this.peek().t !== 'nl') b = this.parseExpr();
               if (this.isOp('..')) { this.next(); step = this.parseExpr(); }   // xs[a..b..шаг]
             }
             this.skipNl();

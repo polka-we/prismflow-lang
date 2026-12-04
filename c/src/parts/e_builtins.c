@@ -324,6 +324,7 @@ static Value nat_from(VM *vm, Value *a, int n) {
     else if (L > 3 && !strcmp(nm + L - 3, ".pr")) nm[L - 3] = 0;
     Mod *m = mod_find(vm, nm);
     if (!m) m = mod_from_file(vm, nm);
+    if (!m) m = mod_native(vm, nm);
     if (!m) {
         SB sb; sb_init(vm, &sb);
         for (int i = 0; i < vm->nmods; i++) { if (i) sb_cs(&sb, ", "); sb_cs(&sb, vm->mods[i].name->s); }

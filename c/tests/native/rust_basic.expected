@@ -1,0 +1,9 @@
+12586269025
+error("fib(n): n must be in 0..90")
+2.5
+рим olléh
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+78498
+[a: "int", b: "string", c: "array"]
+rustdemo.boom: Rust panic: index out of bounds: the len is 0 but the index is 3
+error("mean([]): empty array")

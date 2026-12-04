@@ -14,6 +14,8 @@ elif [ -d /data/data/com.termux/files/usr/bin ]; then BIN=/data/data/com.termux/
 elif [ -w /usr/local/bin ]; then BIN=/usr/local/bin
 else BIN="$HOME/.local/bin"; fi
 mkdir -p "$BIN"
+# copy next to the target and rename: replacing a program that is running right now (a bot) works, plain cp fails with "Text file busy"
+put() { cp "$1" "$2.new" && chmod +x "$2.new" && mv -f "$2.new" "$2"; }
 
 # Temp dir: /tmp does not exist everywhere (e.g. Termux), so try several places
 mk_tmp() {
@@ -46,7 +48,7 @@ try_binary() {
   fetch "$B/prismcheck-linux-$A" "$TMP/prismcheck" 2>/dev/null || return 1
   chmod +x "$TMP/prismflow" "$TMP/prismcheck"
   "$TMP/prismflow" -e 'print(1)' >/dev/null 2>&1 || return 1   # does it run here?
-  cp "$TMP/prismflow" "$BIN/prismflow"; cp "$TMP/prismcheck" "$BIN/prismcheck"
+  put "$TMP/prismflow" "$BIN/prismflow"; put "$TMP/prismcheck" "$BIN/prismcheck"
 }
 
 build_source() {
@@ -59,7 +61,7 @@ build_source() {
   tar -xzf "$TMP/src.tar.gz" -C "$TMP"
   D=$(ls -d "$TMP"/*/ | head -1)
   make -C "${D}c" CFLAGS="-O2 -std=c99 -w" >/dev/null
-  cp "${D}c/prism" "$BIN/prismflow"; cp "${D}c/prismcheck" "$BIN/prismcheck"
+  put "${D}c/prism" "$BIN/prismflow"; put "${D}c/prismcheck" "$BIN/prismcheck"
 }
 
 try_binary || build_source
