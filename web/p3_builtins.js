@@ -19,6 +19,49 @@ Object.assign(Interp.prototype, {
       if (k <= (self.opts.skip || 0)) return null; // повторный запуск после ввода: уже показанное пропускаем
       self.opts.print(a.map(str).join(' ')); return null;
     });
+    def('bytes', a => {
+      if (a.length !== 1) throw new PrismError('bytes(x) takes one argument: a string (its UTF-8 bytes), an array of ints 0..255, a length, or bytes');
+      let v = a[0];
+      if (v instanceof Uint8Array) return v;
+      if (typeof v === 'string') return new TextEncoder().encode(v);
+      if (typeof v === 'bigint') { if (v < 0n || v > 268435456n) throw new PrismError('bytes(n): n must be in 0..268435456'); return new Uint8Array(Number(v)); }
+      if (v instanceof Stream) v = Array.from(v);
+      if (Array.isArray(v)) {
+        const r = new Uint8Array(v.length);
+        v.forEach((x, i) => { if (typeof x !== 'bigint' || x < 0n || x > 255n) throw new PrismError('bytes([...]): item ' + i + ' must be an int in 0..255 (got ' + (typeof x === 'bigint' ? String(x) : typeOf(x)) + ')'); r[i] = Number(x); });
+        return r;
+      }
+      throw new PrismError('bytes(x): cannot make bytes from ' + typeOf(v));
+    });
+    def('hex_decode', a => {
+      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('hex_decode(text): text must be a string of hex digits (spaces are ignored)');
+      const t = a[0].replace(/[ \n\t\r]/g, '');
+      if (/[^0-9a-fA-F]/.test(t)) return new PError('hex_decode: not a hex digit');
+      if (t.length % 2) return new PError('hex_decode: odd number of hex digits');
+      const r = new Uint8Array(t.length / 2); for (let i = 0; i < r.length; i++) r[i] = parseInt(t.substr(i * 2, 2), 16); return r;
+    });
+    def('base64_decode', a => {
+      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('base64_decode(text): text must be a string');
+      const t = a[0].replace(/[ \n\t\r]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      const m = /^([A-Za-z0-9+/]*)(={0,2})$/.exec(t); if (!m) return new PError('base64_decode: invalid character');
+      const bin = atob(m[1]); const r = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) r[i] = bin.charCodeAt(i); return r;
+    });
+    def('bytes_from_int', a => {
+      if (a.length < 2 || a.length > 3 || typeof a[0] !== 'bigint' || typeof a[1] !== 'bigint' || a[1] < 1n || a[1] > 8n) throw new PrismError('bytes_from_int(value, size[, "big"]): value is an int, size is 1..8');
+      const big = a.length === 3 && a[2] === 'big'; const sz = Number(a[1]); let u = BigInt.asUintN(64, a[0]); const r = new Uint8Array(sz);
+      for (let i = 0; i < sz; i++) { r[big ? sz - 1 - i : i] = Number(u & 255n); u >>= 8n; } return r;
+    });
+    def('doc', a => {
+      if (a.length !== 1) throw new PrismError('doc(f) takes one argument: a function or a type');
+      const f = a[0]; let nm = null;
+      if (f instanceof Closure) nm = f.name || null; else if (f instanceof TypeDef) nm = f.name; else if (typeof f === 'string') nm = f; else if (!(f instanceof Native)) throw new PrismError('doc(f): expected a function or a type, got ' + typeOf(f));
+      const t = nm && self.docs ? self.docs.get(nm) : undefined; return t === undefined ? null : t;
+    });
+    def('dbg', a => {   // dbg(x) / dbg(label, x): в консоль (stderr), возвращает x
+      if (a.length < 1 || a.length > 2) throw new PrismError('dbg(x) or dbg(label, x) takes one or two arguments');
+      const t = (a.length === 2 ? (typeof a[0] === 'string' ? a[0] : repr(a[0])) + ': ' : '') + repr(a[a.length - 1]);
+      (self.opts.err || console.error)('[dbg] ' + t); return a[a.length - 1];
+    });
     self.mkRange = (s, e, st) => {
       const stream = new Stream(function* () { if (st > 0n) for (let i = s; e === null || i < e; i += st) yield i; else for (let i = s; e === null || i > e; i += st) yield i; });
       stream.range = { s, e, st };
@@ -32,7 +75,7 @@ Object.assign(Interp.prototype, {
       if (st === 0n) throw new PrismError('range: step cannot be 0');
       return self.mkRange(s, e, st);
     });
-    def('len', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
+    def('len', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
     def('str', a => str(a[0]));
     def('type', a => typeOf(a[0]));
     def('error', a => new PError(a.length ? str(a[0]) : 'error'));
@@ -217,19 +260,77 @@ Object.assign(Interp.prototype, {
       return bad ? new PError(bad) : v;
     };
     self.jsonParse = jsonParse;
-    const jsonStr = (v, depth) => {
+    const jsonStr = (v, depth, ind) => {
       if (depth > 200) throw new PError('json_str: nesting too deep (cyclic data?)');
+      const nl = lv => ind ? '\n' + ' '.repeat(ind * lv) : '';
       if (v === null) return 'null'; if (typeof v === 'boolean') return v ? 'true' : 'false';
       if (typeof v === 'bigint') return v.toString(); if (v instanceof Dec) return decStr(v);
       if (typeof v === 'number') { if (!Number.isFinite(v)) throw new PError('json_str: cannot encode inf/nan'); return fmtFloat(v); }
       if (typeof v === 'string') return JSON.stringify(v);
-      if (Array.isArray(v)) return '[' + v.map(x => jsonStr(x, depth + 1)).join(',') + ']';
-      if (isPlain(v)) return '{' + Object.keys(v).map(k => JSON.stringify(k) + ':' + jsonStr(v[k], depth + 1)).join(',') + '}';
+      if (Array.isArray(v)) return '[' + v.map((x, i) => nl(depth + 1) + jsonStr(x, depth + 1, ind)).join(',') + (v.length ? nl(depth) : '') + ']';
+      if (isPlain(v)) { const ks = Object.keys(v); return '{' + ks.map(k => nl(depth + 1) + JSON.stringify(k) + ':' + (ind ? ' ' : '') + jsonStr(v[k], depth + 1, ind)).join(',') + (ks.length ? nl(depth) : '') + '}'; }
       throw new PError('json_str: cannot encode ' + typeOf(v));
     };
     def('json_str', a => {
-      if (a.length !== 1) throw new PrismError('json_str(x) takes one argument');
-      try { return jsonStr(a[0], 0); } catch (e) { if (e instanceof PError) return e; throw e; }
+      if (a.length < 1 || a.length > 2) throw new PrismError('json_str(x[, indent]) takes one or two arguments');
+      let ind = 0;
+      if (a.length === 2) { if (typeof a[1] !== 'bigint' || a[1] < 0n || a[1] > 8n) throw new PrismError('json_str: indent must be an int 0..8'); ind = Number(a[1]); }
+      try { return jsonStr(a[0], 0, ind); } catch (e) { if (e instanceof PError) return e; throw e; }
+    });
+    const csvSep = (a, fn) => {
+      if (a.length < 2) return ',';
+      if (typeof a[1] !== 'string' || [...a[1]].length !== 1 || new TextEncoder().encode(a[1]).length !== 1) throw new PrismError(fn + ': the separator must be a one-character string');
+      if (a[1] === '"' || a[1] === '\n' || a[1] === '\r') throw new PrismError(fn + ': bad separator');
+      return a[1];
+    };
+    const csvRows = (t, sep, fn) => {
+      const rows = []; let row = [], f = '', i = 0, any = false; const L = t.length;
+      while (i < L) {
+        const c = t[i];
+        if (c === '"' && f === '' && !any) {
+          any = true; i++; let closed = false;
+          while (i < L) { if (t[i] === '"') { if (t[i + 1] === '"') { f += '"'; i += 2; continue; } i++; closed = true; break; } f += t[i++]; }
+          if (!closed) return new PError(fn + ': unterminated quote');
+          if (i < L && t[i] !== sep && t[i] !== '\n' && t[i] !== '\r') return new PError(fn + ': unexpected character after a closing quote');
+          continue;
+        }
+        if (c === sep) { row.push(f); f = ''; any = false; i++; continue; }
+        if (c === '\n' || c === '\r') { row.push(f); f = ''; any = false; rows.push(row); row = []; if (c === '\r' && t[i + 1] === '\n') i++; i++; continue; }
+        f += c; i++;
+      }
+      if (f !== '' || row.length > 0 || any) { row.push(f); rows.push(row); }
+      return rows;
+    };
+    def('csv_parse', a => {
+      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('csv_parse(text[, sep]): text must be a string');
+      return csvRows(a[0], csvSep(a, 'csv_parse'), 'csv_parse');
+    });
+    def('csv_records', a => {
+      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('csv_records(text[, sep]): text must be a string');
+      const rows = csvRows(a[0], csvSep(a, 'csv_records'), 'csv_records'); if (rows instanceof PError) return rows;
+      const out = []; if (!rows.length) return out; const head = rows[0];
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (r.length === 1 && r.length !== head.length && r[0] === '') continue;
+        if (r.length !== head.length) return new PError('csv_records: row ' + (i + 1) + ' has ' + r.length + ' fields, the header has ' + head.length);
+        const o = {}; head.forEach((k, j) => { o[k] = r[j]; }); out.push(o);
+      }
+      return out;
+    });
+    def('csv_str', a => {
+      if (a.length < 1 || a.length > 2 || !Array.isArray(a[0])) throw new PrismError('csv_str(rows[, sep]): rows must be an array of arrays or of objects');
+      const sep = csvSep(a, 'csv_str'), rows = a[0];
+      const cell = v => {
+        const t = typeof v === 'string' ? v : v === null ? '' : repr(v);
+        return /["\n\r]/.test(t) || t.includes(sep) ? '"' + t.replace(/"/g, '""') + '"' : t;
+      };
+      let out = ''; const head = rows.length && isPlain(rows[0]) ? Object.keys(rows[0]) : null;
+      if (head) out += head.map(cell).join(sep) + '\n';
+      rows.forEach((r, i) => {
+        if (head) { if (!isPlain(r)) throw new PrismError('csv_str: row ' + (i + 1) + ' is not an object like the first row'); out += head.map(k => cell(Object.prototype.hasOwnProperty.call(r, k) ? r[k] : null)).join(sep) + '\n'; }
+        else { if (!Array.isArray(r)) throw new PrismError('csv_str: row ' + (i + 1) + ' must be an array'); out += r.map(cell).join(sep) + '\n'; }
+      });
+      return out;
     });
     const pathOk = p => { if (!p || /^[\/\\]/.test(p) || /^.:/.test(p) || p.includes('\0')) return false; return !p.split(/[\/\\]/).includes('..'); };
     const fsCall = (fn, a, op, nargs) => {
@@ -586,6 +687,7 @@ Object.assign(Interp.prototype, {
   },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
+    if (o instanceof Uint8Array) return this.bytesMember(o, name, n, env);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
       if (name === 'catch_error') return nat(name, a => {
@@ -825,6 +927,32 @@ Object.assign(Interp.prototype, {
     }
     const u = this.ufcs(s, name, n, env); if (u) return u;
     throw this.noMethod('string', name, STR_METHODS, env, n);
+  },
+
+  bytesMember(b, name, n, env) {
+    switch (name) {
+      case 'hex': return nat(name, () => Array.from(b, x => x.toString(16).padStart(2, '0')).join(''));
+      case 'base64': return nat(name, () => { let t = ''; for (const x of b) t += String.fromCharCode(x); return btoa(t); });
+      case 'str': return nat(name, () => { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new PError('bytes.str(): the bytes are not valid UTF-8'); } });
+      case 'list': return nat(name, () => Array.from(b, x => BigInt(x)));
+      case 'copy': return nat(name, () => b.slice());
+      case 'find': return nat(name, a => {
+        if (a.length !== 1 || !(a[0] instanceof Uint8Array)) throw this.err('bytes.find(sub): sub must be bytes', n);
+        const s = a[0]; for (let i = 0; i + s.length <= b.length; i++) { let j = 0; while (j < s.length && b[i + j] === s[j]) j++; if (j === s.length) return BigInt(i); } return -1n;
+      });
+      case 'uint': case 'int': return nat(name, a => {
+        const sg = name === 'int';
+        if (a.length < 2 || a.length > 3 || typeof a[0] !== 'bigint' || typeof a[1] !== 'bigint' || a[1] < 1n || a[1] > 8n) throw this.err('bytes.' + name + '(offset, size[, "big"]): size is 1..8', n);
+        const big = a.length === 3 && a[2] === 'big'; const off = Number(a[0]) < 0 ? b.length + Number(a[0]) : Number(a[0]); const sz = Number(a[1]);
+        if (off < 0 || off + sz > b.length) return new PError('bytes: read is out of range');
+        let u = 0n; for (let i = 0; i < sz; i++) u = (u << 8n) | BigInt(b[off + (big ? i : sz - 1 - i)]);
+        if (sg) return BigInt.asIntN(sz * 8, u);
+        if (sz === 8 && u >> 63n) return new PError('bytes.uint: the value does not fit into an int');
+        return u;
+      });
+    }
+    const u = this.ufcs(b, name, n, env); if (u) return u;
+    throw this.noMethod('bytes', name, ['hex', 'base64', 'str', 'list', 'copy', 'find', 'uint', 'int'], env, n);
   },
 
   interpret(s, env, n) {

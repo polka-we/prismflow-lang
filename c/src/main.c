@@ -11,11 +11,27 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <sys/resource.h>
+static int g_sandbox = 0; static double g_time = 5; static long g_maxout = 1024;   /* --sandbox, --time SEC, --max-output KB */
 static long g_mem = 0;   /* --mem MB: лимит памяти (по умолчанию 256) */
+static int g_trace = 0, g_trace_all = 0; static const char *g_trace_only = NULL;
 static int g_jit = -1;   /* --jit N / --no-jit; -1 — как решит PRISM_JIT (по умолчанию выключен) */
 #endif
 
 static void out_cb(const char *t, size_t n, void *u) { (void)u; fwrite(t, 1, n, stdout); }
+/* песочница: свой маленький буфер, чтобы сигнал (лимит времени/вывода) мог сбросить вывод и выйти */
+static char sb_buf[8192]; static size_t sb_n = 0, sb_total = 0;
+static void sb_flush(void) { size_t o = 0; while (o < sb_n) { ssize_t w = write(1, sb_buf + o, sb_n - o); if (w <= 0) break; o += (size_t)w; } sb_n = 0; }
+static void sb_msg(const char *m) { size_t l = strlen(m); ssize_t r = write(2, m, l); (void)r; }
+static void sb_out_cb(const char *t, size_t n, void *u) {
+    (void)u;
+    if (sb_total + n > (size_t)g_maxout * 1024) { n = (size_t)g_maxout * 1024 - sb_total; if (n) { size_t k = n > sizeof sb_buf - sb_n ? sizeof sb_buf - sb_n : n; memcpy(sb_buf + sb_n, t, k); sb_n += k; } sb_flush(); sb_msg("OutputLimit: the program printed more than the allowed output\n"); _exit(125); }
+    sb_total += n;
+    while (n) { size_t k = n > sizeof sb_buf - sb_n ? sizeof sb_buf - sb_n : n; memcpy(sb_buf + sb_n, t, k); sb_n += k; t += k; n -= k; if (sb_n == sizeof sb_buf) sb_flush(); }
+}
+static void sb_alarm(int sig) { (void)sig; sb_flush(); sb_msg("TimeLimit: the program ran longer than the allowed time\n"); _exit(124); }
 static int in_cb(char *buf, size_t cap, void *u) {
     (void)u;
     if (!fgets(buf, (int)cap, stdin)) return -1;
@@ -116,15 +132,19 @@ static void *run_job(void *arg) {
     if (!vm) { fprintf(stderr, "cannot create VM\n"); j->rc = 2; return NULL; }
     if (j->depth > 0) prism_set_max_depth(vm, j->depth);
     if (getenv("PRISM_DEPTH")) prism_set_max_depth(vm, atoi(getenv("PRISM_DEPTH")));
-    prism_set_output(vm, out_cb, NULL);
+    if (g_sandbox) prism_set_sandbox(vm);
+    prism_set_output(vm, g_sandbox ? sb_out_cb : out_cb, NULL);
     prism_set_input(vm, in_cb, NULL);
     if (j->dir) prism_set_module_dir(vm, j->dir);
     if (g_files) prism_set_file_root(vm, g_files);
     if (g_native) prism_set_native_dir(vm, g_native);
     if (g_http) prism_set_http_handler(vm, curl_http, NULL);
     if (g_serve) prism_set_server(vm, 1);
+    if (g_trace) prism_set_trace(vm, g_trace, g_trace_only, g_trace_all);
     PrismResult r = prism_run(vm, j->src);
+    if (g_sandbox) sb_flush();
     fflush(stdout);
+    if (g_trace == 2) { char *rep = prism_profile_report(vm); if (rep) { fputs(rep, stderr); free(rep); } }
     if (!r.ok) { fprintf(stderr, "%s\n", r.message); j->rc = 1; }
     prism_free(vm);
     return NULL;
@@ -138,12 +158,33 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--jit") && i + 1 < argc) { g_jit = atoi(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) { g_mem = atol(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--no-closed")) { setenv("PRISM_CLOSED", "0", 1); memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--trace-only") && i + 1 < argc) { g_trace = 1; g_trace_only = argv[i + 1]; memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--trace-all")) { g_trace = 1; g_trace_all = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--trace")) { g_trace = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--profile")) { g_trace = 2; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--sandbox")) { g_sandbox = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
+        else if (!strcmp(argv[i], "--time") && i + 1 < argc) { g_time = atof(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--max-output") && i + 1 < argc) { g_maxout = atol(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--no-jit")) { g_jit = 0; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--serve")) { g_serve = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--http")) { g_http = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "-e")) break;
         else i++;
     }
+    if (g_sandbox) {
+        if (g_files || g_native || g_http || g_serve) { fprintf(stderr, "--sandbox cannot be combined with --files, --native, --http or --serve\n"); return 2; }
+        if (g_time <= 0 || g_maxout <= 0) { fprintf(stderr, "--time and --max-output must be positive\n"); return 2; }
+        if (g_mem <= 0) g_mem = 64;
+        g_jit = 0; setenv("PRISM_JIT", "0", 1);
+#ifdef __unix__
+        struct rlimit rl; rl.rlim_cur = rl.rlim_max = 0; setrlimit(RLIMIT_CORE, &rl);
+        rl.rlim_cur = (rlim_t)g_time + 2; rl.rlim_max = rl.rlim_cur + 1; setrlimit(RLIMIT_CPU, &rl);
+        signal(SIGALRM, sb_alarm); signal(SIGXCPU, sb_alarm);
+        struct itimerval it; it.it_value.tv_sec = (time_t)g_time; it.it_value.tv_usec = (suseconds_t)((g_time - (double)(time_t)g_time) * 1e6); it.it_interval.tv_sec = 0; it.it_interval.tv_usec = 0;
+        setitimer(ITIMER_REAL, &it, NULL);
+#endif
+    }
+    if (g_trace) { setenv("PRISM_CLOSED", "0", 1); g_jit = 0; }
     if (g_files) {   /* --files ждёт папку; частая ошибка — указать после него файл программы */
         struct stat sb;
         if (stat(g_files, &sb) == 0 && !S_ISDIR(sb.st_mode)) {
@@ -153,8 +194,13 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) { printf("Prismflow %s\n", prism_version()); return 0; }
     if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --native DIR  allow native modules (DIR/name.so, see include/prism_ext.h; native code is not sandboxed);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
+        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --native DIR  allow native modules (DIR/name.so, see include/prism_ext.h; native code is not sandboxed);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --sandbox  run untrusted code: no files/http/server/native, no JIT; limits: --time SEC (default 5, exit 124), --max-output KB (default 1024, exit 125), --mem MB (default 64);  --doc FILE  print Markdown from /// comments;  --trace  print every user function call and return to stderr  (--trace-only f,g  only those;  --trace-all  lambdas too);  --profile  per-function call counts and time to stderr;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
         return 0;
+    }
+    if (argc >= 3 && !strcmp(argv[1], "--doc")) {   /* --doc FILE: Markdown из комментариев /// */
+        FILE *f = fopen(argv[2], "rb"); if (!f) { fprintf(stderr, "cannot open %s\n", argv[2]); return 2; }
+        char *t = read_all(f); fclose(f); if (!t) return 2;
+        char *md = prism_docs(t); fputs(md ? md : "", stdout); free(md); free(t); return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "-e")) src = argv[2];
     else if (argc >= 2) {

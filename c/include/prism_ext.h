@@ -49,7 +49,7 @@ typedef struct PrismReg PrismReg;   /* module registration; opaque */
 typedef int32_t PrismV;             /* handle of a value; 0 = none */
 typedef PrismV (*PrismFn)(PrismCtx *ctx, int argc, const PrismV *argv);
 
-enum { PRISM_K_NONE = 0, PRISM_K_BOOL, PRISM_K_INT, PRISM_K_FLOAT, PRISM_K_STR, PRISM_K_ARRAY, PRISM_K_OBJECT, PRISM_K_ERROR, PRISM_K_OTHER };
+enum { PRISM_K_NONE = 0, PRISM_K_BOOL, PRISM_K_INT, PRISM_K_FLOAT, PRISM_K_STR, PRISM_K_ARRAY, PRISM_K_OBJECT, PRISM_K_ERROR, PRISM_K_OTHER, PRISM_K_BYTES };
 
 typedef struct PrismHost {
     uint32_t abi;     /* PRISM_ABI */
@@ -85,6 +85,9 @@ typedef struct PrismHost {
     int (*push)(PrismCtx *c, PrismV arr, PrismV v);
     int (*set_field)(PrismCtx *c, PrismV obj, const char *name, PrismV v);
     void (*fail)(PrismCtx *c, const char *msg);          /* make the call a RuntimeError with this message */
+    /* added in 0.13 (check host->size before use): bytes. get_str also reads bytes. */
+    PrismV (*mk_bytes)(PrismCtx *c, const void *data, size_t len);
+    const void *(*get_bytes)(PrismCtx *c, PrismV v, size_t *len);   /* accepts bytes (and strings) */
 } PrismHost;
 
 extern const PrismHost *prism_host;   /* defined by PRISM_MODULE */
@@ -134,6 +137,8 @@ static inline PrismV prism_floats(PrismCtx *c, const double *buf, size_t n) { re
 static inline PrismV prism_ints(PrismCtx *c, const int64_t *buf, size_t n) { return prism_host->mk_ints(c, buf, n); }
 static inline int prism_push(PrismCtx *c, PrismV a, PrismV v) { return prism_host->push(c, a, v); }
 static inline int prism_set_field(PrismCtx *c, PrismV o, const char *name, PrismV v) { return prism_host->set_field(c, o, name, v); }
+static inline PrismV prism_bytes(PrismCtx *c, const void *data, size_t len) { return prism_host->mk_bytes(c, data, len); }
+static inline const void *prism_get_bytes(PrismCtx *c, PrismV v, size_t *len) { return prism_host->get_bytes(c, v, len); }
 static inline void prism_fail(PrismCtx *c, const char *msg) { prism_host->fail(c, msg); }
 
 #ifdef __cplusplus

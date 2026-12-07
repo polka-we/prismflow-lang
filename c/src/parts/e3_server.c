@@ -35,8 +35,10 @@ typedef struct SConn {
     char *msg; size_t mlen, mcap; int mop;   /* сборка фрагментированного сообщения */
     char *creason; char method[16];
 } SConn;
+typedef struct SPend { Task *t; int id; } SPend;
 typedef struct Srv {
     int lfd, port, nextid, cur, replied, rr;
+    int conc, serve_mode, npend, cappend; struct SPend *pend;   /* conc: async-обработчик, запросы обрабатываются одновременно */
     size_t max_body; int timeout, cors, debug, logreq, maxconn, quiet;
     char host[64];
     SConn c[SRV_MAXCONN];
@@ -416,6 +418,7 @@ static void srv_close_all(VM *vm) {
 }
 static void srv_autoreply(VM *vm, Srv *s) {   /* обработчик закончил, не ответив */
     (void)vm;
+    if (s->conc) { s->cur = -1; return; }
     if (s->cur < 0) return;
     SConn *c = &s->c[s->cur];
     if (c->st == 2 && !s->replied) { srv_error_close(s, c, 500); fprintf(stderr, "[server] the handler finished without replying; sent 500\n"); }
@@ -443,6 +446,7 @@ static int srv_accept(Srv *s) {
         else snprintf(c->ip, sizeof c->ip, "unknown");
     }
 }
+static void srv_pump(VM *vm, Srv *s, int *pto);
 /* следующее событие: запрос, сообщение или закрытие WebSocket. 0 — сервер остановлен */
 static int srv_next(VM *vm, Value *out) {
     Srv *s = (Srv *)vm->srv; if (!s) return 0;
@@ -489,7 +493,9 @@ static int srv_next(VM *vm, Value *out) {
         pf[np].fd = s->lfd; pf[np].events = POLLIN; pf[np].revents = 0; map[np] = -1; np++;
         for (int i = 0; i < SRV_MAXCONN; i++) { SConn *c = &s->c[i]; if ((c->st == 1 || c->st == 3) && !c->closing) { pf[np].fd = c->fd; pf[np].events = POLLIN; pf[np].revents = 0; map[np] = i; np++; } }
         int anyclosing = 0; for (int i = 0; i < SRV_MAXCONN; i++) if (s->c[i].st == 3 && s->c[i].closing) anyclosing = 1;
-        int rc = anyclosing ? 0 : poll(pf, (nfds_t)np, 500);
+        int pto = 500;
+        if (s->conc && s->npend) { srv_pump(vm, s, &pto); }
+        int rc = anyclosing ? 0 : poll(pf, (nfds_t)np, pto);
         if (rc < 0) { if (errno == EINTR) continue; return 0; }
         for (int q = 0; q < np && rc > 0; q++) {
             if (!pf[q].revents) continue;
@@ -729,7 +735,7 @@ static void resp_build(VM *vm, Srv *s, const char *fn, Value x, int sov, int *st
 }
 static Value srv_reply_to(VM *vm, Srv *s, const char *fn, int id, Value x, int sov) {
     SConn *c = conn_by_id(s, id, 2);
-    if (!c || s->cur != (int)(c - s->c) || s->replied) return V_err(vm, "reply: this request was already answered or is no longer active");
+    if (!c || (!s->conc && (s->cur != (int)(c - s->c) || s->replied))) return V_err(vm, "reply: this request was already answered or is no longer active");
     SB hd; sb_init(vm, &hd); int status; Str *body;
     resp_build(vm, s, fn, x, sov, &status, &hd, &body);
     int bodyless = status == 204 || status == 304 || (status >= 100 && status < 200);
@@ -862,6 +868,39 @@ static Value nat_dispatch(VM *vm, Value *a, int n) {   /* req.dispatch(routes): 
 }
 
 /* ---------- запуск и цикл обработчиков ---------- */
+/* ---- одновременная обработка: async-обработчик запускается как задача, ответ уходит, когда задача завершится ---- */
+static void srv_finish(VM *vm, Srv *s, SPend *p, int serve) {
+    Task *t = p->t; SConn *c = conn_by_id(s, p->id, 2);
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    vm->jbp = &jb;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+        fprintf(stderr, "[server] error while answering (line %d): %s\n", vm->errline, vm->err); if (c && c->st == 2) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
+    if (t->hasErr) {
+        fprintf(stderr, "[server] error in the handler (line %d): %s\n", t->errline, t->errmsg);
+        if (c && c->st == 2) { if (s->debug) { SB sb; sb_init(vm, &sb); sb_cs(&sb, "500 "); sb_cs(&sb, t->errmsg); sb_c(&sb, '\n'); srv_respond(s, c, 500, "Content-Type: text/plain; charset=utf-8\r\n", sb.b ? sb.b : "", (size_t)sb.n, 0); } else srv_error_close(s, c, 500); srv_free_conn(c); }
+    } else if (c && c->st == 2) {
+        if (serve) srv_reply_to(vm, s, "reply", p->id, t->value, 0);
+        else { srv_error_close(s, c, 500); srv_free_conn(c); fprintf(stderr, "[server] the handler finished without replying; sent 500\n"); }
+    }
+    vm->jbp = saved;
+}
+static void srv_pump(VM *vm, Srv *s, int *pto) {
+    double nxt; sched_step(vm, &nxt);
+    int j = 0;
+    for (int i = 0; i < s->npend; i++) {
+        SPend p = s->pend[i];
+        if (p.t->done) { p.t->awaited = 1; srv_finish(vm, s, &p, s->serve_mode); } else s->pend[j++] = p;
+    }
+    s->npend = j;
+    if (!j) { *pto = 500; return; }
+    double now = srv_now(), d = 5;   /* время задач — now_ms(); берём короткий шаг */
+    (void)now; if (nxt >= 0) { double w = nxt - now_ms(); d = w < 0 ? 0 : w > 20 ? 20 : w; }
+    *pto = (int)d;
+}
+static void srv_pend_add(Srv *s, Task *t, int id) {
+    if (s->npend == s->cappend) { s->cappend = s->cappend ? s->cappend * 2 : 16; s->pend = (SPend *)realloc(s->pend, sizeof(SPend) * (size_t)s->cappend); }
+    s->pend[s->npend].t = t; s->pend[s->npend].id = id; s->npend++;
+}
 static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   /* 1 — обработчик отработал, 0 — ошибка (500 уже учтён) */
     Srv *s = (Srv *)vm->srv;
     jmp_buf jb, *saved = vm->jbp;
@@ -891,7 +930,38 @@ static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   
     vm->jbp = saved;
     return 1;
 }
+static int srv_conc_ok(Value f) { return f.t == T_FN && !f.u.fn->target && !f.u.fn->chand && f.u.fn->ncl == 1 && !f.u.fn->multi && f.u.fn->cl[0].async; }
+static void srv_call_conc(VM *vm, Value f, Value x, int line, int serve) {
+    Srv *s = (Srv *)vm->srv; int id = -1;
+    if (x.t == T_OBJ) { int k = obj_find(x.u.o, S(vm, "id")); if (k >= 0 && x.u.o->v[k].t == T_INT) id = (int)x.u.o->v[k].u.i; }
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    vm->jbp = &jb;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+        fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
+        SConn *c = conn_by_id(s, id, 2); if (c) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
+    Value arg[1]; arg[0] = x; vm->loopcall = !serve;
+    Value rr = call_fn(vm, f, arg, 1, 0, line, NULL);
+    vm->loopcall = 0; vm->jbp = saved;
+    SConn *c = conn_by_id(s, id, 2);
+    if (rr.t == T_TASK && !rr.u.task->done) srv_pend_add(s, rr.u.task, id);
+    else if (rr.t == T_TASK) { rr.u.task->awaited = 1; SPend p = { rr.u.task, id }; srv_finish(vm, s, &p, serve); }
+    else if (c && serve) srv_reply_to(vm, s, "reply", id, rr, 0);
+    else if (c) { srv_error_close(s, c, 500); srv_free_conn(c); }
+}
 static void srv_run(VM *vm, Value f, int line, int serve, int inl) {
+    Srv *s0 = (Srv *)vm->srv;
+    if (s0 && srv_conc_ok(f)) {
+        s0->conc = 1; s0->serve_mode = serve;
+        for (;;) {
+            Value x;
+            if (!vm->srv || !srv_next(vm, &x)) break;
+            srv_call_conc(vm, f, x, line, serve);
+            fflush(stdout);
+            if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
+        }
+        srv_close_all(vm);
+        return;
+    }
     for (;;) {
         int mk = mk_push(vm); Value x;
         if (!vm->srv || !srv_next(vm, &x)) { if (mk) mk_pop(vm); break; }

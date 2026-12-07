@@ -1,0 +1,2 @@
+[trace] -> sq(3)  line 5
+[trace] <- sq = 9

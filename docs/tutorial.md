@@ -1292,6 +1292,69 @@ Rules:
 
 Examples with tests: `examples/native/` (C, C++, Rust) and `tests/native/run.sh`.
 
+## Running safely, debugging, data formats
+
+### `--sandbox`
+```
+prismflow --sandbox --time 2 --max-output 64 untrusted.pr
+```
+Disables files, http, the server, native and file modules, the JIT and `::par`. A program that runs too long ends with exit code 124 (`TimeLimit`), one that prints too much with 125 (`OutputLimit`); memory is limited to 64 MB unless `--mem` says otherwise. `--sandbox` cannot be combined with `--files`, `--native`, `--http`, `--serve`. It limits what the language can do and how much it can use; it is not an operating-system container.
+
+### Documentation from code
+```
+/// Squares a number.
+sq x = x * x
+
+/// 2D point.
+type Point [x, y]
+
+print(doc(sq))     # Squares a number.
+```
+`///` lines right above a function or `type` are its documentation; a blank line detaches them. `prismflow --doc file.pr` prints all of them as Markdown.
+
+### Debugging
+`dbg(x)` and `dbg(label, x)` print to stderr and return the value, so they can be put into the middle of an expression: `total = sum(dbg("items", items))`. `prismflow --trace file.pr` prints every call and return of your functions to stderr (`--trace-only f,g` limits it, `--trace-all` adds lambdas). `prismflow --profile file.pr` prints call counts and time per function; it uses the plain interpreter (no JIT), so compare functions with each other rather than reading absolute times.
+
+### `match` with a condition
+```
+kind v = v match
+    is [a, b] when a > b -> "falling pair"
+    is [a, b] -> "pair"
+    is int when v > 100 -> "big"
+    is int -> "int"
+    else -> "other"
+```
+The condition after `when` must be a `bool`; an arm whose pattern matches but whose condition is `false` is skipped.
+
+### bytes
+```
+b = bytes("héllo")      # UTF-8 bytes; also bytes([104, 105]) and bytes(16) (zeros)
+print(b.hex(), b[0], b[1..3], len(b))
+print(bytes_from_int(258, 2))            # <bytes 02 01>  (little-endian; "big" for big-endian)
+print(b.uint(0, 2), b.find(bytes("llo")))
+data = file.read_bytes("photo.png")      # needs --files
+```
+Bytes are immutable. `.str()` gives an `error` value if the bytes are not valid UTF-8. `hex_decode(text)` and `base64_decode(text)` build bytes; `.hex()` and `.base64()` go back.
+
+### Dates (UTC)
+```
+t = time.make(2024, 2, 29, 13, 5)        # seconds since 1970
+print(time.format(t, "%A %e %B %Y"))     # Thursday 29 February 2024
+print(time.date(t).weekday, time.parse("2024-03-01") - t)
+```
+`time.now()`, `time.make`, `time.date`, `time.format`, `time.parse`. Everything is UTC; there are no time zones. Bad input gives an `error` value.
+
+### JSON and CSV
+```
+print(json_str([a: [1, 2], b: "x"], 2))          # pretty-printed
+rows = csv_records("name,age\nAnn,30\n")           # [[name: "Ann", age: "30"]]
+print(csv_str(rows))                              # back to text
+```
+`csv_parse` returns arrays of strings, `csv_records` objects keyed by the header row. Quotes, doubled quotes, embedded commas and line breaks follow RFC 4180; `csv_parse(text, ";")` changes the separator. All values read from CSV are strings.
+
+### Many requests at once
+If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `time.wait`), requests are processed at the same time: 20 requests that each wait 300 ms are answered in about 300 ms in total. Limits: WebSocket events are still handled one by one, and every concurrent request keeps about 3 KB until the program ends.
+
 ## Practice
 
 Eight small complete programs. Each one has been checked in the playground and in the C version, and the result is given in the comments.

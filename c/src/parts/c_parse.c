@@ -1080,6 +1080,7 @@ static Node *parseMatch(Parser *p, Node *subject) {
             } else { arm->op = 0; arm->a = parseBinary(p, 0); }
             p->noArrow = sv;
         } else pfail(p, NULL, "match: expected \"is ...\" or \"else\", got %s", desc(p, t));
+        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; arm->c = parseBinary(p, 0); p->noArrow = sv2; }   /* is шаблон when условие -> … */
         skipNl(p); expectOp(p, "->"); skipNl(p);
         p->arm++;
         if (isOp(p, "{", 0)) { arm->list = parseBlock(p, &arm->n); arm->flag = 1; }
@@ -1156,6 +1157,7 @@ static int mark_hw(Node *n) {
 }
 
 static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
+    doc_scan(src, len, 1, NULL);
     TokVec raw = { 0 }, tv = { 0 };
     lex(vm, src, len, &raw, 1);
     bracket_pass(vm, &raw);

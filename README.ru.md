@@ -76,6 +76,16 @@ prismflow --native libs program.pr    # from("mylib") загрузит libs/myli
 
 Только C-движок. Примеры на всех трёх языках (с крейтом для Rust) — в `c/examples/native/`; см. раздел учебника «Нативные модули».
 
+## Песочница, отладка, профилирование
+
+```
+prismflow --sandbox --time 2 untrusted.pr    # без файлов/сети/сервера, лимиты времени, вывода и памяти
+prismflow --trace program.pr                  # каждый вызов и возврат в stderr (--trace-only f,g)
+prismflow --profile program.pr                # вызовы и время по функциям
+prismflow --doc program.pr                    # Markdown из комментариев ///
+```
+Подробнее — раздел руководства «Безопасный запуск, отладка, форматы данных».
+
 ## Структура
 
 `c/` — ядро и тесты, `web/` — JS-движок и исходники песочницы, `docs/` — собранная песочница и учебники, `examples/` — примеры.

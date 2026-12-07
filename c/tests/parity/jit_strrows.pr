@@ -1,0 +1,42 @@
+words = ["apple", "kiwi", "banana", "fig"]
+t := 0
+k := 0
+c := 0
+range(0, 4000)::i ->
+    w = words[i % 4]
+    t += len(w)
+    is w == "kiwi" -> k += 1
+    is w != "fig" -> c += 1
+    is w[0] == "b" -> t += 100
+print(t, k, c)
+
+n := 0
+range(0, 3000)::i ->
+    is words[i % 4] == "banana" -> n += 1
+    is "apple" == words[(i + 1) % 4] -> n += 10
+print(n)
+
+mixed = ["abc", "héllo", "abd"]
+m := 0
+range(0, 3000)::i ->
+    w = mixed[i % 3]
+    is w == "abc" -> m += 1
+    m += len(w)
+print(m)
+
+e := 0
+range(0, 3000)::i ->
+    w = words[i % 4]
+    is w == "" -> e += 1
+    is w == "kiwi!" -> e += 5
+    is w == "ki" -> e += 7
+print(e)
+
+grid = ["#..#", ".##.", "#..#"]
+h := 0
+range(0, 3000)::i ->
+    r = grid[i % 3]
+    j := 0
+    range(0, len(r))::q ->
+        is r[q] == "#" -> h += 1
+print(h)

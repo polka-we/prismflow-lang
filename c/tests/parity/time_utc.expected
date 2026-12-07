@@ -1,0 +1,6 @@
+1709211909 2024-02-29 13:05:09 4 60
+2024-02-29T13:05:09Z Thursday 29 February 2024, Thu Feb 24 060 4 %
+true 1709211900 1709164800
+true
+error("time.make: not a valid date") error("time.parse: the text is not an ISO date (YYYY-MM-DD[ T]HH:MM[:SS][Z])") error("time.format: unknown directive %Q")
+1970-01-01 00:00:00 error("time.date: the timestamp is outside years 0000..9999") 2000-02-29 00:00:00

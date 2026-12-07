@@ -1,7 +1,7 @@
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
-const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream']);
-const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task);
+const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
+const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !(v instanceof Uint8Array) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task);
 function typeOf(v) {
   if (v === null || v === undefined) return 'none';
   if (typeof v === 'boolean') return 'bool';
@@ -14,6 +14,7 @@ function typeOf(v) {
   if (v instanceof PError) return 'error';
   if (v instanceof TypeDef) return 'type';
   if (v instanceof Task) return 'task';
+  if (v instanceof Uint8Array) return 'bytes';
   if (v[TYPE]) return v[TYPE].name;
   return 'object';
 }
@@ -31,6 +32,7 @@ function repr(v) {
   if (v instanceof PError) return 'error(' + repr(v.message) + ')';
   if (v instanceof TypeDef) return '<type ' + v.name + '>';
   if (v instanceof Task) return '<task' + (v.done ? ' done' : '') + '>';
+  if (v instanceof Uint8Array) { let t = '<bytes'; for (let i = 0; i < Math.min(v.length, 32); i++) t += ' ' + v[i].toString(16).padStart(2, '0'); if (v.length > 32) t += ' ... ' + v.length + ' bytes'; return t + '>'; }
   const body = Object.keys(v).map(k => k + ': ' + repr(v[k])).join(', '), nm = v[TYPE] ? v[TYPE].name : '';
   return REPR2.on ? nm + '[' + (body || ':') + ']' : nm + '{' + body + '}';
 }
@@ -57,6 +59,7 @@ function eq(a, b) {
   if (a === b) return true;
   if (isNum(a) && isNum(b)) { if (a instanceof Dec || b instanceof Dec) { const x = toDec(a), y = toDec(b); return x instanceof Dec && y instanceof Dec ? decCmp(x, y) === 0 : Number(a) === Number(b); } return a == b; } // eslint-disable-line eqeqeq
 
+  if (a instanceof Uint8Array || b instanceof Uint8Array) return a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((x, i) => x === b[i]);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => eq(x, b[i]));
   if (isPlain(a) && isPlain(b)) { if (a[TYPE] !== b[TYPE]) return false; const ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && eq(a[k], b[k])); }
   return false;
@@ -164,7 +167,7 @@ class Interp {
   err(msg, n) { const e = new PrismError(msg, n && n.line); if (n && n.col != null && n.col >= 0) e.col = n.col; return e; }
 
   /* ---- запуск ---- */
-  parseSrc(src) { const p = new Parser(this.lexSrc(src, true)).parseProgram(); p.hw = markHw(p); return normAst(p, new WeakMap()); }
+  parseSrc(src) { if (!this.docs) this.docs = new Map(); for (const d of docScan(src)) this.docs.set(d.name, d.text); const p = new Parser(this.lexSrc(src, true)).parseProgram(); p.hw = markHw(p); return normAst(p, new WeakMap()); }
   runMain(src) {
     const prog = this.parseSrc(src);
     const env = new Env(this.globals);
@@ -568,6 +571,12 @@ class Interp {
   }
   evIn(a, b, n) {
     if (Array.isArray(b)) return b.some(x => eq(x, a));
+    if (b instanceof Uint8Array) {
+      if (typeof a === 'bigint') return a >= 0n && a < 256n && b.includes(Number(a));
+      if (!(a instanceof Uint8Array)) throw this.err('"x in bytes" requires an int or bytes on the left, got ' + typeOf(a), n);
+      if (a.length === 0) return true;
+      for (let i = 0; i + a.length <= b.length; i++) { let j = 0; while (j < a.length && b[i + j] === a[j]) j++; if (j === a.length) return true; } return false;
+    }
     if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('"x in string" requires a string on the left, got ' + typeOf(a), n); return b.includes(a); }
     if (isPlain(b)) return Object.prototype.hasOwnProperty.call(b, str(a));
     if (b instanceof Stream) {
@@ -703,6 +712,7 @@ class Interp {
     return 'the expression';
   }
   evIndex(o, i, n) {
+    if (o instanceof Uint8Array) { if (typeof i !== 'bigint') throw this.err('index must be int, got ' + typeOf(i), n); const k = Number(i) < 0 ? o.length + Number(i) : Number(i); return k < 0 || k >= o.length ? null : BigInt(o[k]); }
     if (Array.isArray(o) || typeof o === 'string') {
       if (typeof i !== 'bigint') throw this.err('index must be int, got ' + typeOf(i) + (typeof i === 'number' ? '' : ''), n);
       const L = typeof o === 'string' ? sLen(o) : o.length;
@@ -716,8 +726,8 @@ class Interp {
   /* срез a[от..до]: конец не включается, отрицательные счёт с конца, выход за границы обрезается */
   evSlice(n, env) {
     const o = this.ev(n.obj, env);
-    const isS = typeof o === 'string';
-    if (!isS && !Array.isArray(o)) throw this.err('slice requires an array or string, got ' + typeOf(o), n);
+    const isS = typeof o === 'string', isB = o instanceof Uint8Array;
+    if (!isS && !isB && !Array.isArray(o)) throw this.err('slice requires an array, string or bytes, got ' + typeOf(o), n);
     const bound = (node, dflt) => {
       if (!node) return dflt;
       const v = this.ev(node, env);
@@ -736,6 +746,7 @@ class Interp {
     const clampB = v => { if (v < 0) v += L; return v < lower ? lower : v > upper ? upper : v; };
     const a = n.start ? clampB(bound(n.start, 0)) : (step > 0 ? lower : upper);
     const b = n.end ? clampB(bound(n.end, 0)) : (step > 0 ? upper : lower);
+    if (isB) { if (step === 1) return a >= b ? new Uint8Array(0) : o.slice(a, b); const ix = []; if (step > 0) for (let i = a; i < b; i += step) ix.push(i); else for (let i = a; i > b; i += step) ix.push(i); return Uint8Array.from(ix.map(i => o[i])); }
     if (step === 1) {
       if (a >= b) return isS ? '' : [];
       return isS ? sSlice(o, a, b) : o.slice(a, b);
@@ -761,6 +772,11 @@ class Interp {
         ok = typeof r === 'boolean' ? r : eq(r, subj);
       }
     }
+    if (ok && arm.guard) {
+      const g = this.ev(arm.guard, aenv);
+      if (typeof g !== 'boolean') throw this.err('match: the condition after "when" must be a bool, got ' + typeOf(g), arm);
+      ok = g;
+    }
     return ok ? aenv : null;
   }
   evMatch(n, env) {
@@ -774,6 +790,7 @@ class Interp {
   iterOf(v, n) {
     if (Array.isArray(v) || v instanceof Stream) return v;
     if (typeof v === 'string') return Array.from(v);
+    if (v instanceof Uint8Array) return Array.from(v, x => BigInt(x));
     throw this.err('cannot iterate over ' + typeOf(v), n);
   }
   evForeach(n, env) {
@@ -849,6 +866,7 @@ class Interp {
   add(a, b, n) {
     if (typeof a === 'string' || typeof b === 'string') return str(a) + str(b);
     if ((isNum(a) || typeof a === 'boolean') && (isNum(b) || typeof b === 'boolean')) return this.arith('+', a, b, n);
+    if (a instanceof Uint8Array && b instanceof Uint8Array) { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; }
     if (Array.isArray(a)) return a.concat([b]); // arr + x: новый массив с x в конце
     throw this.err('cannot add ' + typeOf(a) + ' and ' + typeOf(b), n);
   }

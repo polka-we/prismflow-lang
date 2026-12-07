@@ -2,6 +2,24 @@
 /* ---------------------------------------------------------------- встроенные функции */
 static void out_write(VM *vm, const char *s, size_t n) { if (vm->out) vm->out(s, n, vm->outud); }
 
+static Value nat_doc(VM *vm, Value *a, int n) {   /* doc(f): текст /// над функцией или типом (none — нет) */
+    if (n != 1) rt(vm, 0, "doc(f) takes one argument: a function or a type");
+    const char *nm = NULL;
+    if (a[0].t == T_FN && a[0].u.fn->name) nm = a[0].u.fn->name->s;
+    else if (a[0].t == T_TYPE) nm = a[0].u.td->name->s;
+    else if (a[0].t == T_STR) nm = a[0].u.s->s;
+    else if (a[0].t != T_FN && a[0].t != T_NAT) rt(vm, 0, "doc(f): expected a function or a type, got %s", type_of(a[0]));
+    const char *t = nm ? doc_find(nm) : NULL;
+    return t ? V_str(cstr(vm, t)) : V_none();
+}
+static Value nat_dbg(VM *vm, Value *a, int n) {   /* dbg(x) / dbg(label, x): вывести в stderr и вернуть x */
+    if (n < 1 || n > 2) rt(vm, 0, "dbg(x) or dbg(label, x) takes one or two arguments");
+    SB sb; sb_init(vm, &sb); char ln[40]; snprintf(ln, sizeof ln, "[dbg line %d] ", vm->curline); sb_cs(&sb, ln);
+    if (n == 2) { if (a[0].t == T_STR) sb_add(&sb, a[0].u.s->s, a[0].u.s->len); else repr_to(&sb, a[0], 0); sb_cs(&sb, ": "); }
+    repr_to(&sb, a[n - 1], 0); sb_c(&sb, '\n'); sb_c(&sb, 0);
+    fflush(stdout); fputs(sb.b, stderr);
+    return a[n - 1];
+}
 static Value nat_print(VM *vm, Value *a, int n) {
     SB sb; sb_init(vm, &sb);
     for (int i = 0; i < n; i++) { if (i) sb_c(&sb, ' '); Str *s = to_str(vm, a[i], 1); sb_add(&sb, s->s, s->len); }
@@ -30,6 +48,7 @@ static Value nat_len(VM *vm, Value *a, int n) {
     if (n < 1) rt(vm, 0, "len: missing argument");
     Value v = a[0];
     if (v.t == T_STR) return V_int(str_nchars(v.u.s));
+    if (v.t == T_BYTES) return V_int(v.u.s->len);
     if (v.t == T_ARR) return V_int(v.u.a->n);
     if (v.t == T_STREAM) { Value jr; if (closed_term_try(vm, v, "count", NULL, 0, &jr)) return jr; if (jit_term_try(vm, v, "count", NULL, 0, &jr)) return jr; return V_int(stream_materialize(vm, v).u.a->n); }
     if (v.t == T_OBJ) return V_int(v.u.o->n);
@@ -392,7 +411,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
@@ -526,6 +545,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
     Iter *it = (Iter *)amalloc(vm, sizeof(Iter));
     it->line = line;
     if (v.t == T_STR) { Value t; iter_of(vm, v, &t, line); v = t; }
+    if (v.t == T_BYTES) v = bytes_to_arr(vm, v);
     if (v.t == T_ARR) { it->kind = SK_ARR; it->a = v.u.a; return it; }
     if (v.t != T_STREAM) rt(vm, line, "cannot iterate over %s", type_of(v));
     Stream *d = v.u.sm;
@@ -1440,6 +1460,10 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             r = str_method(vm, recv.u.s, name, a, n, env, line, &f); if (f) return r;
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             no_method(vm, line, "string", name->s, STR_METHODS, env); break;
+        case T_BYTES:
+            r = bytes_method(vm, recv, name, a, n, line, &f); if (f) return r;
+            r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
+            no_method(vm, line, "bytes", name->s, BYTES_METHODS, env); break;
         case T_INT: case T_FLT: case T_DEC:
             if (!strcmp(name->s, "to_string")) { if (n > 0 && recv.t == T_INT) return to_str_base(vm, recv, a[0], line); return V_str(to_str(vm, recv, 1)); }
             if (!strcmp(name->s, "to_int")) return recv.t == T_INT ? recv : recv.t == T_DEC ? dec_to_int(vm, recv, 2) : to_int_checked(vm, trunc(recv.u.f));

@@ -1,0 +1,20 @@
+/// Squares a number.
+/// Works on ints and floats.
+sq x = x * x
+
+/// Adds two numbers.
+add a b = a + b
+
+/// 2D point.
+type Point [x, y]
+
+// plain comment
+/// dropped doc (blank line follows)
+
+nodoc a = a
+/// Value, not a function.
+k = 5
+print(doc(sq))
+print(doc(add))
+print(doc(Point))
+print(doc(nodoc), doc(print))

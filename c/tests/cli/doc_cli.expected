@@ -1,0 +1,13 @@
+### `sq x`
+
+Squares a number.
+Works on ints and floats.
+
+### `add a b`
+
+Adds two numbers.
+
+### `type Point [x, y]`
+
+2D point.
+

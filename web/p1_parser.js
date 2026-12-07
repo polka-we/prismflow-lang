@@ -178,6 +178,44 @@ const IMPLICIT_OPS = new Set(['%', '+', '*', '/', '**', '==', '!=', '<', '>', '<
 const CMP = new Set(['<', '>', '<=', '>=']);
 const BIN_PREC = { 'is': 4, 'in': 4, 'or': 1, 'and': 2, '??': 3, '==': 4, '!=': 4, '<': 4, '>': 4, '<=': 4, '>=': 4, '|': 5, '^': 6, '&': 7, '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10, '**': 11 };
 
+
+/* Документация из кода: строки /// над функцией или type (пустая строка сбрасывает) — то же, что в C-движке */
+const DOC_KW = new Set(['is', 'else', 'return', 'next', 'stop', 'from', 'match', 'and', 'or', 'not', 'in', 'await', 'when']);
+const docIsId = c => /[A-Za-z0-9_\u0080-￿]/.test(c);
+function docHeader(l) {   // -> { name, head } | null
+  let i = 0; const n = l.length; while (i < n && (l[i] === ' ' || l[i] === '\t')) i++;
+  if (i >= n || !docIsId(l[i]) || /[0-9]/.test(l[i])) return null;
+  const s = i; while (i < n && docIsId(l[i])) i++;
+  if (l.slice(s, i) === 'type' && l[i] === ' ') {
+    while (i < n && l[i] === ' ') i++;
+    const s2 = i; while (i < n && docIsId(l[i])) i++;
+    if (i === s2) return null;
+    return { name: l.slice(s2, i), head: l.slice(s, n).replace(/[ \r]+$/, '') };
+  }
+  if (DOC_KW.has(l.slice(s, i))) return null;
+  const ne = i; let params = 0;
+  for (;;) {
+    let j = i; while (j < n && l[j] === ' ') j++;
+    if (j >= n) return null;
+    if (l[j] === '=' && l[j + 1] !== '=') { if (!params) return null; return { name: l.slice(s, ne), head: l.slice(s, j).replace(/ +$/, '') }; }
+    if (j === i) return null;
+    let ok = false;
+    if (docIsId(l[j])) { while (j < n && (docIsId(l[j]) || l[j] === '.')) j++; ok = true; }
+    else if (l[j] === '[' || l[j] === '(') { let d = 0; for (; j < n; j++) { if (l[j] === '[' || l[j] === '(') d++; else if (l[j] === ']' || l[j] === ')') { if (--d === 0) { j++; ok = true; break; } } } }
+    if (!ok) return null;
+    params = 1; i = j;
+  }
+}
+function docScan(src) {   // -> [{ name, head, text }]
+  const out = []; let buf = null;
+  for (const l of src.split('\n')) {
+    const m = /^[ \t]*\/\/\/ ?(.*?)\r?$/.exec(l);
+    if (m) { buf = buf === null ? [m[1]] : buf.concat([m[1]]); continue; }
+    if (buf !== null) { const h = docHeader(l); if (h) out.push({ name: h.name, head: h.head.replace(/^[ \t]+/, ''), text: buf.join('\n') }); }
+    buf = null;
+  }
+  return out;
+}
 class Parser {
   constructor(toks) { this.toks = toks; this.pos = 0; this.noArrow = false; this.slots = []; this.sidN = 0; }
   peek(k) { return this.toks[Math.min(this.pos + (k || 0), this.toks.length - 1)]; }
@@ -611,8 +649,9 @@ class Parser {
           const r = this.withArrows(() => {
             this.skipNl();
             let a = null, slice = false, b = null, step = null;
-            if (!this.isOp('..')) a = this.parseExpr();
-            if (this.isOp('..')) {
+            if (!this.isOp('..') && !this.isOp('...')) a = this.parseExpr();
+            if (this.isOp('...')) { this.next(); slice = true; step = this.parseExpr(); }   // xs[a...шаг]: конец опущен
+            else if (this.isOp('..')) {
               this.next(); slice = true;
               if (!this.isOp(']') && !this.isOp('..') && this.peek().t !== 'nl') b = this.parseExpr();
               if (this.isOp('..')) { this.next(); step = this.parseExpr(); }   // xs[a..b..шаг]
@@ -968,6 +1007,7 @@ class Parser {
         } finally { this.noArrow = s; }
       } else this.fail('match: expected "is ..." or "else", got ' + this.desc(t));
       arm.line = t.line;
+      if (arm.kind !== 'else' && this.isKw('when')) { this.next(); const s2 = this.noArrow; this.noArrow = true; try { arm.guard = this.parseBinary(0); } finally { this.noArrow = s2; } }
       this.skipNl(); this.expectOp('->'); this.skipNl();
       this.arm = (this.arm || 0) + 1;
       try {

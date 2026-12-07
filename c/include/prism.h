@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.12.0"
+#define PRISM_VERSION "0.14.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -69,6 +69,10 @@ void prism_set_module_dir(PrismVM *vm, const char *dir);
 void prism_set_threads(PrismVM *vm, int n);
 /* Native modules (.so, see prism_ext.h): from("name") loads <dir>/name.so. NULL = off (default). Native code is NOT sandboxed. */
 void prism_set_native_dir(PrismVM *vm, const char *dir);
+void prism_set_sandbox(PrismVM *vm);   /* irreversible: no files, http, server, native or file modules, JIT, ::par threads */
+void prism_set_trace(PrismVM *vm, int mode, const char *only, int all);   /* 0 off, 1 trace calls to stderr, 2 profile */
+char *prism_docs(const char *source);   /* Markdown from /// comments, malloc'ed */
+char *prism_profile_report(PrismVM *vm);   /* malloc'ed text, free() it */
 const char *prism_version(void);
 
 /* Static checker (no execution): syntax, undeclared names, wrong calls, constant reassignment, unused names...

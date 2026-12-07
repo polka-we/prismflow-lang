@@ -1,0 +1,15 @@
+classify x = x match
+    is [a, b] when a > b -> "desc pair"
+    is [a, b] -> "pair"
+    is int when x > 100 -> "big"
+    is int -> "int"
+    else -> "other"
+print(classify([3, 1]), classify([1, 3]), classify(500), classify(5), classify("s"))
+f n = n match
+    is int when n % 2 == 0 -> "even"
+    else -> "odd"
+print(f(4), f(7))
+g n = n match
+    is int when n -> "x"
+    else -> "y"
+print(g(1))

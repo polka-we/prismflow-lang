@@ -1,0 +1,17 @@
+<bytes 68 c3 a9 6c 6c 6f> 6 bytes
+104 195 111 none
+<bytes c3 a9> <bytes 6f 6c 6c a9>
+68c3a96c6c6f aMOpbGxv héllo [104, 195, 169, 108, 108, 111]
+<bytes 00 ff 10 41 42>
+true false true false
+795
+<bytes de ad be ef> <bytes 68 69> error("hex_decode: not a hex digit")
+67305985 66051 -1 65535
+<bytes 02 01> <bytes 00 00 01 02>
+error("bytes.str(): the bytes are not valid UTF-8")
+<bytes 00 00 00 00 00> <bytes> 2
+true hello
+3 -1 <bytes 61 62> <bytes 62 64>
+RuntimeError (line 19): bytes([...]): item 1 must be an int in 0..255 (got 300)
+19 | print(bytes([1, 300]))
+   |       ^

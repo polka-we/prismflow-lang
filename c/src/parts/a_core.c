@@ -44,7 +44,7 @@ typedef struct Task Task;
 struct Str { int len; unsigned ep; char *s; int asc; };   /* asc: 0 — не проверялась, 1 — только ASCII (индекс = байт), 2 — есть многобайтные */   /* s — байты (обычно сразу за заголовком; у строк, растущих через +=, общий буфер). За s[len] может быть не 0 — для C-функций см. cz() */   /* ep — «эпоха» имени: растёт при каждом новом определении переменной с этим именем (кэш поиска) */
 
 typedef struct TypeDef TypeDef;
-typedef enum { T_NONE, T_BOOL, T_INT, T_FLT, T_STR, T_ARR, T_OBJ, T_FN, T_NAT, T_ERR, T_TYPE, T_STREAM, T_BIG, T_TASK, T_DEC } VT;
+typedef enum { T_NONE, T_BOOL, T_INT, T_FLT, T_STR, T_ARR, T_OBJ, T_FN, T_NAT, T_ERR, T_TYPE, T_STREAM, T_BIG, T_TASK, T_DEC, T_BYTES } VT;
 typedef struct Dec Dec;
 
 typedef struct Value {
@@ -59,7 +59,9 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
-struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; Var inl[6]; };
+struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
+#define ENV_BMBITS 4096
+#define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;
 
@@ -68,7 +70,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
-    Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat;
+    Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
     Block *blocks;
     size_t total, limit;
     Env *globals, *user;
@@ -502,6 +504,7 @@ static const char *type_name(Value v) {
         case T_TYPE: return "type";
         case T_STREAM: return "stream";
         case T_TASK: return "task";
+        case T_BYTES: return "bytes";
         case T_ERR: return "error";
     }
     return "?";
@@ -572,6 +575,7 @@ static void repr_to(SB *sb, Value v, int top) {
         case T_BIG: big_repr(sb, v); break;
         case T_DEC: dec_repr(sb, v); break;
         case T_TASK: sb_cs(sb, "<task>"); break;
+        case T_BYTES: { sb_cs(sb, "<bytes"); int L = v.u.s->len; for (int i = 0; i < L && i < 32; i++) { char t[4]; snprintf(t, sizeof t, " %02x", (unsigned char)v.u.s->s[i]); sb_cs(sb, t); } if (L > 32) { char t[40]; snprintf(t, sizeof t, " ... %d bytes", L); sb_cs(sb, t); } sb_c(sb, '>'); break; }
         case T_STREAM: repr_to(sb, V_arr(stream_to_arr(sb->vm, v)), top); break;
         case T_TYPE: sb_cs(sb, "<type "); sb_add(sb, v.u.td->name->s, v.u.td->name->len); sb_c(sb, '>'); break;
         case T_ERR: sb_cs(sb, "error("); { Value s = V_str(v.u.s); repr_to(sb, s, 0); } sb_c(sb, ')'); break;
@@ -621,6 +625,7 @@ static int val_eq(Value a, Value b) {
         case T_TYPE: return a.u.td == b.u.td;
         case T_STREAM: return a.u.sm == b.u.sm;
         case T_TASK: return a.u.task == b.u.task;
+        case T_BYTES: return a.u.s->len == b.u.s->len && memcmp(a.u.s->s, b.u.s->s, (size_t)a.u.s->len) == 0;
         default: return 0;
     }
 }

@@ -1,0 +1,20 @@
+[trace] -> fib(4)  line 5
+  [trace] -> fib(3)  line 3
+    [trace] -> fib(2)  line 3
+      [trace] -> fib(1)  line 3
+      [trace] <- fib = 1
+      [trace] -> fib(0)  line 3
+      [trace] <- fib = 0
+    [trace] <- fib = 1
+    [trace] -> fib(1)  line 3
+    [trace] <- fib = 1
+  [trace] <- fib = 2
+  [trace] -> fib(2)  line 3
+    [trace] -> fib(1)  line 3
+    [trace] <- fib = 1
+    [trace] -> fib(0)  line 3
+    [trace] <- fib = 0
+  [trace] <- fib = 1
+[trace] <- fib = 3
+[trace] -> sq(3)  line 5
+[trace] <- sq = 9

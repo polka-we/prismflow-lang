@@ -130,6 +130,16 @@ prismflow --native libs program.pr    # from("mylib") loads libs/mylib.so; off b
 
 C engine only. Examples for all three languages (including a Rust crate) are in `c/examples/native/`; see the tutorial section "Native modules".
 
+## Sandbox, debugging, profiling
+
+```
+prismflow --sandbox --time 2 untrusted.pr    # no files/network/server, limits on time, output and memory
+prismflow --trace program.pr                  # every call and return to stderr (--trace-only f,g)
+prismflow --profile program.pr                # calls and time per function
+prismflow --doc program.pr                    # Markdown from /// comments
+```
+See the tutorial section "Running safely, debugging, data formats".
+
 ## Repository layout
 
 | Path | Contents |

@@ -108,7 +108,10 @@ static void js_str(SB *sb, const char *s, int len) {
     }
     sb_c(sb, '"');
 }
-static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) {   /* 0 — ошибка (bad заполнен) */
+static int js_val2(VM *vm, SB *sb, Value v, int depth, int ind, char *bad, size_t badcap);
+static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) { return js_val2(vm, sb, v, depth, 0, bad, badcap); }
+static void js_nl(SB *sb, int ind, int lvl) { if (!ind) return; sb_c(sb, '\n'); for (int i = 0; i < ind * lvl; i++) sb_c(sb, ' '); }
+static int js_val2(VM *vm, SB *sb, Value v, int depth, int ind, char *bad, size_t badcap) {   /* 0 — ошибка (bad заполнен) */
     if (depth > 200) { snprintf(bad, badcap, "json_str: nesting too deep (cyclic data?)"); return 0; }
     switch (v.t) {
         case T_NONE: sb_cs(sb, "null"); return 1;
@@ -117,15 +120,99 @@ static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) 
         case T_FLT: if (v.u.f != v.u.f || v.u.f > 1.7976931348623157e308 || v.u.f < -1.7976931348623157e308) { snprintf(bad, badcap, "json_str: cannot encode inf/nan"); return 0; }
             { char b[64]; fmt_float(v.u.f, b, sizeof b); sb_cs(sb, b); } return 1;
         case T_STR: js_str(sb, v.u.s->s, v.u.s->len); return 1;
-        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); if (!js_val(vm, sb, arr_at(v.u.a, i), depth + 1, bad, badcap)) return 0; } sb_c(sb, ']'); return 1;
-        case T_OBJ: obj_norm(v.u.o); sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (!js_val(vm, sb, v.u.o->v[i], depth + 1, bad, badcap)) return 0; } sb_c(sb, '}'); return 1;
+        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); js_nl(sb, ind, depth + 1); if (!js_val2(vm, sb, arr_at(v.u.a, i), depth + 1, ind, bad, badcap)) return 0; } if (v.u.a->n) js_nl(sb, ind, depth); sb_c(sb, ']'); return 1;
+        case T_OBJ: obj_norm(v.u.o); sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_nl(sb, ind, depth + 1); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (ind) sb_c(sb, ' '); if (!js_val2(vm, sb, v.u.o->v[i], depth + 1, ind, bad, badcap)) return 0; } if (v.u.o->n) js_nl(sb, ind, depth); sb_c(sb, '}'); return 1;
         default: snprintf(bad, badcap, "json_str: cannot encode %s", type_of(v)); return 0;
     }
 }
 static Value nat_json_str(VM *vm, Value *a, int n) {
-    if (n != 1) rt(vm, 0, "json_str(x) takes one argument");
+    if (n < 1 || n > 2) rt(vm, 0, "json_str(x[, indent]) takes one or two arguments");
+    int ind = 0;
+    if (n == 2) { if (a[1].t != T_INT || a[1].u.i < 0 || a[1].u.i > 8) rt(vm, 0, "json_str: indent must be an int 0..8"); ind = (int)a[1].u.i; }
     SB sb; sb_init(vm, &sb); char bad[120];
-    if (!js_val(vm, &sb, a[0], 0, bad, sizeof bad)) return V_err(vm, bad);
+    if (!js_val2(vm, &sb, a[0], 0, ind, bad, sizeof bad)) return V_err(vm, bad);
+    return V_str(sb_str(&sb));
+}
+
+/* --- CSV (RFC 4180): csv_parse(text[, sep]) -> [[строки]], csv_records(text[, sep]) -> [объекты по заголовку], csv_str(rows[, sep]) --- */
+static int csv_sep(VM *vm, Value *a, int n, const char *fn) {
+    if (n < 2) return ',';
+    if (a[1].t != T_STR || a[1].u.s->len != 1) rt(vm, 0, "%s: the separator must be a one-character string", fn);
+    char c = a[1].u.s->s[0]; if (c == '"' || c == '\n' || c == '\r') rt(vm, 0, "%s: bad separator", fn);
+    return (unsigned char)c;
+}
+static Value csv_rows(VM *vm, const char *t, size_t L, int sep, const char *fn) {
+    Arr *rows = arr_new(vm, 8); Arr *row = arr_new(vm, 8); SB f; sb_init(vm, &f); size_t i = 0; int any = 0;
+    char m[100];
+    while (i < L) {
+        char c = t[i];
+        if (c == '"' && f.n == 0 && !any) {
+            any = 1; i++; int closed = 0;
+            while (i < L) { if (t[i] == '"') { if (i + 1 < L && t[i + 1] == '"') { sb_c(&f, '"'); i += 2; continue; } i++; closed = 1; break; } sb_c(&f, t[i++]); }
+            if (!closed) { snprintf(m, sizeof m, "%s: unterminated quote", fn); return V_err(vm, m); }
+            if (i < L && t[i] != sep && t[i] != '\n' && t[i] != '\r') { snprintf(m, sizeof m, "%s: unexpected character after a closing quote", fn); return V_err(vm, m); }
+            continue;
+        }
+        if (c == sep) { arr_push(vm, row, V_str(sb_str(&f))); sb_init(vm, &f); any = 0; i++; continue; }
+        if (c == '\n' || c == '\r') {
+            arr_push(vm, row, V_str(sb_str(&f))); sb_init(vm, &f); any = 0;
+            arr_push(vm, rows, V_arr(row)); row = arr_new(vm, 8);
+            if (c == '\r' && i + 1 < L && t[i + 1] == '\n') i++;
+            i++; continue;
+        }
+        sb_c(&f, c); i++;
+    }
+    if (f.n > 0 || row->n > 0 || any) { arr_push(vm, row, V_str(sb_str(&f))); arr_push(vm, rows, V_arr(row)); }
+    return V_arr(rows);
+}
+static Value nat_csv_parse(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_parse(text[, sep]): text must be a string");
+    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_parse"), "csv_parse");
+}
+static Value nat_csv_records(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_records(text[, sep]): text must be a string");
+    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_records"), "csv_records");
+    if (r.t != T_ARR) return r;
+    Arr *rows = r.u.a; Arr *out = arr_new(vm, 8);
+    if (rows->n == 0) return V_arr(out);
+    Arr *head = arr_at(rows, 0).u.a;
+    for (int i = 1; i < rows->n; i++) {
+        Arr *row = arr_at(rows, i).u.a;
+        if (row->n == 1 && row->n != head->n && arr_at(row, 0).u.s->len == 0) continue;   /* пустая строка */
+        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csv_records: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
+        Obj *o = obj_new(vm);
+        for (int k = 0; k < head->n; k++) obj_set(vm, o, arr_at(head, k).u.s, arr_at(row, k));
+        arr_push(vm, out, V_obj(o));
+    }
+    return V_arr(out);
+}
+static void csv_cell(VM *vm, SB *sb, Value v, int sep) {
+    SB t; sb_init(vm, &t);
+    if (v.t == T_STR) sb_add(&t, v.u.s->s, (int)v.u.s->len); else if (v.t != T_NONE) repr_to(&t, v, 0);
+    int q = 0; for (int i = 0; i < t.n; i++) { char c = t.b[i]; if (c == sep || c == '"' || c == '\n' || c == '\r') q = 1; }
+    if (q) { sb_c(sb, '"'); for (int i = 0; i < t.n; i++) { if (t.b[i] == '"') sb_c(sb, '"'); sb_c(sb, t.b[i]); } sb_c(sb, '"'); }
+    else if (t.n) sb_add(sb, t.b, t.n);
+}
+static Value nat_csv_str(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv_str(rows[, sep]): rows must be an array of arrays or of objects");
+    int sep = csv_sep(vm, a, n, "csv_str"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
+    Obj *head = NULL;
+    if (rows->n && arr_at(rows, 0).t == T_OBJ) {
+        head = arr_at(rows, 0).u.o; obj_norm(head);
+        for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, V_str(head->k[k]), sep); }
+        sb_c(&sb, '\n');
+    }
+    for (int i = 0; i < rows->n; i++) {
+        Value r = arr_at(rows, i);
+        if (head) {
+            if (r.t != T_OBJ) rt(vm, 0, "csv_str: row %d is not an object like the first row", i + 1);
+            for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); obj_norm(r.u.o); int ix = obj_find(r.u.o, head->k[k]); Value x = ix >= 0 ? r.u.o->v[ix] : V_none(); csv_cell(vm, &sb, x, sep); }
+        } else {
+            if (r.t != T_ARR) rt(vm, 0, "csv_str: row %d must be an array", i + 1);
+            for (int k = 0; k < r.u.a->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, arr_at(r.u.a, k), sep); }
+        }
+        sb_c(&sb, '\n');
+    }
     return V_str(sb_str(&sb));
 }
 
@@ -151,6 +238,7 @@ static Value io_path(VM *vm, Value *a, int n, int need, const char *fn, char *ou
 static Value io_errno(VM *vm, const char *fn, Value path) {
     char m[400]; snprintf(m, sizeof m, "%s: %s (\"%.150s\")", fn, strerror(errno), cz(vm, path.u.s)); return V_err(vm, m);
 }
+static Value nat_file_read_bytes(VM *vm, Value *a, int n);
 static Value nat_file_read(VM *vm, Value *a, int n) {
     char fp[1024]; Value ev; if (!io_path(vm, a, n, 1, "file.read", fp, sizeof fp, &ev).u.b) return ev;
     FILE *f = fopen(fp, "rb"); if (!f) return io_errno(vm, "file.read", a[0]);
@@ -170,7 +258,7 @@ static Value nat_file_lines(VM *vm, Value *a, int n) {
 }
 static Value io_write(VM *vm, Value *a, int n, const char *mode, const char *fn) {
     char fp[1024]; Value ev; if (!io_path(vm, a, n, 1, fn, fp, sizeof fp, &ev).u.b) return ev;
-    if (n != 2 || a[1].t != T_STR) rt(vm, 0, "%s(path, text): text must be a string", fn);
+    if (n != 2 || (a[1].t != T_STR && a[1].t != T_BYTES)) rt(vm, 0, "%s(path, text): text must be a string or bytes", fn);
     FILE *f = fopen(fp, mode); if (!f) return io_errno(vm, fn, a[0]);
     size_t w = fwrite(a[1].u.s->s, 1, (size_t)a[1].u.s->len, f);
     int bad = (w != (size_t)a[1].u.s->len) | (fclose(f) != 0);
@@ -311,6 +399,7 @@ static void setup_io(VM *vm) {
     Obj *fo = obj_new(vm);
     obj_set(vm, fo, S(vm, "read"), V_nat(reg_nat(vm, "file.read", nat_file_read)));
     obj_set(vm, fo, S(vm, "lines"), V_nat(reg_nat(vm, "file.lines", nat_file_lines)));
+    obj_set(vm, fo, S(vm, "read_bytes"), V_nat(reg_nat(vm, "file.read_bytes", nat_file_read_bytes)));
     obj_set(vm, fo, S(vm, "write"), V_nat(reg_nat(vm, "file.write", nat_file_write)));
     obj_set(vm, fo, S(vm, "append"), V_nat(reg_nat(vm, "file.append", nat_file_append)));
     obj_set(vm, fo, S(vm, "write_lines"), V_nat(reg_nat(vm, "file.write_lines", nat_file_write_lines)));
@@ -326,5 +415,8 @@ static void setup_io(VM *vm) {
     obj_set(vm, ho, S(vm, "request"), V_nat(reg_nat(vm, "http.request", nat_http_request)));
     srv_register(vm, ho);
     env_def(vm, g, S(vm, "http"), V_obj(ho), 0);
+    env_def(vm, g, S(vm, "csv_parse"), V_nat(reg_nat(vm, "csv_parse", nat_csv_parse)), 0);
+    env_def(vm, g, S(vm, "csv_records"), V_nat(reg_nat(vm, "csv_records", nat_csv_records)), 0);
+    env_def(vm, g, S(vm, "csv_str"), V_nat(reg_nat(vm, "csv_str", nat_csv_str)), 0);
     env_def(vm, g, S(vm, "json_str"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }

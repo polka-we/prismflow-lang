@@ -1,0 +1,7 @@
+t = time.make(2024, 2, 29, 13, 5, 9)
+print(t, time.date(t).text, time.date(t).weekday, time.date(t).yday)
+print(time.format(t), time.format(t, "%A %e %B %Y, %a %b %y %j %u %%"))
+print(time.parse("2024-02-29T13:05:09Z") == t, time.parse("2024-02-29 13:05") , time.parse("2024-02-29"))
+print(time.parse("29/02/2024 13:05:09", "%d/%m/%Y %H:%M:%S") == t)
+print(time.make(2023, 2, 29), time.parse("bad"), time.format(t, "%Q"))
+print(time.date(0).text, time.date(-1), time.date(951782400).text)

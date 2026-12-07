@@ -1,0 +1,5 @@
+fib n =
+    is n < 2 -> n
+    else -> fib(n - 1) + fib(n - 2)
+sq x = x * x
+print(fib(4), sq(dbg("v", 3)))

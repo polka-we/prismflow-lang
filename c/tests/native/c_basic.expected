@@ -16,3 +16,4 @@ error("squares(n): n must be in 0..10000000")
 4999950000.0
 0.0 [] []
 true
+<bytes 60 60 62> 1011 <bytes> error("xor_bytes: empty key")

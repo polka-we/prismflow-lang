@@ -164,6 +164,15 @@ static void sched_loop(VM *vm, int mode, Task *pt, double deadline) {
     }
 }
 
+/* один проход: запускает готовые задачи; возвращает число живых, *next — ближайшее время пробуждения (мс) или -1 */
+static int sched_step(VM *vm, double *next) {
+    Task *rd[256]; int nr = 0, live = 0; *next = -1;
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (t->done) continue; live++; if (task_ready(t) && nr < 256) rd[nr++] = t; }
+    for (int i = 0; i < nr; i++) if (task_ready(rd[i])) task_resume(vm, rd[i]);
+    live = 0;
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (t->done) continue; live++; if (t->hasWake && !t->waitFor && (*next < 0 || t->wake < *next)) *next = t->wake; }
+    return live;
+}
 static void task_rethrow(VM *vm, Task *t) { fail(vm, t->errline, "%s", t->errmsg); }
 
 static void wait_ms(VM *vm, double ms) {
@@ -243,6 +252,143 @@ static Value nat_time_test(VM *vm, Value *a, int n) {
     }
     return V_flt((now_ms() - t0) / (double)k);
 }
+
+/* ---- даты UTC: время в секундах Unix (int); чистая арифметика, без часовых поясов ---- */
+static int64_t tm_days_from_civil(int64_t y, int m, int d) {
+    y -= m <= 2; int64_t era = (y >= 0 ? y : y - 399) / 400; int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+static void tm_civil_from_days(int64_t z, int64_t *y, int *m, int *d) {
+    z += 719468; int64_t era = (z >= 0 ? z : z - 146096) / 146097; int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; int64_t yy = yoe + era * 400;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100); int64_t mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1); *m = (int)(mp < 10 ? mp + 3 : mp - 9); *y = yy + (*m <= 2);
+}
+static int tm_leap(int64_t y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+static int tm_mdays(int64_t y, int m) { static const int dm[] = {31,28,31,30,31,30,31,31,30,31,30,31}; return m == 2 && tm_leap(y) ? 29 : dm[m - 1]; }
+typedef struct { int64_t y; int mo, d, h, mi, s, wd, yd; } TmF;
+static void tm_split(int64_t ts, TmF *f) {
+    int64_t days = ts >= 0 ? ts / 86400 : -((-ts + 86399) / 86400); int64_t rem = ts - days * 86400;
+    tm_civil_from_days(days, &f->y, &f->mo, &f->d);
+    f->h = (int)(rem / 3600); f->mi = (int)(rem % 3600 / 60); f->s = (int)(rem % 60);
+    f->wd = (int)(((days % 7) + 7 + 3) % 7) + 1; f->yd = (int)(days - tm_days_from_civil(f->y, 1, 1)) + 1;
+}
+static const char *const TM_WD[] = {"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"};
+static const char *const TM_MN[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+static int tm_valid(int64_t y, int mo, int d, int h, int mi, int s) {
+    return y >= 0 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1 && d <= tm_mdays(y, mo) && h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60;
+}
+static Value time_date_obj(VM *vm, int64_t ts) {
+    TmF f; tm_split(ts, &f); Obj *o = obj_new(vm); char buf[40];
+    obj_set(vm, o, S(vm, "year"), V_int(f.y)); obj_set(vm, o, S(vm, "month"), V_int(f.mo)); obj_set(vm, o, S(vm, "day"), V_int(f.d));
+    obj_set(vm, o, S(vm, "hour"), V_int(f.h)); obj_set(vm, o, S(vm, "minute"), V_int(f.mi)); obj_set(vm, o, S(vm, "second"), V_int(f.s));
+    obj_set(vm, o, S(vm, "weekday"), V_int(f.wd)); obj_set(vm, o, S(vm, "yday"), V_int(f.yd)); obj_set(vm, o, S(vm, "unix"), V_int(ts));
+    snprintf(buf, sizeof buf, "%04lld-%02d-%02d %02d:%02d:%02d", (long long)f.y, f.mo, f.d, f.h, f.mi, f.s);
+    obj_set(vm, o, S(vm, "text"), V_str(cstr(vm, buf)));
+    return V_obj(o);
+}
+static int64_t time_arg_ts(VM *vm, Value *a, int n, int i, const char *fn) {
+    if (n <= i || a[i].t != T_INT) rt(vm, vm->curline, "%s: expected an int (seconds since 1970, UTC), got %s", fn, n > i ? type_of(a[i]) : "nothing");
+    return a[i].u.i;
+}
+static Value nat_time_date(VM *vm, Value *a, int n) {
+    if (n != 1) rt(vm, vm->curline, "time.date(ts) takes one argument");
+    int64_t ts = time_arg_ts(vm, a, n, 0, "time.date");
+    if (ts < 0 || ts > 253402300799LL) return V_err(vm, "time.date: the timestamp is outside years 0000..9999");
+    return time_date_obj(vm, ts);
+}
+static Value nat_time_make(VM *vm, Value *a, int n) {
+    if (n < 3 || n > 6) rt(vm, vm->curline, "time.make(year, month, day[, hour, minute, second]) takes 3 to 6 ints");
+    int64_t v[6] = {0, 1, 1, 0, 0, 0};
+    for (int i = 0; i < n; i++) { if (a[i].t != T_INT) rt(vm, vm->curline, "time.make: argument %d must be an int, got %s", i + 1, type_of(a[i])); v[i] = a[i].u.i; }
+    if (v[0] < 0 || v[0] > 9999 || v[1] < 1 || v[1] > 12 || v[3] < 0 || v[3] > 23 || v[4] < 0 || v[4] > 59 || v[5] < 0 || v[5] > 59 || v[2] < 1 || v[2] > tm_mdays(v[0], (int)v[1]))
+        return V_err(vm, "time.make: not a valid date");
+    return V_int(tm_days_from_civil(v[0], (int)v[1], (int)v[2]) * 86400 + v[3] * 3600 + v[4] * 60 + v[5]);
+}
+static Value nat_time_format(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2) rt(vm, vm->curline, "time.format(ts[, format]) takes one or two arguments");
+    int64_t ts = time_arg_ts(vm, a, n, 0, "time.format"); const char *fm = "%Y-%m-%dT%H:%M:%SZ";
+    if (n == 2) { if (a[1].t != T_STR) rt(vm, vm->curline, "time.format: the format must be a string, got %s", type_of(a[1])); fm = a[1].u.s->s; }
+    if (ts < 0 || ts > 253402300799LL) return V_err(vm, "time.format: the timestamp is outside years 0000..9999");
+    TmF f; tm_split(ts, &f); SB sb; sb_init(vm, &sb); char t[48];
+    for (const char *p = fm; *p; p++) {
+        if (*p != '%') { sb_c(&sb, *p); continue; }
+        p++;
+        switch (*p) {
+            case 'Y': snprintf(t, sizeof t, "%04lld", (long long)f.y); break;
+            case 'y': snprintf(t, sizeof t, "%02d", (int)(f.y % 100)); break;
+            case 'm': snprintf(t, sizeof t, "%02d", f.mo); break;
+            case 'd': snprintf(t, sizeof t, "%02d", f.d); break;
+            case 'e': snprintf(t, sizeof t, "%d", f.d); break;
+            case 'H': snprintf(t, sizeof t, "%02d", f.h); break;
+            case 'M': snprintf(t, sizeof t, "%02d", f.mi); break;
+            case 'S': snprintf(t, sizeof t, "%02d", f.s); break;
+            case 'j': snprintf(t, sizeof t, "%03d", f.yd); break;
+            case 'u': snprintf(t, sizeof t, "%d", f.wd); break;
+            case 'A': snprintf(t, sizeof t, "%s", TM_WD[f.wd - 1]); break;
+            case 'a': snprintf(t, sizeof t, "%.3s", TM_WD[f.wd - 1]); break;
+            case 'B': snprintf(t, sizeof t, "%s", TM_MN[f.mo - 1]); break;
+            case 'b': snprintf(t, sizeof t, "%.3s", TM_MN[f.mo - 1]); break;
+            case 's': snprintf(t, sizeof t, "%lld", (long long)ts); break;
+            case '%': snprintf(t, sizeof t, "%%"); break;
+            default: { char m[80]; snprintf(m, sizeof m, "time.format: unknown directive %%%c", *p ? *p : ' '); return V_err(vm, m); }
+        }
+        sb_cs(&sb, t); if (!*p) break;
+    }
+    return V_str(sb_str(&sb));
+}
+static int tm_num(const char **p, int maxd, int *out) {
+    int c = 0, v = 0; while (c < maxd && **p >= '0' && **p <= '9') { v = v * 10 + (**p - '0'); (*p)++; c++; }
+    if (!c) return 0; *out = v; return 1;
+}
+static int tm_parse_fmt(const char *s, const char *fm, int64_t *res) {
+    int y = 1970, mo = 1, d = 1, h = 0, mi = 0, sc = 0, v;
+    for (; *fm; fm++) {
+        if (*fm != '%') { if (*s != *fm) return 0; s++; continue; }
+        fm++;
+        switch (*fm) {
+            case 'Y': if (!tm_num(&s, 4, &y)) return 0; break;
+            case 'm': if (!tm_num(&s, 2, &mo)) return 0; break;
+            case 'd': case 'e': if (!tm_num(&s, 2, &d)) return 0; break;
+            case 'H': if (!tm_num(&s, 2, &h)) return 0; break;
+            case 'M': if (!tm_num(&s, 2, &mi)) return 0; break;
+            case 'S': if (!tm_num(&s, 2, &sc)) return 0; break;
+            case 'y': if (!tm_num(&s, 2, &v)) return 0; y = v < 70 ? 2000 + v : 1900 + v; break;
+            case 'b': case 'B': {
+                int k, ok = 0;
+                for (k = 0; k < 12 && !ok; k++) {
+                    size_t L = strlen(TM_MN[k]);
+                    if (*fm == 'B' ? strncasecmp(s, TM_MN[k], L) == 0 : strncasecmp(s, TM_MN[k], 3) == 0) { s += *fm == 'B' ? L : 3; mo = k + 1; ok = 1; }
+                }
+                if (!ok) return 0; break; }
+            case '%': if (*s != '%') return 0; s++; break;
+            default: return 0;
+        }
+    }
+    if (*s || !tm_valid(y, mo, d, h, mi, sc)) return 0;
+    *res = tm_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sc; return 1;
+}
+static Value nat_time_parse(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, vm->curline, "time.parse(text[, format]): text must be a string");
+    int64_t r;
+    if (n == 2) {
+        if (a[1].t != T_STR) rt(vm, vm->curline, "time.parse: the format must be a string, got %s", type_of(a[1]));
+        if (!tm_parse_fmt(a[0].u.s->s, a[1].u.s->s, &r)) return V_err(vm, "time.parse: the text does not match the format");
+        return V_int(r);
+    }
+    char buf[64]; size_t L = a[0].u.s->len; const char *t = a[0].u.s->s;
+    while (L && (*t == ' ' || *t == '\t')) { t++; L--; }
+    while (L && (t[L - 1] == ' ' || t[L - 1] == '\t' || t[L - 1] == 'Z')) L--;
+    if (L >= sizeof buf) return V_err(vm, "time.parse: the text is not an ISO date");
+    memcpy(buf, t, L); buf[L] = 0;
+    static const char *const fms[] = {"%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d", NULL};
+    for (int i = 0; fms[i]; i++) if (tm_parse_fmt(buf, fms[i], &r)) return V_int(r);
+    return V_err(vm, "time.parse: the text is not an ISO date (YYYY-MM-DD[ T]HH:MM[:SS][Z])");
+}
+static Value nat_time_now(VM *vm, Value *a, int n) {
+    (void)vm; (void)a; (void)n; struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); return V_int((int64_t)ts.tv_sec);
+}
 static void setup_time(VM *vm) {
     Obj *o = obj_new(vm);
     obj_set(vm, o, S(vm, "wait"), V_nat(reg_nat(vm, "time.wait", nat_time_wait)));
@@ -250,6 +396,11 @@ static void setup_time(VM *vm) {
     obj_set(vm, o, S(vm, "time"), V_nat(reg_nat(vm, "time.time", nat_time_time)));
     obj_set(vm, o, S(vm, "world"), V_nat(reg_nat(vm, "time.world", nat_time_world)));
     obj_set(vm, o, S(vm, "test"), V_nat(reg_nat(vm, "time.test", nat_time_test)));
+    obj_set(vm, o, S(vm, "now"), V_nat(reg_nat(vm, "time.now", nat_time_now)));
+    obj_set(vm, o, S(vm, "date"), V_nat(reg_nat(vm, "time.date", nat_time_date)));
+    obj_set(vm, o, S(vm, "make"), V_nat(reg_nat(vm, "time.make", nat_time_make)));
+    obj_set(vm, o, S(vm, "format"), V_nat(reg_nat(vm, "time.format", nat_time_format)));
+    obj_set(vm, o, S(vm, "parse"), V_nat(reg_nat(vm, "time.parse", nat_time_parse)));
     env_def(vm, vm->globals, S(vm, "time"), V_obj(o), 0);
 }
 

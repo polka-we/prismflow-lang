@@ -27,27 +27,27 @@ PrismVM *prism_new(void) {
     vm->s_empty = mkstr(vm, "", 0);
     vm->globals = env_new(vm, NULL, 0);
     setup_globals(vm);
-    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; }   /* библиотека на Prismflow */
+    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); { Env *g = vm->globals; g->bm = (unsigned char *)calloc(ENV_BMBITS / 8, 1); for (int i = 0; g->bm && i < g->n; i++) { unsigned h = ENV_BMH(g->vars[i].name); g->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); } } }   /* библиотека на Prismflow */
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
-    if (!p) return;
+    if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;
     if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && (dir[l - 1] == '/')) l--; p->vm.froot = (char *)malloc(l + 1); if (p->vm.froot) { memcpy(p->vm.froot, dir, l); p->vm.froot[l] = 0; } }
 }
-void prism_set_server(PrismVM *p, int enable) { if (p) p->vm.srv_on = enable ? 1 : 0; }
-void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p) { p->vm.http = fn; p->vm.httpud = user; } }
-void prism_set_threads(PrismVM *p, int n) { if (p) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
+void prism_set_server(PrismVM *p, int enable) { if (p && !p->vm.sandbox) p->vm.srv_on = enable ? 1 : 0; }
+void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p && !p->vm.sandbox) { p->vm.http = fn; p->vm.httpud = user; } }
+void prism_set_threads(PrismVM *p, int n) { if (p && !p->vm.sandbox) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }
 void prism_set_input(PrismVM *p, PrismReadFn fn, void *user) { p->vm.in = fn; p->vm.inud = user; }
 void prism_set_memory_limit(PrismVM *p, size_t bytes) { p->vm.limit = bytes; }
-void prism_set_jit(PrismVM *p, int mode) { p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
+void prism_set_jit(PrismVM *p, int mode) { if (p->vm.sandbox) return; p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }
 void prism_add_module(PrismVM *p, const char *name, const char *source) { if (p && name && source) mod_add(&p->vm, name, source, strlen(source)); }
-void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
-void prism_set_native_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; free(v->natdir); v->natdir = NULL; if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') l--; v->natdir = (char *)malloc(l + 1); if (v->natdir) { memcpy(v->natdir, dir, l); v->natdir[l] = 0; } } }
+void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p || p->vm.sandbox) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
+void prism_set_native_dir(PrismVM *p, const char *dir) { if (!p || p->vm.sandbox) return; VM *v = &p->vm; free(v->natdir); v->natdir = NULL; if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') l--; v->natdir = (char *)malloc(l + 1); if (v->natdir) { memcpy(v->natdir, dir, l); v->natdir[l] = 0; } } }
 const char *prism_version(void) { return PRISM_VERSION; }
 
 /* Контекст ошибки: строка исходника и «^» под столбцом (если он известен). Одинаково в обоих движках. */
@@ -137,4 +137,31 @@ int prism_run_to_buffer(const char *source, char *out, size_t outcap, char *err,
     prism_free(p);
     if (!r.ok) { if (err && errcap) snprintf(err, errcap, "%s", r.message); return 1; }
     return 0;
+}
+
+void prism_set_trace(PrismVM *p, int mode, const char *only, int all) {   /* mode: 0 выкл, 1 трассировка, 2 профайлер */
+    (void)p; g_hook = mode; g_trace_all = all; g_trace_only[0] = 0;
+    if (only) { strncpy(g_trace_only, only, sizeof g_trace_only - 1); g_trace_only[sizeof g_trace_only - 1] = 0; }
+    g_nprof = 0; g_prof_over = 0;
+}
+static int prof_cmp(const void *a, const void *b) { double x = ((const ProfEnt *)a)->self, y = ((const ProfEnt *)b)->self; return x < y ? 1 : x > y ? -1 : 0; }
+char *prism_profile_report(PrismVM *p) {   /* malloc'ed text; освободить free() */
+    (void)p; qsort(g_prof, (size_t)g_nprof, sizeof(ProfEnt), prof_cmp);
+    size_t cap = 256 + (size_t)g_nprof * 120; char *o = (char *)malloc(cap); if (!o) return NULL;
+    size_t n = (size_t)snprintf(o, cap, "[profile] %-24s %10s %12s %12s\n", "function", "calls", "self ms", "total ms");
+    double all = 0; for (int i = 0; i < g_nprof; i++) all += g_prof[i].self;
+    for (int i = 0; i < g_nprof && n + 120 < cap; i++)
+        n += (size_t)snprintf(o + n, cap - n, "[profile] %-24.24s %10lld %12.3f %12.3f  %4.1f%%\n", g_prof[i].name ? g_prof[i].name->s : "lambda", g_prof[i].calls, g_prof[i].self, g_prof[i].tot, all > 0 ? 100.0 * g_prof[i].self / all : 0.0);
+    if (g_prof_over) n += (size_t)snprintf(o + n, cap - n, "[profile] (%d more functions not shown)\n", g_prof_over);
+    n += (size_t)snprintf(o + n, cap - n, "[profile] note: --profile runs the generic interpreter (no JIT, no closed forms); times are relative\n");
+    return o;
+}
+
+char *prism_docs(const char *source) { char *md = NULL; doc_scan(source, (int)strlen(source), 0, &md); return md; }
+
+/* Песочница: необратимо выключает файлы, http, сервер, нативные модули, модули-файлы, JIT и потоки ::par. */
+void prism_set_sandbox(PrismVM *p) {
+    if (!p) return; VM *v = &p->vm;
+    free(v->froot); v->froot = NULL; free(v->natdir); v->natdir = NULL; v->moddir = NULL;
+    v->srv_on = 0; v->http = NULL; v->httpud = NULL; v->nthreads = 1; v->jit = 0; v->sandbox = 1;
 }

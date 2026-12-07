@@ -1,0 +1,4 @@
+desc pair pair big int other
+even odd
+RuntimeError (line 13): match: the condition after "when" must be a bool, got int
+13 |     is int when n -> "x"

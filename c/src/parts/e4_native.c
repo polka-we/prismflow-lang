@@ -44,7 +44,7 @@ static Value cx_get(PrismCtx *c, PrismV v) {
 static int h_kind(PrismCtx *c, PrismV hv) {
     Value v = cx_get(c, hv);
     switch (v.t) { case T_NONE: return PRISM_K_NONE; case T_BOOL: return PRISM_K_BOOL; case T_INT: return PRISM_K_INT; case T_FLT: return PRISM_K_FLOAT;
-        case T_STR: return PRISM_K_STR; case T_ARR: return PRISM_K_ARRAY; case T_OBJ: return PRISM_K_OBJECT; case T_ERR: return PRISM_K_ERROR; default: return PRISM_K_OTHER; }
+        case T_STR: return PRISM_K_STR; case T_BYTES: return PRISM_K_BYTES; case T_ARR: return PRISM_K_ARRAY; case T_OBJ: return PRISM_K_OBJECT; case T_ERR: return PRISM_K_ERROR; default: return PRISM_K_OTHER; }
 }
 static int h_get_bool(PrismCtx *c, PrismV hv) { Value v = cx_get(c, hv); if (v.t != T_BOOL) { cx_fail(c, "expected bool, got %s", type_of(v)); return 0; } return v.u.b; }
 static int64_t h_get_int(PrismCtx *c, PrismV hv) { Value v = cx_get(c, hv); if (v.t != T_INT) { cx_fail(c, "expected int, got %s", type_of(v)); return 0; } return v.u.i; }
@@ -56,13 +56,13 @@ static double h_get_float(PrismCtx *c, PrismV hv) {
 }
 static const char *h_get_str(PrismCtx *c, PrismV hv, size_t *len) {
     Value v = cx_get(c, hv);
-    if (v.t != T_STR) { cx_fail(c, "expected string, got %s", type_of(v)); if (len) *len = 0; return ""; }
+    if (v.t != T_STR && v.t != T_BYTES) { cx_fail(c, "expected string or bytes, got %s", type_of(v)); if (len) *len = 0; return ""; }
     if (len) *len = (size_t)v.u.s->len;
     return v.u.s->s;
 }
 static size_t h_length(PrismCtx *c, PrismV hv) {
     Value v = cx_get(c, hv);
-    if (v.t == T_STR) return (size_t)v.u.s->len;
+    if (v.t == T_STR || v.t == T_BYTES) return (size_t)v.u.s->len;
     if (v.t == T_ARR) return (size_t)v.u.a->n;
     if (v.t == T_OBJ) return (size_t)v.u.o->n;
     cx_fail(c, "expected string, array or object, got %s", type_of(v)); return 0;
@@ -187,6 +187,19 @@ static int h_set_field(PrismCtx *c, PrismV ho, const char *name, PrismV hv) {
     c->vm->jbp = sv;
     return 0;
 }
+static PrismV h_mk_bytes(PrismCtx *c, const void *data, size_t len) {
+    if (len > 268435456u) { cx_fail(c, "bytes are too long"); return 0; }
+    CX_TRY(c)
+    Value v = bytes_make(c->vm, data ? data : "", len);
+    CX_END(c);
+    return cx_new(c, v);
+}
+static const void *h_get_bytes(PrismCtx *c, PrismV hv, size_t *len) {
+    Value v = cx_get(c, hv);
+    if (v.t != T_BYTES && v.t != T_STR) { cx_fail(c, "expected bytes, got %s", type_of(v)); if (len) *len = 0; return ""; }
+    if (len) *len = (size_t)v.u.s->len;
+    return v.u.s->s;
+}
 static void h_fail(PrismCtx *c, const char *msg) { cx_fail(c, "%s", msg ? msg : "native function failed"); }
 
 /* регистрация */
@@ -229,7 +242,8 @@ static const PrismHost PHOST = {
     PRISM_ABI, (uint32_t)sizeof(PrismHost),
     h_add_fn, h_add_int, h_add_float, h_add_str,
     h_kind, h_get_bool, h_get_int, h_get_float, h_get_str, h_length, h_index, h_field, h_key_at, h_value_at, h_read_floats, h_read_ints,
-    h_mk_bool, h_mk_int, h_mk_float, h_mk_str, h_mk_array, h_mk_object, h_mk_error, h_mk_floats, h_mk_ints, h_push, h_set_field, h_fail
+    h_mk_bool, h_mk_int, h_mk_float, h_mk_str, h_mk_array, h_mk_object, h_mk_error, h_mk_floats, h_mk_ints, h_push, h_set_field, h_fail,
+    h_mk_bytes, h_get_bytes
 };
 
 /* вызов нативной функции из программы */

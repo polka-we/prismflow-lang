@@ -45,7 +45,7 @@ typedef struct Task Task;
 struct Str { int len; unsigned ep; char *s; int asc; };   /* asc: 0 — не проверялась, 1 — только ASCII (индекс = байт), 2 — есть многобайтные */   /* s — байты (обычно сразу за заголовком; у строк, растущих через +=, общий буфер). За s[len] может быть не 0 — для C-функций см. cz() */   /* ep — «эпоха» имени: растёт при каждом новом определении переменной с этим именем (кэш поиска) */
 
 typedef struct TypeDef TypeDef;
-typedef enum { T_NONE, T_BOOL, T_INT, T_FLT, T_STR, T_ARR, T_OBJ, T_FN, T_NAT, T_ERR, T_TYPE, T_STREAM, T_BIG, T_TASK, T_DEC } VT;
+typedef enum { T_NONE, T_BOOL, T_INT, T_FLT, T_STR, T_ARR, T_OBJ, T_FN, T_NAT, T_ERR, T_TYPE, T_STREAM, T_BIG, T_TASK, T_DEC, T_BYTES } VT;
 typedef struct Dec Dec;
 
 typedef struct Value {
@@ -60,7 +60,9 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
-struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; Var inl[6]; };
+struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
+#define ENV_BMBITS 4096
+#define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;
 
@@ -69,7 +71,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
-    Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat;
+    Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
     Block *blocks;
     size_t total, limit;
     Env *globals, *user;
@@ -503,6 +505,7 @@ static const char *type_name(Value v) {
         case T_TYPE: return "type";
         case T_STREAM: return "stream";
         case T_TASK: return "task";
+        case T_BYTES: return "bytes";
         case T_ERR: return "error";
     }
     return "?";
@@ -573,6 +576,7 @@ static void repr_to(SB *sb, Value v, int top) {
         case T_BIG: big_repr(sb, v); break;
         case T_DEC: dec_repr(sb, v); break;
         case T_TASK: sb_cs(sb, "<task>"); break;
+        case T_BYTES: { sb_cs(sb, "<bytes"); int L = v.u.s->len; for (int i = 0; i < L && i < 32; i++) { char t[4]; snprintf(t, sizeof t, " %02x", (unsigned char)v.u.s->s[i]); sb_cs(sb, t); } if (L > 32) { char t[40]; snprintf(t, sizeof t, " ... %d bytes", L); sb_cs(sb, t); } sb_c(sb, '>'); break; }
         case T_STREAM: repr_to(sb, V_arr(stream_to_arr(sb->vm, v)), top); break;
         case T_TYPE: sb_cs(sb, "<type "); sb_add(sb, v.u.td->name->s, v.u.td->name->len); sb_c(sb, '>'); break;
         case T_ERR: sb_cs(sb, "error("); { Value s = V_str(v.u.s); repr_to(sb, s, 0); } sb_c(sb, ')'); break;
@@ -622,6 +626,7 @@ static int val_eq(Value a, Value b) {
         case T_TYPE: return a.u.td == b.u.td;
         case T_STREAM: return a.u.sm == b.u.sm;
         case T_TASK: return a.u.task == b.u.task;
+        case T_BYTES: return a.u.s->len == b.u.s->len && memcmp(a.u.s->s, b.u.s->s, (size_t)a.u.s->len) == 0;
         default: return 0;
     }
 }
@@ -1630,6 +1635,81 @@ static int rx_search(Rx *rx, const char *s, int n, int from, int mode, int *slot
     free(stk);
     return res;
 }
+/* ===== a6_doc ===== */
+/* ---- документация из кода: строки `///` прямо над функцией или `type` (пустая строка между ними сбрасывает документ) ---- */
+typedef struct DocEnt { char *name, *head, *text; } DocEnt;
+static DocEnt *g_docs = NULL; static int g_ndocs = 0, g_capdocs = 0;
+static int doc_isid(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80 || (c >= '0' && c <= '9'); }
+/* заголовок: `name p1 p2 =` (>= 1 параметр) или `type Name ...`; возвращает длину имени (0 — не заголовок), head — до « =» */
+static int doc_header(const char *l, int n, int *nstart, int *hend) {
+    int i = 0; while (i < n && (l[i] == ' ' || l[i] == '\t')) i++;
+    if (i >= n || !(doc_isid(l[i]) && !(l[i] >= '0' && l[i] <= '9'))) return 0;
+    int s = i; while (i < n && doc_isid(l[i])) i++;
+    if (i - s == 4 && !strncmp(l + s, "type", 4) && i < n && l[i] == ' ') {
+        while (i < n && l[i] == ' ') i++;
+        int s2 = i; while (i < n && doc_isid(l[i])) i++;
+        if (i == s2) return 0;
+        *nstart = s2; *hend = n; while (*hend > s2 && (l[*hend - 1] == ' ' || l[*hend - 1] == '\r')) (*hend)--;
+        return i - s2;
+    }
+    static const char *const kw[] = {"is", "else", "return", "next", "stop", "from", "match", "and", "or", "not", "in", "await", "when", NULL};
+    for (int k = 0; kw[k]; k++) if ((int)strlen(kw[k]) == i - s && !strncmp(l + s, kw[k], (size_t)(i - s))) return 0;
+    int ne = i, params = 0;
+    for (;;) {
+        int j = i; while (j < n && l[j] == ' ') j++;
+        if (j >= n) return 0;
+        if (l[j] == '=' && (j + 1 >= n || l[j + 1] != '=')) { if (!params) return 0; *nstart = s; *hend = j; while (*hend > s && l[*hend - 1] == ' ') (*hend)--; return ne - s; }
+        if (j == i) return 0;   /* параметры отделяются пробелом */
+        int ok = 0;
+        if (doc_isid(l[j])) { while (j < n && (doc_isid(l[j]) || l[j] == '.')) j++; ok = 1; }
+        else if (l[j] == '[' || l[j] == '(') { int d = 0; for (; j < n; j++) { if (l[j] == '[' || l[j] == '(') d++; else if (l[j] == ']' || l[j] == ')') { if (--d == 0) { j++; ok = 1; break; } } } }
+        if (!ok) return 0;
+        params = 1; i = j;
+    }
+}
+static void doc_add(const char *name, int nl, const char *head, int hl, const char *text, size_t tl) {
+    for (int i = 0; i < g_ndocs; i++) if ((int)strlen(g_docs[i].name) == nl && !strncmp(g_docs[i].name, name, (size_t)nl)) { free(g_docs[i].head); free(g_docs[i].text); g_docs[i].head = strndup(head, (size_t)hl); g_docs[i].text = strndup(text, tl); return; }
+    if (g_ndocs == g_capdocs) { g_capdocs = g_capdocs ? g_capdocs * 2 : 32; g_docs = (DocEnt *)realloc(g_docs, sizeof(DocEnt) * (size_t)g_capdocs); }
+    g_docs[g_ndocs].name = strndup(name, (size_t)nl); g_docs[g_ndocs].head = strndup(head, (size_t)hl); g_docs[g_ndocs].text = strndup(text, tl); g_ndocs++;
+}
+/* только = собрать в таблицу и вернуть число найденных */
+static int doc_scan(const char *src, int len, int reg, char **md) {
+    char *buf = (char *)malloc((size_t)len + 1); size_t bn = 0; int found = 0;
+    char *out = NULL; size_t on = 0, oc = 0;
+    int pos = 0;
+    while (pos < len) {
+        int e = pos; while (e < len && src[e] != '\n') e++;
+        const char *l = src + pos; int n = e - pos; int i = 0; while (i < n && (l[i] == ' ' || l[i] == '\t')) i++;
+        if (i + 2 < n + 0 && l[i] == '/' && l[i + 1] == '/' && l[i + 2] == '/') {
+            int k = i + 3; if (k < n && l[k] == ' ') k++;
+            int m = n; if (m > k && l[m - 1] == '\r') m--;
+            if (bn) buf[bn++] = '\n';
+            memcpy(buf + bn, l + k, (size_t)(m - k)); bn += (size_t)(m - k);
+        } else if (i + 3 == n + 0 && l[i] == '/' && l[i + 1] == '/' && l[i + 2] == '/') { if (bn) buf[bn++] = '\n'; }
+        else {
+            if (bn) {
+                int ns = 0, he = 0; int nl = doc_header(l, n, &ns, &he);
+                if (nl) {
+                    found++;
+                    if (reg) doc_add(l + ns, nl, l + i, he - i, buf, bn);
+                    if (md) {
+                        size_t need = on + bn + (size_t)(he - i) + 32;
+                        if (need > oc) { oc = need * 2; out = (char *)realloc(out, oc); }
+                        on += (size_t)snprintf(out + on, oc - on, "### `%.*s`\n\n", he - i, l + i);
+                        memcpy(out + on, buf, bn); on += bn; out[on++] = '\n'; out[on++] = '\n'; out[on] = 0;
+                    }
+                }
+            }
+            bn = 0;
+        }
+        pos = e + 1;
+    }
+    free(buf);
+    if (md) { if (!out) { out = (char *)malloc(1); out[0] = 0; } *md = out; }
+    return found;
+}
+static const char *doc_find(const char *name) { for (int i = 0; i < g_ndocs; i++) if (!strcmp(g_docs[i].name, name)) return g_docs[i].text; return NULL; }
+static void doc_free_all(void) { for (int i = 0; i < g_ndocs; i++) { free(g_docs[i].name); free(g_docs[i].head); free(g_docs[i].text); } free(g_docs); g_docs = NULL; g_ndocs = g_capdocs = 0; }
 /* ===== b_lex ===== */
 
 /* ---------------------------------------------------------------- ошибки с префиксом */
@@ -3200,6 +3280,7 @@ static Node *parseMatch(Parser *p, Node *subject) {
             } else { arm->op = 0; arm->a = parseBinary(p, 0); }
             p->noArrow = sv;
         } else pfail(p, NULL, "match: expected \"is ...\" or \"else\", got %s", desc(p, t));
+        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; arm->c = parseBinary(p, 0); p->noArrow = sv2; }   /* is шаблон when условие -> … */
         skipNl(p); expectOp(p, "->"); skipNl(p);
         p->arm++;
         if (isOp(p, "{", 0)) { arm->list = parseBlock(p, &arm->n); arm->flag = 1; }
@@ -3276,6 +3357,7 @@ static int mark_hw(Node *n) {
 }
 
 static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
+    doc_scan(src, len, 1, NULL);
     TokVec raw = { 0 }, tv = { 0 };
     lex(vm, src, len, &raw, 1);
     bracket_pass(vm, &raw);
@@ -3294,7 +3376,7 @@ static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
     if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
-    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen;
+    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
     return e;
 }
 static void env_release(VM *vm, Env *e) {
@@ -3310,7 +3392,8 @@ static Var *env_own(Env *e, Str *name) {
 static Var *env_find_o(Env *e, Str *name, int *crossed, int own) {
     int cr = 0;
     for (; e; e = e->parent) {
-        for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
+        if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7))))
+            for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
         if (e->par) cr = 1;
     }
     return NULL;
@@ -3322,7 +3405,7 @@ __attribute__((noinline)) static Var *env_find_slow(Env *e0, Node *n, int *cross
     for (; e; e = e->parent, h++) {
         int i = -1;
         if (h == hops && cix < e->n && e->vars[cix].name == name) i = cix;
-        else for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
+        else if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7)))) for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
         if (i >= 0) {
             if (h != hops && h < 32000 && i < 65535) __atomic_store_n(&n->cidx, ((h + 1) << 16) | i, __ATOMIC_RELAXED);
             if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1);
@@ -3375,6 +3458,7 @@ static Var *env_def(VM *vm, Env *e, Str *name, Value v, int mut) {
         }
         x = &e->vars[e->n++];
         name->ep++;
+        if (e->bm) { unsigned h = ENV_BMH(name); e->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); }
     }
     memset(x, 0, sizeof *x);
     x->name = name; x->v = v; x->mut = mut;
@@ -3396,6 +3480,10 @@ static Value ev_flt(VM *vm, Node *n, Env *env) {
 }
 static inline Value evq(VM *vm, Node *n, Env *env);
 static Value call_fn(VM *vm, Value f, Value *args, int nargs, int par, int line, int *muts);
+static Value bytes_make(VM *vm, const void *data, size_t len);
+static Value bytes_concat(VM *vm, Value x, Value y);
+static Value bytes_to_arr(VM *vm, Value b);
+static int g_hook = 0;   /* 0 — нет, 1 — трассировка, 2 — профайлер */
 static int memo_ok(VM *vm, Clause *c, Fn *fn);
 static Value memo_call(VM *vm, Clause *c, Fn *fn, Value *av, int np);
 
@@ -3515,6 +3603,7 @@ static Value arith(VM *vm, int op, Value a, Value b, int line) {
     return V_none();
 }
 static Value add_values(VM *vm, Value a, Value b, int line) {
+    if (a.t == T_BYTES && b.t == T_BYTES) return bytes_concat(vm, a, b);
     if (a.t == T_INT && b.t == T_INT) { int64_t r; if (!__builtin_add_overflow(a.u.i, b.u.i, &r)) return V_int(r); }
     if (a.t == T_STR || b.t == T_STR) {
         Str *x = to_str(vm, a, 1), *y = to_str(vm, b, 1);
@@ -3710,7 +3799,7 @@ static void iter_of(VM *vm, Value v, Value *tmp, int line) {
 
 /* ---------------------------------------------------------------- типы */
 static int is_typename(const char *s) {
-    static const char *T[] = { "number", "int", "float", "string", "bool", "none", "array", "object", "function", "error", "stream", NULL };
+    static const char *T[] = { "number", "int", "float", "string", "bool", "none", "array", "object", "function", "error", "stream", "bytes", NULL };
     for (int i = 0; T[i]; i++) if (!strcmp(s, T[i])) return 1;
     return 0;
 }
@@ -3837,7 +3926,7 @@ static int NNATS = 0;
 static Value V_nat(int id) { Value v = V_none(); v.t = T_NAT; v.u.nat = id; return v; }
 
 static void clause_classify(Clause *c) {
-    int ok = c->np <= 6;
+    int ok = c->np <= 6 && !g_hook;
     for (int i = 0; ok && i < c->np; i++) { if (c->params[i]->k != P_ID) ok = 0; for (int j = 0; ok && j < i; j++) if (c->params[j]->name == c->params[i]->name) ok = 0; }
     __atomic_store_n(&c->simple, ok ? 1 : 2, __ATOMIC_RELAXED);
 }
@@ -3855,7 +3944,64 @@ static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   
     vm->depth--;
     return result;
 }
+
+/* ---- трассировка (--trace) и профайлер (--profile): обёртка вокруг call_fn; быстрые пути выключены, чтобы вызовы были видны ---- */
+static int g_trace_all = 0; static char g_trace_only[256];
+static Fn *g_prel[1024]; static int g_nprel = 0;
+#define PROF_MAX 512
+typedef struct { Fn *f; Str *name; long long calls; double tot, self; } ProfEnt;
+static ProfEnt g_prof[PROF_MAX]; static int g_nprof = 0;
+static double g_pstk_child[1024]; static int g_prof_over = 0;
+static double hk_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
+static int hk_is_prel(Fn *f) { for (int i = 0; i < g_nprel; i++) if (g_prel[i] == f) return 1; return 0; }
+static void hk_snapshot_prelude(VM *vm) {
+    g_nprel = 0;
+    for (int i = 0; i < vm->globals->n && g_nprel < 1024; i++) if (vm->globals->vars[i].v.t == T_FN) g_prel[g_nprel++] = vm->globals->vars[i].v.u.fn;
+}
+static int hk_wanted(Fn *f) {
+    if (hk_is_prel(f)) return 0;
+    if (!f->name) return g_trace_all;
+    if (g_trace_only[0]) {
+        char *q = g_trace_only; size_t L = strlen(f->name->s);
+        while (*q) { char *e = strchr(q, ','); size_t l = e ? (size_t)(e - q) : strlen(q); if (l == L && !strncmp(q, f->name->s, l)) return 1; if (!e) break; q = e + 1; }
+        return 0;
+    }
+    return 1;
+}
+static void hk_val(SB *sb, Value v) {
+    SB t; sb_init(sb->vm, &t); repr_to(&t, v, 0);
+    if (t.n > 60) { sb_add(sb, t.b, 57); sb_cs(sb, "..."); } else if (t.b) sb_add(sb, t.b, t.n);
+}
+static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts);
 static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
+    if (!g_hook || fv.t != T_FN || fv.u.fn->target || fv.u.fn->chand || !hk_wanted(fv.u.fn)) return call_fn_raw(vm, fv, args, nargs, par, line, muts);
+    Fn *f = fv.u.fn; const char *nm = f->name ? f->name->s : "lambda";
+    if (g_hook == 1) {
+        SB sb; sb_init(vm, &sb);
+        for (int i = 0; i < vm->depth && i < 40; i++) sb_cs(&sb, "  ");
+        sb_cs(&sb, "[trace] -> "); sb_cs(&sb, nm); sb_c(&sb, '(');
+        for (int i = 0; i < nargs; i++) { if (i) sb_cs(&sb, ", "); hk_val(&sb, args[i]); }
+        char ln[32]; snprintf(ln, sizeof ln, ")  line %d", line); sb_cs(&sb, ln); sb_c(&sb, '\n'); sb_c(&sb, 0);
+        fputs(sb.b, stderr);
+        Value r = call_fn_raw(vm, fv, args, nargs, par, line, muts);
+        SB o; sb_init(vm, &o);
+        for (int i = 0; i < vm->depth && i < 40; i++) sb_cs(&o, "  ");
+        sb_cs(&o, "[trace] <- "); sb_cs(&o, nm); sb_cs(&o, " = "); hk_val(&o, r); sb_c(&o, '\n'); sb_c(&o, 0);
+        fputs(o.b, stderr);
+        return r;
+    }
+    int d = vm->depth; if (d < 0) d = 0; if (d > 1022) d = 1022;
+    g_pstk_child[d + 1] = 0;
+    double t0 = hk_now();
+    Value r = call_fn_raw(vm, fv, args, nargs, par, line, muts);
+    double dt = hk_now() - t0;
+    int k = -1; for (int i = 0; i < g_nprof; i++) if (g_prof[i].f == f) { k = i; break; }
+    if (k < 0) { if (g_nprof < PROF_MAX) { k = g_nprof++; g_prof[k].f = f; g_prof[k].name = f->name; g_prof[k].calls = 0; g_prof[k].tot = 0; g_prof[k].self = 0; } else g_prof_over++; }
+    if (k >= 0) { g_prof[k].calls++; g_prof[k].self += dt - g_pstk_child[d + 1]; g_prof[k].tot += dt; }
+    g_pstk_child[d] += dt;
+    return r;
+}
+static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
     if (fv.t == T_TYPE) return construct(vm, fv.u.td, args, nargs, line);
     if (fv.t == T_NAT) { if (line > 0) vm->curline = line; vm->curnat = fv.u.nat; return NATS[fv.u.nat](vm, args, nargs); }
     if (fv.t != T_FN) {
@@ -4134,8 +4280,9 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         return arr_at(cont.u.a, i);
     }
     if (cont.t == T_OBJ) {
-        Str *k = key_str(vm, idx); k = intern(vm, k->s, k->len);
+        Str *k = key_str(vm, idx);
         int j = obj_find(cont.u.o, k);
+        if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
         obj_set(vm, cont.u.o, k, nv);
@@ -4192,6 +4339,12 @@ static Value exec_block(VM *vm, Node **st, int n, Env *env) {
 
 /* ---------------------------------------------------------------- выражения */
 static Value ev_index(VM *vm, Value o, Value i, int line) {
+    if (o.t == T_BYTES) {
+        if (i.t != T_INT) rt(vm, line, "index must be int, got %s", type_of(i));
+        int64_t k = i.u.i < 0 ? o.u.s->len + i.u.i : i.u.i;
+        if (k < 0 || k >= o.u.s->len) return V_none();
+        return V_int((unsigned char)o.u.s->s[k]);
+    }
     if (o.t == T_ARR || o.t == T_STR) {
         if (i.t != T_INT) rt(vm, line, "index must be int, got %s%s", type_of(i), i.t == T_FLT ? "" : "");
         int L = o.t == T_STR ? str_nchars(o.u.s) : o.u.a->n;
@@ -4217,9 +4370,9 @@ static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
 }
 static Value ev_slice(VM *vm, Node *n, Env *env) {
     Value o = ev(vm, n->a, env);
-    int isS = o.t == T_STR;
-    if (!isS && o.t != T_ARR) rtn(vm, n, "slice requires an array or string, got %s", type_of(o));
-    int L = isS ? str_nchars(o.u.s) : o.u.a->n;
+    int isS = o.t == T_STR, isB = o.t == T_BYTES;
+    if (!isS && !isB && o.t != T_ARR) rtn(vm, n, "slice requires an array, string or bytes, got %s", type_of(o));
+    int L = isS ? str_nchars(o.u.s) : isB ? o.u.s->len : o.u.a->n;
     int step = 1;
     if (n->n) {
         Value sv = ev(vm, n->list[0], env);
@@ -4231,6 +4384,12 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     int a, b;
     if (n->b) { a = slice_bound(vm, n->b, env, 0, n->line); if (a < 0) a += L; a = a < lower ? lower : a > upper ? upper : a; } else a = step > 0 ? lower : upper;
     if (n->c) { b = slice_bound(vm, n->c, env, 0, n->line); if (b < 0) b += L; b = b < lower ? lower : b > upper ? upper : b; } else b = step > 0 ? upper : lower;
+    if (isB) {
+        if (step == 1) return a >= b ? bytes_make(vm, "", 0) : bytes_make(vm, o.u.s->s + a, (size_t)(b - a));
+        int cnt0 = step > 0 ? (a < b ? (int)(((long)b - a + step - 1) / step) : 0) : (a > b ? (int)(((long)a - b + (-(long)step) - 1) / (-(long)step)) : 0);
+        unsigned char *z = (unsigned char *)malloc((size_t)cnt0 + 1); for (int k = 0; k < cnt0; k++) z[k] = (unsigned char)o.u.s->s[a + k * step];
+        Value r = bytes_make(vm, z, (size_t)cnt0); free(z); return r;
+    }
     if (step == 1) {
         if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
         if (isS) return str_slice(vm, o.u.s, a, b);
@@ -4261,6 +4420,12 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
     if (b.t == T_ARR) { for (int i = 0; i < b.u.a->n; i++) if (val_eq(arr_at(b.u.a, i), a)) return 1; return 0; }
     if (b.t == T_STR) {
         if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
+        return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
+    }
+    if (b.t == T_BYTES) {
+        if (a.t == T_INT) return a.u.i >= 0 && a.u.i < 256 && memchr(b.u.s->s, (int)a.u.i, (size_t)b.u.s->len) != NULL;
+        if (a.t != T_BYTES) rt(vm, line, "\"x in bytes\" requires an int or bytes on the left, got %s", type_of(a));
+        if (a.u.s->len == 0) return 1;
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
     if (b.t == T_OBJ) return obj_find(b.u.o, key_str(vm, a)) >= 0;
@@ -4299,6 +4464,11 @@ static Env *match_arm(VM *vm, Node *arm, Value subj, Env *env) {
         if (tb && tb->v.t == T_TYPE) ok = has_type(subj, tb->v.u.td);
         else if (ex->type == N_IDENT && is_typename(ex->name->s)) ok = match_typename(ex->name->s, subj);
         else { Value r = ev(vm, ex, aenv); ok = r.t == T_BOOL ? r.u.b : val_eq(r, subj); }
+    }
+    if (ok && arm->c) {
+        Value g = ev(vm, arm->c, aenv);
+        if (g.t != T_BOOL) rt(vm, arm->line, "match: the condition after \"when\" must be a bool, got %s", type_of(g));
+        ok = g.u.b;
     }
     if (!ok) { env_release(vm, aenv); return NULL; }
     return aenv;
@@ -4989,7 +5159,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
    ------------------------------------------------------------------------------------------------ */
 enum { JT_I = 1, JT_F = 2, JT_B = 3, JT_C = 4 };   /* JT_C — код символа строки: только сравнение с литералом-символом */
 enum { JO_CI, JO_CF, JO_MOV, JO_ADDI, JO_SUBI, JO_MULI, JO_MODI, JO_NEGI, JO_ADDF, JO_SUBF, JO_MULF, JO_DIVF, JO_NEGF,
-       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
+       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH, JO_STREQ };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
 #define JAK_STR 5   /* вид «массива» для строки только из ASCII: байты, элемент — код символа (JT_C) */
 enum { JC_EQ, JC_NE, JC_LT, JC_GT, JC_LE, JC_GE };
 #define JIT_MAXSL 400
@@ -5031,6 +5201,7 @@ typedef struct JCtx {
 } JCtx;
 
 /* ---------------------------------------------------------------- компилятор */
+/* ty==12: const-псевдоним строки массива строк (w = words[i]); slot = индекс «массива» с указателем и длиной строки */
 typedef struct JScope { Str *name; int slot, ty, mut; Str *an; Env *ae; int asrc; } JScope;   /* ty==10: параметр — массив вызывающего (slot = индекс в k->fv; an/ae/asrc — исходное имя, окружение и источник для проверки записи) */
 typedef struct JC {
     VM *vm; Env *fenv; JKern *k; Str *pname;
@@ -5208,6 +5379,20 @@ static int jc_row(JC *c, Node *inner, int wr, int *rowk) {
     if (c->nrc < 8) { c->rc[c->nrc].out = k->fv[f].aidx; c->rc[c->nrc].idx = ix; c->rc[c->nrc].row = ra; c->nrc++; }
     return ra;
 }
+/* e — «строка» массива ASCII-строк: псевдоним (ty 12) или words[i] */
+static int jc_is_strrow(JC *c, Node *e) {
+    if (e->type == N_IDENT) { JScope *l = jc_local(c, e->name); return l && l->ty == 12; }
+    if (e->type != N_INDEX || e->a->type != N_IDENT) return 0;
+    Str *nm = e->a->name; JScope *l = jc_local(c, nm);
+    if (l) return l->ty == 10 && c->k->fv[l->slot].rowk == JAK_STR;
+    if (nm == c->pname) return 0;
+    int f = jc_free2(c, nm, NULL, 0); if (f < 0 || !c->ok) return 0;
+    return c->k->fv[f].isarr && c->k->fv[f].rowk == JAK_STR;
+}
+static int jc_strrow_get(JC *c, Node *e) {
+    if (e->type == N_IDENT) return jc_local(c, e->name)->slot;
+    int rk; return jc_row(c, e, 0, &rk);
+}
 static int jc_expr(JC *c, Node *n) {
     if (!c->ok) return 0;
     switch (n->type) {
@@ -5230,7 +5415,7 @@ static int jc_expr(JC *c, Node *n) {
             return c->k->fv[f].slot;
         }
         case N_IDENT: {
-            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } return l->slot; }
+            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
             if (n->name == c->pname) return 0;
             int f = jc_free(c, n->name, 0);
             if (f < 0) { if (c->ok) jc_fail(c, "undefined name"); return 0; }
@@ -5268,6 +5453,14 @@ static int jc_expr(JC *c, Node *n) {
                 jc_emit(c, JO_MOV, d, b, 0, 0, 0, 0, 0);
                 jc_lbl(c, l); return d;
             }
+            if ((n->op == OP_EQ || n->op == OP_NE) && ((n->b->type == N_STR && jc_is_strrow(c, n->a)) || (n->a->type == N_STR && jc_is_strrow(c, n->b)))) {
+                Node *lit = n->b->type == N_STR ? n->b : n->a, *se = lit == n->b ? n->a : n->b;
+                if (lit->v.t != T_STR) { jc_fail(c, "string literal"); return 0; }
+                int row = jc_strrow_get(c, se); if (!c->ok || row < 0) return 0;
+                int d = jc_slot(c, JT_B); jc_emit(c, JO_STREQ, d, row, 0, (int64_t)(intptr_t)lit->v.u.s, 0, 0, 0);
+                if (n->op == OP_EQ) return d;
+                int e2 = jc_slot(c, JT_B); jc_emit(c, JO_NOT, e2, d, 0, 0, 0, 0, 0); return e2;
+            }
             if (n->op > OP_GE) { jc_fail(c, "unsupported operator"); return 0; }
             if (n->b->type == N_INT && n->b->v.t == T_INT && n->op != OP_DIV) {
                 int a = jc_expr(c, n->a); if (!c->ok) return 0;
@@ -5281,6 +5474,12 @@ static int jc_expr(JC *c, Node *n) {
             int aidx, ty, ak;
             if (n->a->type == N_IDENT) {
                 JScope *l = jc_local(c, n->a->name);
+                if (l && l->ty == 12) {
+                    int ix = jc_expr(c, n->b); if (!c->ok) return 0;
+                    if (c->sty[ix] != JT_I) { jc_fail(c, "index must be int"); return 0; }
+                    int d = jc_slot(c, JT_C); c->isasc[d] = 1;
+                    jc_emit(c, JO_LDEL, d, l->slot, ix, 0, 0, 0, JAK_STR); return d;
+                }
                 if (l && l->ty == 9) {
                     Node *ib = n->b; int len = 0; while (len < 4 && c->carr[l->slot][len] >= 0) len++;
                     if (ib->type != N_INT || ib->v.t != T_INT || ib->v.u.i < 0 || ib->v.u.i >= len) { jc_fail(c, "index of a constant row"); return 0; }
@@ -5323,6 +5522,14 @@ static void jc_assign(JC *c, Node *s) {
         Str *name = t->name;
         if (name == c->pname) { jc_fail(c, "assigning the loop variable"); return; }
         JScope *l = jc_local(c, name);
+        if (op == 0 && !l && s->b->type == N_INDEX && jc_is_strrow(c, s->b)) {
+            { int cr = 0; if (env_find_o(c->fenv, name, &cr, c->vm->own)) { jc_fail(c, "constant shadows an outer name"); return; } }
+            jc_absent(c, name);
+            if (c->nsc >= 64) { jc_fail(c, "too many locals"); return; }
+            int row = jc_strrow_get(c, s->b); if (!c->ok || row < 0) return;
+            c->sc[c->nsc].name = name; c->sc[c->nsc].slot = row; c->sc[c->nsc].ty = 12; c->sc[c->nsc].mut = 0; c->nsc++;
+            return;
+        }
         int v = jc_expr(c, s->b); if (!c->ok) return;
         if (c->sty[v] == JT_C) { jc_fail(c, "a character cannot be stored in a variable"); return; }
         if (op == 0) {
@@ -5465,6 +5672,7 @@ static int jc_match(JC *c, Node *n, int wantval) {
     int rs = -1, lend = jc_label(c);
     for (int i = 0; c->ok && i < n->n; i++) {
         Node *arm = n->list[i]; int lnext = -1;
+        if (arm->c) { jc_fail(c, "match guard"); break; }
         if (arm->op == 1) { jc_fail(c, "match pattern"); break; }
         if (arm->op == 0) {
             int es = jc_expr(c, arm->a); if (!c->ok) break;
@@ -5564,7 +5772,8 @@ static int jc_native(JC *c, Node *n, int nat) {
     if (isln && n->n == 1) {
         int guard = jc_guard(c, n->a->name, NULL, nat); (void)guard; if (!c->ok) return 0;
         Node *an = n->list[0]; int aidx;
-        if (an->type == N_INDEX) { int rk; aidx = jc_row(c, an, 0, &rk); if (aidx < 0) return 0; }
+        if (an->type == N_IDENT && jc_local(c, an->name) && jc_local(c, an->name)->ty == 12) aidx = jc_local(c, an->name)->slot;
+        else if (an->type == N_INDEX) { int rk; aidx = jc_row(c, an, 0, &rk); if (aidx < 0) return 0; }
         else { int f = jc_arr_of(c, an, 0, 0); if (f < 0) return 0; aidx = c->k->fv[f].aidx; }
         int d = jc_slot(c, JT_I); jc_emit(c, JO_LEN, d, aidx, 0, 0, 0, 0, 0); return d;
     }
@@ -5891,6 +6100,7 @@ static int jit_count_uses(const JKern *k, int *uses) {   /* обращения �
             case JO_PUSH: uses[j->d]++; break;
             case JO_ROW: uses[j->a]++; break;
             case JO_LEN: uses[j->d]++; break;
+            case JO_STREQ: uses[j->d]++; break;
             case JO_MATH: uses[j->d]++; uses[j->a]++; uses[j->b]++; break;
             case JO_NOP: case JO_JMP: case JO_LBL: case JO_CONT: case JO_STOP: break;
             default: return 0;
@@ -6218,6 +6428,7 @@ static inline int jit_exec_op(JKern *k, JCtx *x, int64_t *s, const JI *j, int *p
                     if (vp->t != T_STR) return 1;
                     s[j->d] = (int64_t)(intptr_t)vp->u.s; break; }
                 case JO_LEN: s[j->d] = x->an[j->a]; break;
+                case JO_STREQ: { const Str *ls = (const Str *)(intptr_t)j->imm; s[j->d] = x->an[j->a] == (int64_t)ls->len && (ls->len == 0 || memcmp(x->araw[j->a], ls->s, (size_t)ls->len) == 0); break; }
                 case JO_F2I: { double v = jd(s[j->a]); if (!(v > -9.2e18 && v < 9.2e18)) return 1; s[j->d] = (int64_t)v; break; }
                 case JO_ROW: {
                     int64_t ix = s[j->a];
@@ -6598,6 +6809,7 @@ static void g_row(XG *g, JI *j) {   /* строка массива массив�
     X_LOAD32(b, RCX, RAX, (int)offsetof(Arr, n)); X_STORE64(b, RBP, OFF_AN(j->d), RCX);
 }
 static int jit_native_compile(JKern *k) {
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     XG *g = (XG *)calloc(1, sizeof(XG)); if (!g) return 0;
     g->k = k; g->b.cap = 65536; g->b.p = (uint8_t *)malloc(g->b.cap); if (!g->b.p) { free(g); return 0; }
     /* --- распределение регистров по числу обращений --- */
@@ -7335,6 +7547,7 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
 #if defined(__aarch64__) && !defined(PRISM_NO_JIT_NATIVE)
 #include <sys/mman.h>
 static int jit_native_compile(JKern *k) {
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     int cap = 16384; uint32_t *w = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap); if (!w) return 0;
     int n = jit_a64_gen(k, w, cap); int ok = n > 0;
     if (ok) {
@@ -7904,6 +8117,15 @@ static void sched_loop(VM *vm, int mode, Task *pt, double deadline) {
     }
 }
 
+/* один проход: запускает готовые задачи; возвращает число живых, *next — ближайшее время пробуждения (мс) или -1 */
+static int sched_step(VM *vm, double *next) {
+    Task *rd[256]; int nr = 0, live = 0; *next = -1;
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (t->done) continue; live++; if (task_ready(t) && nr < 256) rd[nr++] = t; }
+    for (int i = 0; i < nr; i++) if (task_ready(rd[i])) task_resume(vm, rd[i]);
+    live = 0;
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (t->done) continue; live++; if (t->hasWake && !t->waitFor && (*next < 0 || t->wake < *next)) *next = t->wake; }
+    return live;
+}
 static void task_rethrow(VM *vm, Task *t) { fail(vm, t->errline, "%s", t->errmsg); }
 
 static void wait_ms(VM *vm, double ms) {
@@ -7983,6 +8205,143 @@ static Value nat_time_test(VM *vm, Value *a, int n) {
     }
     return V_flt((now_ms() - t0) / (double)k);
 }
+
+/* ---- даты UTC: время в секундах Unix (int); чистая арифметика, без часовых поясов ---- */
+static int64_t tm_days_from_civil(int64_t y, int m, int d) {
+    y -= m <= 2; int64_t era = (y >= 0 ? y : y - 399) / 400; int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+static void tm_civil_from_days(int64_t z, int64_t *y, int *m, int *d) {
+    z += 719468; int64_t era = (z >= 0 ? z : z - 146096) / 146097; int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; int64_t yy = yoe + era * 400;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100); int64_t mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1); *m = (int)(mp < 10 ? mp + 3 : mp - 9); *y = yy + (*m <= 2);
+}
+static int tm_leap(int64_t y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+static int tm_mdays(int64_t y, int m) { static const int dm[] = {31,28,31,30,31,30,31,31,30,31,30,31}; return m == 2 && tm_leap(y) ? 29 : dm[m - 1]; }
+typedef struct { int64_t y; int mo, d, h, mi, s, wd, yd; } TmF;
+static void tm_split(int64_t ts, TmF *f) {
+    int64_t days = ts >= 0 ? ts / 86400 : -((-ts + 86399) / 86400); int64_t rem = ts - days * 86400;
+    tm_civil_from_days(days, &f->y, &f->mo, &f->d);
+    f->h = (int)(rem / 3600); f->mi = (int)(rem % 3600 / 60); f->s = (int)(rem % 60);
+    f->wd = (int)(((days % 7) + 7 + 3) % 7) + 1; f->yd = (int)(days - tm_days_from_civil(f->y, 1, 1)) + 1;
+}
+static const char *const TM_WD[] = {"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"};
+static const char *const TM_MN[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+static int tm_valid(int64_t y, int mo, int d, int h, int mi, int s) {
+    return y >= 0 && y <= 9999 && mo >= 1 && mo <= 12 && d >= 1 && d <= tm_mdays(y, mo) && h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60;
+}
+static Value time_date_obj(VM *vm, int64_t ts) {
+    TmF f; tm_split(ts, &f); Obj *o = obj_new(vm); char buf[40];
+    obj_set(vm, o, S(vm, "year"), V_int(f.y)); obj_set(vm, o, S(vm, "month"), V_int(f.mo)); obj_set(vm, o, S(vm, "day"), V_int(f.d));
+    obj_set(vm, o, S(vm, "hour"), V_int(f.h)); obj_set(vm, o, S(vm, "minute"), V_int(f.mi)); obj_set(vm, o, S(vm, "second"), V_int(f.s));
+    obj_set(vm, o, S(vm, "weekday"), V_int(f.wd)); obj_set(vm, o, S(vm, "yday"), V_int(f.yd)); obj_set(vm, o, S(vm, "unix"), V_int(ts));
+    snprintf(buf, sizeof buf, "%04lld-%02d-%02d %02d:%02d:%02d", (long long)f.y, f.mo, f.d, f.h, f.mi, f.s);
+    obj_set(vm, o, S(vm, "text"), V_str(cstr(vm, buf)));
+    return V_obj(o);
+}
+static int64_t time_arg_ts(VM *vm, Value *a, int n, int i, const char *fn) {
+    if (n <= i || a[i].t != T_INT) rt(vm, vm->curline, "%s: expected an int (seconds since 1970, UTC), got %s", fn, n > i ? type_of(a[i]) : "nothing");
+    return a[i].u.i;
+}
+static Value nat_time_date(VM *vm, Value *a, int n) {
+    if (n != 1) rt(vm, vm->curline, "time.date(ts) takes one argument");
+    int64_t ts = time_arg_ts(vm, a, n, 0, "time.date");
+    if (ts < 0 || ts > 253402300799LL) return V_err(vm, "time.date: the timestamp is outside years 0000..9999");
+    return time_date_obj(vm, ts);
+}
+static Value nat_time_make(VM *vm, Value *a, int n) {
+    if (n < 3 || n > 6) rt(vm, vm->curline, "time.make(year, month, day[, hour, minute, second]) takes 3 to 6 ints");
+    int64_t v[6] = {0, 1, 1, 0, 0, 0};
+    for (int i = 0; i < n; i++) { if (a[i].t != T_INT) rt(vm, vm->curline, "time.make: argument %d must be an int, got %s", i + 1, type_of(a[i])); v[i] = a[i].u.i; }
+    if (v[0] < 0 || v[0] > 9999 || v[1] < 1 || v[1] > 12 || v[3] < 0 || v[3] > 23 || v[4] < 0 || v[4] > 59 || v[5] < 0 || v[5] > 59 || v[2] < 1 || v[2] > tm_mdays(v[0], (int)v[1]))
+        return V_err(vm, "time.make: not a valid date");
+    return V_int(tm_days_from_civil(v[0], (int)v[1], (int)v[2]) * 86400 + v[3] * 3600 + v[4] * 60 + v[5]);
+}
+static Value nat_time_format(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2) rt(vm, vm->curline, "time.format(ts[, format]) takes one or two arguments");
+    int64_t ts = time_arg_ts(vm, a, n, 0, "time.format"); const char *fm = "%Y-%m-%dT%H:%M:%SZ";
+    if (n == 2) { if (a[1].t != T_STR) rt(vm, vm->curline, "time.format: the format must be a string, got %s", type_of(a[1])); fm = a[1].u.s->s; }
+    if (ts < 0 || ts > 253402300799LL) return V_err(vm, "time.format: the timestamp is outside years 0000..9999");
+    TmF f; tm_split(ts, &f); SB sb; sb_init(vm, &sb); char t[48];
+    for (const char *p = fm; *p; p++) {
+        if (*p != '%') { sb_c(&sb, *p); continue; }
+        p++;
+        switch (*p) {
+            case 'Y': snprintf(t, sizeof t, "%04lld", (long long)f.y); break;
+            case 'y': snprintf(t, sizeof t, "%02d", (int)(f.y % 100)); break;
+            case 'm': snprintf(t, sizeof t, "%02d", f.mo); break;
+            case 'd': snprintf(t, sizeof t, "%02d", f.d); break;
+            case 'e': snprintf(t, sizeof t, "%d", f.d); break;
+            case 'H': snprintf(t, sizeof t, "%02d", f.h); break;
+            case 'M': snprintf(t, sizeof t, "%02d", f.mi); break;
+            case 'S': snprintf(t, sizeof t, "%02d", f.s); break;
+            case 'j': snprintf(t, sizeof t, "%03d", f.yd); break;
+            case 'u': snprintf(t, sizeof t, "%d", f.wd); break;
+            case 'A': snprintf(t, sizeof t, "%s", TM_WD[f.wd - 1]); break;
+            case 'a': snprintf(t, sizeof t, "%.3s", TM_WD[f.wd - 1]); break;
+            case 'B': snprintf(t, sizeof t, "%s", TM_MN[f.mo - 1]); break;
+            case 'b': snprintf(t, sizeof t, "%.3s", TM_MN[f.mo - 1]); break;
+            case 's': snprintf(t, sizeof t, "%lld", (long long)ts); break;
+            case '%': snprintf(t, sizeof t, "%%"); break;
+            default: { char m[80]; snprintf(m, sizeof m, "time.format: unknown directive %%%c", *p ? *p : ' '); return V_err(vm, m); }
+        }
+        sb_cs(&sb, t); if (!*p) break;
+    }
+    return V_str(sb_str(&sb));
+}
+static int tm_num(const char **p, int maxd, int *out) {
+    int c = 0, v = 0; while (c < maxd && **p >= '0' && **p <= '9') { v = v * 10 + (**p - '0'); (*p)++; c++; }
+    if (!c) return 0; *out = v; return 1;
+}
+static int tm_parse_fmt(const char *s, const char *fm, int64_t *res) {
+    int y = 1970, mo = 1, d = 1, h = 0, mi = 0, sc = 0, v;
+    for (; *fm; fm++) {
+        if (*fm != '%') { if (*s != *fm) return 0; s++; continue; }
+        fm++;
+        switch (*fm) {
+            case 'Y': if (!tm_num(&s, 4, &y)) return 0; break;
+            case 'm': if (!tm_num(&s, 2, &mo)) return 0; break;
+            case 'd': case 'e': if (!tm_num(&s, 2, &d)) return 0; break;
+            case 'H': if (!tm_num(&s, 2, &h)) return 0; break;
+            case 'M': if (!tm_num(&s, 2, &mi)) return 0; break;
+            case 'S': if (!tm_num(&s, 2, &sc)) return 0; break;
+            case 'y': if (!tm_num(&s, 2, &v)) return 0; y = v < 70 ? 2000 + v : 1900 + v; break;
+            case 'b': case 'B': {
+                int k, ok = 0;
+                for (k = 0; k < 12 && !ok; k++) {
+                    size_t L = strlen(TM_MN[k]);
+                    if (*fm == 'B' ? strncasecmp(s, TM_MN[k], L) == 0 : strncasecmp(s, TM_MN[k], 3) == 0) { s += *fm == 'B' ? L : 3; mo = k + 1; ok = 1; }
+                }
+                if (!ok) return 0; break; }
+            case '%': if (*s != '%') return 0; s++; break;
+            default: return 0;
+        }
+    }
+    if (*s || !tm_valid(y, mo, d, h, mi, sc)) return 0;
+    *res = tm_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sc; return 1;
+}
+static Value nat_time_parse(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, vm->curline, "time.parse(text[, format]): text must be a string");
+    int64_t r;
+    if (n == 2) {
+        if (a[1].t != T_STR) rt(vm, vm->curline, "time.parse: the format must be a string, got %s", type_of(a[1]));
+        if (!tm_parse_fmt(a[0].u.s->s, a[1].u.s->s, &r)) return V_err(vm, "time.parse: the text does not match the format");
+        return V_int(r);
+    }
+    char buf[64]; size_t L = a[0].u.s->len; const char *t = a[0].u.s->s;
+    while (L && (*t == ' ' || *t == '\t')) { t++; L--; }
+    while (L && (t[L - 1] == ' ' || t[L - 1] == '\t' || t[L - 1] == 'Z')) L--;
+    if (L >= sizeof buf) return V_err(vm, "time.parse: the text is not an ISO date");
+    memcpy(buf, t, L); buf[L] = 0;
+    static const char *const fms[] = {"%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d", NULL};
+    for (int i = 0; fms[i]; i++) if (tm_parse_fmt(buf, fms[i], &r)) return V_int(r);
+    return V_err(vm, "time.parse: the text is not an ISO date (YYYY-MM-DD[ T]HH:MM[:SS][Z])");
+}
+static Value nat_time_now(VM *vm, Value *a, int n) {
+    (void)vm; (void)a; (void)n; struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); return V_int((int64_t)ts.tv_sec);
+}
 static void setup_time(VM *vm) {
     Obj *o = obj_new(vm);
     obj_set(vm, o, S(vm, "wait"), V_nat(reg_nat(vm, "time.wait", nat_time_wait)));
@@ -7990,6 +8349,11 @@ static void setup_time(VM *vm) {
     obj_set(vm, o, S(vm, "time"), V_nat(reg_nat(vm, "time.time", nat_time_time)));
     obj_set(vm, o, S(vm, "world"), V_nat(reg_nat(vm, "time.world", nat_time_world)));
     obj_set(vm, o, S(vm, "test"), V_nat(reg_nat(vm, "time.test", nat_time_test)));
+    obj_set(vm, o, S(vm, "now"), V_nat(reg_nat(vm, "time.now", nat_time_now)));
+    obj_set(vm, o, S(vm, "date"), V_nat(reg_nat(vm, "time.date", nat_time_date)));
+    obj_set(vm, o, S(vm, "make"), V_nat(reg_nat(vm, "time.make", nat_time_make)));
+    obj_set(vm, o, S(vm, "format"), V_nat(reg_nat(vm, "time.format", nat_time_format)));
+    obj_set(vm, o, S(vm, "parse"), V_nat(reg_nat(vm, "time.parse", nat_time_parse)));
     env_def(vm, vm->globals, S(vm, "time"), V_obj(o), 0);
 }
 
@@ -8226,7 +8590,10 @@ static void js_str(SB *sb, const char *s, int len) {
     }
     sb_c(sb, '"');
 }
-static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) {   /* 0 — ошибка (bad заполнен) */
+static int js_val2(VM *vm, SB *sb, Value v, int depth, int ind, char *bad, size_t badcap);
+static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) { return js_val2(vm, sb, v, depth, 0, bad, badcap); }
+static void js_nl(SB *sb, int ind, int lvl) { if (!ind) return; sb_c(sb, '\n'); for (int i = 0; i < ind * lvl; i++) sb_c(sb, ' '); }
+static int js_val2(VM *vm, SB *sb, Value v, int depth, int ind, char *bad, size_t badcap) {   /* 0 — ошибка (bad заполнен) */
     if (depth > 200) { snprintf(bad, badcap, "json_str: nesting too deep (cyclic data?)"); return 0; }
     switch (v.t) {
         case T_NONE: sb_cs(sb, "null"); return 1;
@@ -8235,15 +8602,99 @@ static int js_val(VM *vm, SB *sb, Value v, int depth, char *bad, size_t badcap) 
         case T_FLT: if (v.u.f != v.u.f || v.u.f > 1.7976931348623157e308 || v.u.f < -1.7976931348623157e308) { snprintf(bad, badcap, "json_str: cannot encode inf/nan"); return 0; }
             { char b[64]; fmt_float(v.u.f, b, sizeof b); sb_cs(sb, b); } return 1;
         case T_STR: js_str(sb, v.u.s->s, v.u.s->len); return 1;
-        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); if (!js_val(vm, sb, arr_at(v.u.a, i), depth + 1, bad, badcap)) return 0; } sb_c(sb, ']'); return 1;
-        case T_OBJ: obj_norm(v.u.o); sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (!js_val(vm, sb, v.u.o->v[i], depth + 1, bad, badcap)) return 0; } sb_c(sb, '}'); return 1;
+        case T_ARR: sb_c(sb, '['); for (int i = 0; i < v.u.a->n; i++) { if (i) sb_c(sb, ','); js_nl(sb, ind, depth + 1); if (!js_val2(vm, sb, arr_at(v.u.a, i), depth + 1, ind, bad, badcap)) return 0; } if (v.u.a->n) js_nl(sb, ind, depth); sb_c(sb, ']'); return 1;
+        case T_OBJ: obj_norm(v.u.o); sb_c(sb, '{'); for (int i = 0; i < v.u.o->n; i++) { if (i) sb_c(sb, ','); js_nl(sb, ind, depth + 1); js_str(sb, v.u.o->k[i]->s, v.u.o->k[i]->len); sb_c(sb, ':'); if (ind) sb_c(sb, ' '); if (!js_val2(vm, sb, v.u.o->v[i], depth + 1, ind, bad, badcap)) return 0; } if (v.u.o->n) js_nl(sb, ind, depth); sb_c(sb, '}'); return 1;
         default: snprintf(bad, badcap, "json_str: cannot encode %s", type_of(v)); return 0;
     }
 }
 static Value nat_json_str(VM *vm, Value *a, int n) {
-    if (n != 1) rt(vm, 0, "json_str(x) takes one argument");
+    if (n < 1 || n > 2) rt(vm, 0, "json_str(x[, indent]) takes one or two arguments");
+    int ind = 0;
+    if (n == 2) { if (a[1].t != T_INT || a[1].u.i < 0 || a[1].u.i > 8) rt(vm, 0, "json_str: indent must be an int 0..8"); ind = (int)a[1].u.i; }
     SB sb; sb_init(vm, &sb); char bad[120];
-    if (!js_val(vm, &sb, a[0], 0, bad, sizeof bad)) return V_err(vm, bad);
+    if (!js_val2(vm, &sb, a[0], 0, ind, bad, sizeof bad)) return V_err(vm, bad);
+    return V_str(sb_str(&sb));
+}
+
+/* --- CSV (RFC 4180): csv_parse(text[, sep]) -> [[строки]], csv_records(text[, sep]) -> [объекты по заголовку], csv_str(rows[, sep]) --- */
+static int csv_sep(VM *vm, Value *a, int n, const char *fn) {
+    if (n < 2) return ',';
+    if (a[1].t != T_STR || a[1].u.s->len != 1) rt(vm, 0, "%s: the separator must be a one-character string", fn);
+    char c = a[1].u.s->s[0]; if (c == '"' || c == '\n' || c == '\r') rt(vm, 0, "%s: bad separator", fn);
+    return (unsigned char)c;
+}
+static Value csv_rows(VM *vm, const char *t, size_t L, int sep, const char *fn) {
+    Arr *rows = arr_new(vm, 8); Arr *row = arr_new(vm, 8); SB f; sb_init(vm, &f); size_t i = 0; int any = 0;
+    char m[100];
+    while (i < L) {
+        char c = t[i];
+        if (c == '"' && f.n == 0 && !any) {
+            any = 1; i++; int closed = 0;
+            while (i < L) { if (t[i] == '"') { if (i + 1 < L && t[i + 1] == '"') { sb_c(&f, '"'); i += 2; continue; } i++; closed = 1; break; } sb_c(&f, t[i++]); }
+            if (!closed) { snprintf(m, sizeof m, "%s: unterminated quote", fn); return V_err(vm, m); }
+            if (i < L && t[i] != sep && t[i] != '\n' && t[i] != '\r') { snprintf(m, sizeof m, "%s: unexpected character after a closing quote", fn); return V_err(vm, m); }
+            continue;
+        }
+        if (c == sep) { arr_push(vm, row, V_str(sb_str(&f))); sb_init(vm, &f); any = 0; i++; continue; }
+        if (c == '\n' || c == '\r') {
+            arr_push(vm, row, V_str(sb_str(&f))); sb_init(vm, &f); any = 0;
+            arr_push(vm, rows, V_arr(row)); row = arr_new(vm, 8);
+            if (c == '\r' && i + 1 < L && t[i + 1] == '\n') i++;
+            i++; continue;
+        }
+        sb_c(&f, c); i++;
+    }
+    if (f.n > 0 || row->n > 0 || any) { arr_push(vm, row, V_str(sb_str(&f))); arr_push(vm, rows, V_arr(row)); }
+    return V_arr(rows);
+}
+static Value nat_csv_parse(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_parse(text[, sep]): text must be a string");
+    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_parse"), "csv_parse");
+}
+static Value nat_csv_records(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_records(text[, sep]): text must be a string");
+    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_records"), "csv_records");
+    if (r.t != T_ARR) return r;
+    Arr *rows = r.u.a; Arr *out = arr_new(vm, 8);
+    if (rows->n == 0) return V_arr(out);
+    Arr *head = arr_at(rows, 0).u.a;
+    for (int i = 1; i < rows->n; i++) {
+        Arr *row = arr_at(rows, i).u.a;
+        if (row->n == 1 && row->n != head->n && arr_at(row, 0).u.s->len == 0) continue;   /* пустая строка */
+        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csv_records: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
+        Obj *o = obj_new(vm);
+        for (int k = 0; k < head->n; k++) obj_set(vm, o, arr_at(head, k).u.s, arr_at(row, k));
+        arr_push(vm, out, V_obj(o));
+    }
+    return V_arr(out);
+}
+static void csv_cell(VM *vm, SB *sb, Value v, int sep) {
+    SB t; sb_init(vm, &t);
+    if (v.t == T_STR) sb_add(&t, v.u.s->s, (int)v.u.s->len); else if (v.t != T_NONE) repr_to(&t, v, 0);
+    int q = 0; for (int i = 0; i < t.n; i++) { char c = t.b[i]; if (c == sep || c == '"' || c == '\n' || c == '\r') q = 1; }
+    if (q) { sb_c(sb, '"'); for (int i = 0; i < t.n; i++) { if (t.b[i] == '"') sb_c(sb, '"'); sb_c(sb, t.b[i]); } sb_c(sb, '"'); }
+    else if (t.n) sb_add(sb, t.b, t.n);
+}
+static Value nat_csv_str(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv_str(rows[, sep]): rows must be an array of arrays or of objects");
+    int sep = csv_sep(vm, a, n, "csv_str"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
+    Obj *head = NULL;
+    if (rows->n && arr_at(rows, 0).t == T_OBJ) {
+        head = arr_at(rows, 0).u.o; obj_norm(head);
+        for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, V_str(head->k[k]), sep); }
+        sb_c(&sb, '\n');
+    }
+    for (int i = 0; i < rows->n; i++) {
+        Value r = arr_at(rows, i);
+        if (head) {
+            if (r.t != T_OBJ) rt(vm, 0, "csv_str: row %d is not an object like the first row", i + 1);
+            for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); obj_norm(r.u.o); int ix = obj_find(r.u.o, head->k[k]); Value x = ix >= 0 ? r.u.o->v[ix] : V_none(); csv_cell(vm, &sb, x, sep); }
+        } else {
+            if (r.t != T_ARR) rt(vm, 0, "csv_str: row %d must be an array", i + 1);
+            for (int k = 0; k < r.u.a->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, arr_at(r.u.a, k), sep); }
+        }
+        sb_c(&sb, '\n');
+    }
     return V_str(sb_str(&sb));
 }
 
@@ -8269,6 +8720,7 @@ static Value io_path(VM *vm, Value *a, int n, int need, const char *fn, char *ou
 static Value io_errno(VM *vm, const char *fn, Value path) {
     char m[400]; snprintf(m, sizeof m, "%s: %s (\"%.150s\")", fn, strerror(errno), cz(vm, path.u.s)); return V_err(vm, m);
 }
+static Value nat_file_read_bytes(VM *vm, Value *a, int n);
 static Value nat_file_read(VM *vm, Value *a, int n) {
     char fp[1024]; Value ev; if (!io_path(vm, a, n, 1, "file.read", fp, sizeof fp, &ev).u.b) return ev;
     FILE *f = fopen(fp, "rb"); if (!f) return io_errno(vm, "file.read", a[0]);
@@ -8288,7 +8740,7 @@ static Value nat_file_lines(VM *vm, Value *a, int n) {
 }
 static Value io_write(VM *vm, Value *a, int n, const char *mode, const char *fn) {
     char fp[1024]; Value ev; if (!io_path(vm, a, n, 1, fn, fp, sizeof fp, &ev).u.b) return ev;
-    if (n != 2 || a[1].t != T_STR) rt(vm, 0, "%s(path, text): text must be a string", fn);
+    if (n != 2 || (a[1].t != T_STR && a[1].t != T_BYTES)) rt(vm, 0, "%s(path, text): text must be a string or bytes", fn);
     FILE *f = fopen(fp, mode); if (!f) return io_errno(vm, fn, a[0]);
     size_t w = fwrite(a[1].u.s->s, 1, (size_t)a[1].u.s->len, f);
     int bad = (w != (size_t)a[1].u.s->len) | (fclose(f) != 0);
@@ -8429,6 +8881,7 @@ static void setup_io(VM *vm) {
     Obj *fo = obj_new(vm);
     obj_set(vm, fo, S(vm, "read"), V_nat(reg_nat(vm, "file.read", nat_file_read)));
     obj_set(vm, fo, S(vm, "lines"), V_nat(reg_nat(vm, "file.lines", nat_file_lines)));
+    obj_set(vm, fo, S(vm, "read_bytes"), V_nat(reg_nat(vm, "file.read_bytes", nat_file_read_bytes)));
     obj_set(vm, fo, S(vm, "write"), V_nat(reg_nat(vm, "file.write", nat_file_write)));
     obj_set(vm, fo, S(vm, "append"), V_nat(reg_nat(vm, "file.append", nat_file_append)));
     obj_set(vm, fo, S(vm, "write_lines"), V_nat(reg_nat(vm, "file.write_lines", nat_file_write_lines)));
@@ -8444,8 +8897,140 @@ static void setup_io(VM *vm) {
     obj_set(vm, ho, S(vm, "request"), V_nat(reg_nat(vm, "http.request", nat_http_request)));
     srv_register(vm, ho);
     env_def(vm, g, S(vm, "http"), V_obj(ho), 0);
+    env_def(vm, g, S(vm, "csv_parse"), V_nat(reg_nat(vm, "csv_parse", nat_csv_parse)), 0);
+    env_def(vm, g, S(vm, "csv_records"), V_nat(reg_nat(vm, "csv_records", nat_csv_records)), 0);
+    env_def(vm, g, S(vm, "csv_str"), V_nat(reg_nat(vm, "csv_str", nat_csv_str)), 0);
     env_def(vm, g, S(vm, "json_str"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }
+/* ===== d4b_bytes ===== */
+/* ---- bytes: неизменяемая последовательность байтов (тип T_BYTES делит с T_STR структуру Str) ---- */
+static Value bytes_make(VM *vm, const void *data, size_t len) {
+    if (len > 268435456u) rt(vm, vm->curline, "bytes: too large");
+    Value v = V_str(mkstr(vm, (const char *)data, (int)len)); v.t = T_BYTES; return v;
+}
+static int utf8_strict(const unsigned char *s, int n) {   /* 1 — корректный UTF-8 (без суррогатов и избыточных форм) */
+    int i = 0;
+    while (i < n) {
+        unsigned c = s[i];
+        if (c < 0x80) { i++; continue; }
+        int k = c >= 0xF0 ? (c <= 0xF4 ? 3 : -1) : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : -1;
+        if (k < 0 || i + k >= n) return 0;
+        unsigned cp = k == 1 ? c & 0x1F : k == 2 ? c & 0x0F : c & 0x07;
+        for (int j = 1; j <= k; j++) { if ((s[i + j] & 0xC0) != 0x80) return 0; cp = (cp << 6) | (s[i + j] & 0x3F); }
+        if ((k == 2 && (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))) || (k == 3 && (cp < 0x10000 || cp > 0x10FFFF))) return 0;
+        i += k + 1;
+    }
+    return 1;
+}
+static const char B64A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static Value nat_bytes(VM *vm, Value *a, int n) {
+    if (n != 1) rt(vm, 0, "bytes(x) takes one argument: a string (its UTF-8 bytes), an array of ints 0..255, a length, or bytes");
+    Value v = a[0];
+    if (v.t == T_BYTES) return v;
+    if (v.t == T_STR) return bytes_make(vm, v.u.s->s, (size_t)v.u.s->len);
+    if (v.t == T_INT) {
+        if (v.u.i < 0 || v.u.i > 268435456) rt(vm, 0, "bytes(n): n must be in 0..268435456");
+        if (vm->limit && (size_t)v.u.i > vm->limit / 2) rt(vm, 0, "bytes(n): n is larger than the memory limit allows");
+        char *z = (char *)calloc((size_t)v.u.i + 1, 1); Value r = bytes_make(vm, z, (size_t)v.u.i); free(z); return r;
+    }
+    if (v.t == T_STREAM) v = stream_materialize(vm, v);
+    if (v.t == T_ARR) {
+        int L = v.u.a->n; unsigned char *z = (unsigned char *)malloc((size_t)L + 1);
+        for (int i = 0; i < L; i++) {
+            Value x = arr_at(v.u.a, i);
+            if (x.t != T_INT || x.u.i < 0 || x.u.i > 255) {
+                char t[40]; if (x.t == T_INT) snprintf(t, sizeof t, "%lld", (long long)x.u.i); else snprintf(t, sizeof t, "%s", type_of(x));
+                free(z); rt(vm, 0, "bytes([...]): item %d must be an int in 0..255 (got %s)", i, t);
+            }
+            z[i] = (unsigned char)x.u.i;
+        }
+        Value r = bytes_make(vm, z, (size_t)L); free(z); return r;
+    }
+    rt(vm, 0, "bytes(x): cannot make bytes from %s", type_of(v));
+    return V_none();
+}
+static Value nat_hex_decode(VM *vm, Value *a, int n) {
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "hex_decode(text): text must be a string of hex digits (spaces are ignored)");
+    const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L / 2 + 2); int nd = 0, hi = -1;
+    for (int i = 0; i < L; i++) {
+        char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) { free(z); return V_err(vm, "hex_decode: not a hex digit"); }
+        if (hi < 0) hi = d; else { z[nd++] = (unsigned char)(hi * 16 + d); hi = -1; }
+    }
+    if (hi >= 0) { free(z); return V_err(vm, "hex_decode: odd number of hex digits"); }
+    Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
+}
+static Value nat_base64_decode(VM *vm, Value *a, int n) {
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "base64_decode(text): text must be a string");
+    const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L + 3); int nd = 0, bits = 0; unsigned acc = 0, pad = 0;
+    for (int i = 0; i < L; i++) {
+        char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
+        if (c == '=') { pad++; continue; }
+        if (pad) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        if (c == '-') c = '+'; else if (c == '_') c = '/';
+        const char *p = c ? strchr(B64A, c) : NULL; if (!p) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        acc = (acc << 6) | (unsigned)(p - B64A); bits += 6;
+        if (bits >= 8) { bits -= 8; z[nd++] = (unsigned char)((acc >> bits) & 0xFF); }
+    }
+    if (pad > 2) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+    Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
+}
+static Value nat_bytes_from_int(VM *vm, Value *a, int n) {
+    if (n < 2 || n > 3 || a[0].t != T_INT || a[1].t != T_INT || a[1].u.i < 1 || a[1].u.i > 8) rt(vm, 0, "bytes_from_int(value, size[, \"big\"]): value is an int, size is 1..8");
+    int big = n == 3 && a[2].t == T_STR && !strcmp(a[2].u.s->s, "big"); int sz = (int)a[1].u.i; uint64_t u = (uint64_t)a[0].u.i; unsigned char z[8];
+    for (int i = 0; i < sz; i++) { z[big ? sz - 1 - i : i] = (unsigned char)(u & 255); u >>= 8; }
+    return bytes_make(vm, z, (size_t)sz);
+}
+static Value nat_file_read_bytes(VM *vm, Value *a, int n) {
+    Value t = nat_file_read(vm, a, n); if (t.t != T_STR) return t;
+    return bytes_make(vm, t.u.s->s, (size_t)t.u.s->len);
+}
+static Value bytes_concat(VM *vm, Value x, Value y) {
+    int L = x.u.s->len + y.u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L + 1);
+    memcpy(z, x.u.s->s, (size_t)x.u.s->len); memcpy(z + x.u.s->len, y.u.s->s, (size_t)y.u.s->len);
+    Value r = bytes_make(vm, z, (size_t)L); free(z); return r;
+}
+static Value bytes_to_arr(VM *vm, Value b) {
+    Arr *r = arr_new(vm, b.u.s->len > 0 ? b.u.s->len : 1);
+    for (int i = 0; i < b.u.s->len; i++) arr_push(vm, r, V_int((unsigned char)b.u.s->s[i]));
+    return V_arr(r);
+}
+static Value bytes_method(VM *vm, Value recv, Str *name, Value *a, int n, int line, int *found) {
+    Str *s = recv.u.s; const unsigned char *b = (const unsigned char *)s->s; int L = s->len; *found = 1;
+    const char *m = name->s;
+    if (!strcmp(m, "hex")) { SB sb; sb_init(vm, &sb); for (int i = 0; i < L; i++) { char t[3]; snprintf(t, sizeof t, "%02x", b[i]); sb_add(&sb, t, 2); } return V_str(sb_str(&sb)); }
+    if (!strcmp(m, "base64")) {
+        SB sb; sb_init(vm, &sb);
+        for (int i = 0; i < L; i += 3) {
+            unsigned v = (unsigned)b[i] << 16 | (i + 1 < L ? (unsigned)b[i + 1] << 8 : 0) | (i + 2 < L ? b[i + 2] : 0);
+            char t[4] = { B64A[v >> 18 & 63], B64A[v >> 12 & 63], i + 1 < L ? B64A[v >> 6 & 63] : '=', i + 2 < L ? B64A[v & 63] : '=' };
+            sb_add(&sb, t, 4);
+        }
+        return V_str(sb_str(&sb));
+    }
+    if (!strcmp(m, "str")) { if (!utf8_strict(b, L)) return V_err(vm, "bytes.str(): the bytes are not valid UTF-8"); return V_str(mkstr(vm, s->s, L)); }
+    if (!strcmp(m, "list")) return bytes_to_arr(vm, recv);
+    if (!strcmp(m, "copy")) return bytes_make(vm, s->s, (size_t)L);
+    if (!strcmp(m, "find")) {
+        if (n != 1 || a[0].t != T_BYTES) rt(vm, line, "bytes.find(sub): sub must be bytes");
+        if (a[0].u.s->len == 0) return V_int(0);
+        const char *p = mem_find(s->s, L, a[0].u.s->s, a[0].u.s->len); return V_int(p ? p - s->s : -1);
+    }
+    if (!strcmp(m, "uint") || !strcmp(m, "int")) {
+        int sg = m[0] == 'i';
+        if (n < 2 || n > 3 || a[0].t != T_INT || a[1].t != T_INT || a[1].u.i < 1 || a[1].u.i > 8) rt(vm, line, "bytes.%s(offset, size[, \"big\"]): size is 1..8", m);
+        int big = n == 3 && a[2].t == T_STR && !strcmp(a[2].u.s->s, "big"); int sz = (int)a[1].u.i;
+        int64_t off = a[0].u.i < 0 ? L + a[0].u.i : a[0].u.i;
+        if (off < 0 || off + sz > L) return V_err(vm, "bytes: read is out of range");
+        uint64_t u = 0; for (int i = 0; i < sz; i++) u = (u << 8) | b[off + (big ? i : sz - 1 - i)];
+        if (sg) { if (sz < 8) { uint64_t sbit = 1ull << (sz * 8 - 1); if (u & sbit) u |= ~((sbit << 1) - 1); } return V_int((int64_t)u); }
+        if (sz == 8 && (u >> 63)) return V_err(vm, "bytes.uint: the value does not fit into an int");
+        return V_int((int64_t)u);
+    }
+    *found = 0; return V_none();
+}
+static const char *const BYTES_METHODS[] = { "base64", "copy", "find", "hex", "int", "list", "str", "uint", NULL };
 /* ===== d5_prelude ===== */
 /* сгенерировано tools/gen_prelude.sh из lib/prelude.pr — не править вручную */
 static const char PRELUDE_SRC[] =
@@ -8626,7 +9211,7 @@ static Value cx_get(PrismCtx *c, PrismV v) {
 static int h_kind(PrismCtx *c, PrismV hv) {
     Value v = cx_get(c, hv);
     switch (v.t) { case T_NONE: return PRISM_K_NONE; case T_BOOL: return PRISM_K_BOOL; case T_INT: return PRISM_K_INT; case T_FLT: return PRISM_K_FLOAT;
-        case T_STR: return PRISM_K_STR; case T_ARR: return PRISM_K_ARRAY; case T_OBJ: return PRISM_K_OBJECT; case T_ERR: return PRISM_K_ERROR; default: return PRISM_K_OTHER; }
+        case T_STR: return PRISM_K_STR; case T_BYTES: return PRISM_K_BYTES; case T_ARR: return PRISM_K_ARRAY; case T_OBJ: return PRISM_K_OBJECT; case T_ERR: return PRISM_K_ERROR; default: return PRISM_K_OTHER; }
 }
 static int h_get_bool(PrismCtx *c, PrismV hv) { Value v = cx_get(c, hv); if (v.t != T_BOOL) { cx_fail(c, "expected bool, got %s", type_of(v)); return 0; } return v.u.b; }
 static int64_t h_get_int(PrismCtx *c, PrismV hv) { Value v = cx_get(c, hv); if (v.t != T_INT) { cx_fail(c, "expected int, got %s", type_of(v)); return 0; } return v.u.i; }
@@ -8638,13 +9223,13 @@ static double h_get_float(PrismCtx *c, PrismV hv) {
 }
 static const char *h_get_str(PrismCtx *c, PrismV hv, size_t *len) {
     Value v = cx_get(c, hv);
-    if (v.t != T_STR) { cx_fail(c, "expected string, got %s", type_of(v)); if (len) *len = 0; return ""; }
+    if (v.t != T_STR && v.t != T_BYTES) { cx_fail(c, "expected string or bytes, got %s", type_of(v)); if (len) *len = 0; return ""; }
     if (len) *len = (size_t)v.u.s->len;
     return v.u.s->s;
 }
 static size_t h_length(PrismCtx *c, PrismV hv) {
     Value v = cx_get(c, hv);
-    if (v.t == T_STR) return (size_t)v.u.s->len;
+    if (v.t == T_STR || v.t == T_BYTES) return (size_t)v.u.s->len;
     if (v.t == T_ARR) return (size_t)v.u.a->n;
     if (v.t == T_OBJ) return (size_t)v.u.o->n;
     cx_fail(c, "expected string, array or object, got %s", type_of(v)); return 0;
@@ -8769,6 +9354,19 @@ static int h_set_field(PrismCtx *c, PrismV ho, const char *name, PrismV hv) {
     c->vm->jbp = sv;
     return 0;
 }
+static PrismV h_mk_bytes(PrismCtx *c, const void *data, size_t len) {
+    if (len > 268435456u) { cx_fail(c, "bytes are too long"); return 0; }
+    CX_TRY(c)
+    Value v = bytes_make(c->vm, data ? data : "", len);
+    CX_END(c);
+    return cx_new(c, v);
+}
+static const void *h_get_bytes(PrismCtx *c, PrismV hv, size_t *len) {
+    Value v = cx_get(c, hv);
+    if (v.t != T_BYTES && v.t != T_STR) { cx_fail(c, "expected bytes, got %s", type_of(v)); if (len) *len = 0; return ""; }
+    if (len) *len = (size_t)v.u.s->len;
+    return v.u.s->s;
+}
 static void h_fail(PrismCtx *c, const char *msg) { cx_fail(c, "%s", msg ? msg : "native function failed"); }
 
 /* регистрация */
@@ -8811,7 +9409,8 @@ static const PrismHost PHOST = {
     PRISM_ABI, (uint32_t)sizeof(PrismHost),
     h_add_fn, h_add_int, h_add_float, h_add_str,
     h_kind, h_get_bool, h_get_int, h_get_float, h_get_str, h_length, h_index, h_field, h_key_at, h_value_at, h_read_floats, h_read_ints,
-    h_mk_bool, h_mk_int, h_mk_float, h_mk_str, h_mk_array, h_mk_object, h_mk_error, h_mk_floats, h_mk_ints, h_push, h_set_field, h_fail
+    h_mk_bool, h_mk_int, h_mk_float, h_mk_str, h_mk_array, h_mk_object, h_mk_error, h_mk_floats, h_mk_ints, h_push, h_set_field, h_fail,
+    h_mk_bytes, h_get_bytes
 };
 
 /* вызов нативной функции из программы */
@@ -8864,6 +9463,24 @@ static Mod *mod_native(VM *vm, const char *nm) {
 /* ---------------------------------------------------------------- встроенные функции */
 static void out_write(VM *vm, const char *s, size_t n) { if (vm->out) vm->out(s, n, vm->outud); }
 
+static Value nat_doc(VM *vm, Value *a, int n) {   /* doc(f): текст /// над функцией или типом (none — нет) */
+    if (n != 1) rt(vm, 0, "doc(f) takes one argument: a function or a type");
+    const char *nm = NULL;
+    if (a[0].t == T_FN && a[0].u.fn->name) nm = a[0].u.fn->name->s;
+    else if (a[0].t == T_TYPE) nm = a[0].u.td->name->s;
+    else if (a[0].t == T_STR) nm = a[0].u.s->s;
+    else if (a[0].t != T_FN && a[0].t != T_NAT) rt(vm, 0, "doc(f): expected a function or a type, got %s", type_of(a[0]));
+    const char *t = nm ? doc_find(nm) : NULL;
+    return t ? V_str(cstr(vm, t)) : V_none();
+}
+static Value nat_dbg(VM *vm, Value *a, int n) {   /* dbg(x) / dbg(label, x): вывести в stderr и вернуть x */
+    if (n < 1 || n > 2) rt(vm, 0, "dbg(x) or dbg(label, x) takes one or two arguments");
+    SB sb; sb_init(vm, &sb); char ln[40]; snprintf(ln, sizeof ln, "[dbg line %d] ", vm->curline); sb_cs(&sb, ln);
+    if (n == 2) { if (a[0].t == T_STR) sb_add(&sb, a[0].u.s->s, a[0].u.s->len); else repr_to(&sb, a[0], 0); sb_cs(&sb, ": "); }
+    repr_to(&sb, a[n - 1], 0); sb_c(&sb, '\n'); sb_c(&sb, 0);
+    fflush(stdout); fputs(sb.b, stderr);
+    return a[n - 1];
+}
 static Value nat_print(VM *vm, Value *a, int n) {
     SB sb; sb_init(vm, &sb);
     for (int i = 0; i < n; i++) { if (i) sb_c(&sb, ' '); Str *s = to_str(vm, a[i], 1); sb_add(&sb, s->s, s->len); }
@@ -8892,6 +9509,7 @@ static Value nat_len(VM *vm, Value *a, int n) {
     if (n < 1) rt(vm, 0, "len: missing argument");
     Value v = a[0];
     if (v.t == T_STR) return V_int(str_nchars(v.u.s));
+    if (v.t == T_BYTES) return V_int(v.u.s->len);
     if (v.t == T_ARR) return V_int(v.u.a->n);
     if (v.t == T_STREAM) { Value jr; if (closed_term_try(vm, v, "count", NULL, 0, &jr)) return jr; if (jit_term_try(vm, v, "count", NULL, 0, &jr)) return jr; return V_int(stream_materialize(vm, v).u.a->n); }
     if (v.t == T_OBJ) return V_int(v.u.o->n);
@@ -9254,7 +9872,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
@@ -9388,6 +10006,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
     Iter *it = (Iter *)amalloc(vm, sizeof(Iter));
     it->line = line;
     if (v.t == T_STR) { Value t; iter_of(vm, v, &t, line); v = t; }
+    if (v.t == T_BYTES) v = bytes_to_arr(vm, v);
     if (v.t == T_ARR) { it->kind = SK_ARR; it->a = v.u.a; return it; }
     if (v.t != T_STREAM) rt(vm, line, "cannot iterate over %s", type_of(v));
     Stream *d = v.u.sm;
@@ -10302,6 +10921,10 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             r = str_method(vm, recv.u.s, name, a, n, env, line, &f); if (f) return r;
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             no_method(vm, line, "string", name->s, STR_METHODS, env); break;
+        case T_BYTES:
+            r = bytes_method(vm, recv, name, a, n, line, &f); if (f) return r;
+            r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
+            no_method(vm, line, "bytes", name->s, BYTES_METHODS, env); break;
         case T_INT: case T_FLT: case T_DEC:
             if (!strcmp(name->s, "to_string")) { if (n > 0 && recv.t == T_INT) return to_str_base(vm, recv, a[0], line); return V_str(to_str(vm, recv, 1)); }
             if (!strcmp(name->s, "to_int")) return recv.t == T_INT ? recv : recv.t == T_DEC ? dec_to_int(vm, recv, 2) : to_int_checked(vm, trunc(recv.u.f));
@@ -10398,8 +11021,10 @@ typedef struct SConn {
     char *msg; size_t mlen, mcap; int mop;   /* сборка фрагментированного сообщения */
     char *creason; char method[16];
 } SConn;
+typedef struct SPend { Task *t; int id; } SPend;
 typedef struct Srv {
     int lfd, port, nextid, cur, replied, rr;
+    int conc, serve_mode, npend, cappend; struct SPend *pend;   /* conc: async-обработчик, запросы обрабатываются одновременно */
     size_t max_body; int timeout, cors, debug, logreq, maxconn, quiet;
     char host[64];
     SConn c[SRV_MAXCONN];
@@ -10779,6 +11404,7 @@ static void srv_close_all(VM *vm) {
 }
 static void srv_autoreply(VM *vm, Srv *s) {   /* обработчик закончил, не ответив */
     (void)vm;
+    if (s->conc) { s->cur = -1; return; }
     if (s->cur < 0) return;
     SConn *c = &s->c[s->cur];
     if (c->st == 2 && !s->replied) { srv_error_close(s, c, 500); fprintf(stderr, "[server] the handler finished without replying; sent 500\n"); }
@@ -10806,6 +11432,7 @@ static int srv_accept(Srv *s) {
         else snprintf(c->ip, sizeof c->ip, "unknown");
     }
 }
+static void srv_pump(VM *vm, Srv *s, int *pto);
 /* следующее событие: запрос, сообщение или закрытие WebSocket. 0 — сервер остановлен */
 static int srv_next(VM *vm, Value *out) {
     Srv *s = (Srv *)vm->srv; if (!s) return 0;
@@ -10852,7 +11479,9 @@ static int srv_next(VM *vm, Value *out) {
         pf[np].fd = s->lfd; pf[np].events = POLLIN; pf[np].revents = 0; map[np] = -1; np++;
         for (int i = 0; i < SRV_MAXCONN; i++) { SConn *c = &s->c[i]; if ((c->st == 1 || c->st == 3) && !c->closing) { pf[np].fd = c->fd; pf[np].events = POLLIN; pf[np].revents = 0; map[np] = i; np++; } }
         int anyclosing = 0; for (int i = 0; i < SRV_MAXCONN; i++) if (s->c[i].st == 3 && s->c[i].closing) anyclosing = 1;
-        int rc = anyclosing ? 0 : poll(pf, (nfds_t)np, 500);
+        int pto = 500;
+        if (s->conc && s->npend) { srv_pump(vm, s, &pto); }
+        int rc = anyclosing ? 0 : poll(pf, (nfds_t)np, pto);
         if (rc < 0) { if (errno == EINTR) continue; return 0; }
         for (int q = 0; q < np && rc > 0; q++) {
             if (!pf[q].revents) continue;
@@ -11092,7 +11721,7 @@ static void resp_build(VM *vm, Srv *s, const char *fn, Value x, int sov, int *st
 }
 static Value srv_reply_to(VM *vm, Srv *s, const char *fn, int id, Value x, int sov) {
     SConn *c = conn_by_id(s, id, 2);
-    if (!c || s->cur != (int)(c - s->c) || s->replied) return V_err(vm, "reply: this request was already answered or is no longer active");
+    if (!c || (!s->conc && (s->cur != (int)(c - s->c) || s->replied))) return V_err(vm, "reply: this request was already answered or is no longer active");
     SB hd; sb_init(vm, &hd); int status; Str *body;
     resp_build(vm, s, fn, x, sov, &status, &hd, &body);
     int bodyless = status == 204 || status == 304 || (status >= 100 && status < 200);
@@ -11225,6 +11854,39 @@ static Value nat_dispatch(VM *vm, Value *a, int n) {   /* req.dispatch(routes): 
 }
 
 /* ---------- запуск и цикл обработчиков ---------- */
+/* ---- одновременная обработка: async-обработчик запускается как задача, ответ уходит, когда задача завершится ---- */
+static void srv_finish(VM *vm, Srv *s, SPend *p, int serve) {
+    Task *t = p->t; SConn *c = conn_by_id(s, p->id, 2);
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    vm->jbp = &jb;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+        fprintf(stderr, "[server] error while answering (line %d): %s\n", vm->errline, vm->err); if (c && c->st == 2) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
+    if (t->hasErr) {
+        fprintf(stderr, "[server] error in the handler (line %d): %s\n", t->errline, t->errmsg);
+        if (c && c->st == 2) { if (s->debug) { SB sb; sb_init(vm, &sb); sb_cs(&sb, "500 "); sb_cs(&sb, t->errmsg); sb_c(&sb, '\n'); srv_respond(s, c, 500, "Content-Type: text/plain; charset=utf-8\r\n", sb.b ? sb.b : "", (size_t)sb.n, 0); } else srv_error_close(s, c, 500); srv_free_conn(c); }
+    } else if (c && c->st == 2) {
+        if (serve) srv_reply_to(vm, s, "reply", p->id, t->value, 0);
+        else { srv_error_close(s, c, 500); srv_free_conn(c); fprintf(stderr, "[server] the handler finished without replying; sent 500\n"); }
+    }
+    vm->jbp = saved;
+}
+static void srv_pump(VM *vm, Srv *s, int *pto) {
+    double nxt; sched_step(vm, &nxt);
+    int j = 0;
+    for (int i = 0; i < s->npend; i++) {
+        SPend p = s->pend[i];
+        if (p.t->done) { p.t->awaited = 1; srv_finish(vm, s, &p, s->serve_mode); } else s->pend[j++] = p;
+    }
+    s->npend = j;
+    if (!j) { *pto = 500; return; }
+    double now = srv_now(), d = 5;   /* время задач — now_ms(); берём короткий шаг */
+    (void)now; if (nxt >= 0) { double w = nxt - now_ms(); d = w < 0 ? 0 : w > 20 ? 20 : w; }
+    *pto = (int)d;
+}
+static void srv_pend_add(Srv *s, Task *t, int id) {
+    if (s->npend == s->cappend) { s->cappend = s->cappend ? s->cappend * 2 : 16; s->pend = (SPend *)realloc(s->pend, sizeof(SPend) * (size_t)s->cappend); }
+    s->pend[s->npend].t = t; s->pend[s->npend].id = id; s->npend++;
+}
 static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   /* 1 — обработчик отработал, 0 — ошибка (500 уже учтён) */
     Srv *s = (Srv *)vm->srv;
     jmp_buf jb, *saved = vm->jbp;
@@ -11254,7 +11916,38 @@ static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   
     vm->jbp = saved;
     return 1;
 }
+static int srv_conc_ok(Value f) { return f.t == T_FN && !f.u.fn->target && !f.u.fn->chand && f.u.fn->ncl == 1 && !f.u.fn->multi && f.u.fn->cl[0].async; }
+static void srv_call_conc(VM *vm, Value f, Value x, int line, int serve) {
+    Srv *s = (Srv *)vm->srv; int id = -1;
+    if (x.t == T_OBJ) { int k = obj_find(x.u.o, S(vm, "id")); if (k >= 0 && x.u.o->v[k].t == T_INT) id = (int)x.u.o->v[k].u.i; }
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    vm->jbp = &jb;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+        fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
+        SConn *c = conn_by_id(s, id, 2); if (c) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
+    Value arg[1]; arg[0] = x; vm->loopcall = !serve;
+    Value rr = call_fn(vm, f, arg, 1, 0, line, NULL);
+    vm->loopcall = 0; vm->jbp = saved;
+    SConn *c = conn_by_id(s, id, 2);
+    if (rr.t == T_TASK && !rr.u.task->done) srv_pend_add(s, rr.u.task, id);
+    else if (rr.t == T_TASK) { rr.u.task->awaited = 1; SPend p = { rr.u.task, id }; srv_finish(vm, s, &p, serve); }
+    else if (c && serve) srv_reply_to(vm, s, "reply", id, rr, 0);
+    else if (c) { srv_error_close(s, c, 500); srv_free_conn(c); }
+}
 static void srv_run(VM *vm, Value f, int line, int serve, int inl) {
+    Srv *s0 = (Srv *)vm->srv;
+    if (s0 && srv_conc_ok(f)) {
+        s0->conc = 1; s0->serve_mode = serve;
+        for (;;) {
+            Value x;
+            if (!vm->srv || !srv_next(vm, &x)) break;
+            srv_call_conc(vm, f, x, line, serve);
+            fflush(stdout);
+            if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
+        }
+        srv_close_all(vm);
+        return;
+    }
     for (;;) {
         int mk = mk_push(vm); Value x;
         if (!vm->srv || !srv_next(vm, &x)) { if (mk) mk_pop(vm); break; }
@@ -12286,27 +12979,27 @@ PrismVM *prism_new(void) {
     vm->s_empty = mkstr(vm, "", 0);
     vm->globals = env_new(vm, NULL, 0);
     setup_globals(vm);
-    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; }   /* библиотека на Prismflow */
+    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); { Env *g = vm->globals; g->bm = (unsigned char *)calloc(ENV_BMBITS / 8, 1); for (int i = 0; g->bm && i < g->n; i++) { unsigned h = ENV_BMH(g->vars[i].name); g->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); } } }   /* библиотека на Prismflow */
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
-    if (!p) return;
+    if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;
     if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && (dir[l - 1] == '/')) l--; p->vm.froot = (char *)malloc(l + 1); if (p->vm.froot) { memcpy(p->vm.froot, dir, l); p->vm.froot[l] = 0; } }
 }
-void prism_set_server(PrismVM *p, int enable) { if (p) p->vm.srv_on = enable ? 1 : 0; }
-void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p) { p->vm.http = fn; p->vm.httpud = user; } }
-void prism_set_threads(PrismVM *p, int n) { if (p) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
+void prism_set_server(PrismVM *p, int enable) { if (p && !p->vm.sandbox) p->vm.srv_on = enable ? 1 : 0; }
+void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p && !p->vm.sandbox) { p->vm.http = fn; p->vm.httpud = user; } }
+void prism_set_threads(PrismVM *p, int n) { if (p && !p->vm.sandbox) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }
 void prism_set_input(PrismVM *p, PrismReadFn fn, void *user) { p->vm.in = fn; p->vm.inud = user; }
 void prism_set_memory_limit(PrismVM *p, size_t bytes) { p->vm.limit = bytes; }
-void prism_set_jit(PrismVM *p, int mode) { p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
+void prism_set_jit(PrismVM *p, int mode) { if (p->vm.sandbox) return; p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }
 void prism_add_module(PrismVM *p, const char *name, const char *source) { if (p && name && source) mod_add(&p->vm, name, source, strlen(source)); }
-void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
-void prism_set_native_dir(PrismVM *p, const char *dir) { if (!p) return; VM *v = &p->vm; free(v->natdir); v->natdir = NULL; if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') l--; v->natdir = (char *)malloc(l + 1); if (v->natdir) { memcpy(v->natdir, dir, l); v->natdir[l] = 0; } } }
+void prism_set_module_dir(PrismVM *p, const char *dir) { if (!p || p->vm.sandbox) return; VM *v = &p->vm; v->moddir = NULL; if (dir && *dir) { size_t l = strlen(dir); v->moddir = (char *)amalloc(v, l + 1); memcpy(v->moddir, dir, l + 1); } }
+void prism_set_native_dir(PrismVM *p, const char *dir) { if (!p || p->vm.sandbox) return; VM *v = &p->vm; free(v->natdir); v->natdir = NULL; if (dir && *dir) { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') l--; v->natdir = (char *)malloc(l + 1); if (v->natdir) { memcpy(v->natdir, dir, l); v->natdir[l] = 0; } } }
 const char *prism_version(void) { return PRISM_VERSION; }
 
 /* Контекст ошибки: строка исходника и «^» под столбцом (если он известен). Одинаково в обоих движках. */
@@ -12396,6 +13089,33 @@ int prism_run_to_buffer(const char *source, char *out, size_t outcap, char *err,
     prism_free(p);
     if (!r.ok) { if (err && errcap) snprintf(err, errcap, "%s", r.message); return 1; }
     return 0;
+}
+
+void prism_set_trace(PrismVM *p, int mode, const char *only, int all) {   /* mode: 0 выкл, 1 трассировка, 2 профайлер */
+    (void)p; g_hook = mode; g_trace_all = all; g_trace_only[0] = 0;
+    if (only) { strncpy(g_trace_only, only, sizeof g_trace_only - 1); g_trace_only[sizeof g_trace_only - 1] = 0; }
+    g_nprof = 0; g_prof_over = 0;
+}
+static int prof_cmp(const void *a, const void *b) { double x = ((const ProfEnt *)a)->self, y = ((const ProfEnt *)b)->self; return x < y ? 1 : x > y ? -1 : 0; }
+char *prism_profile_report(PrismVM *p) {   /* malloc'ed text; освободить free() */
+    (void)p; qsort(g_prof, (size_t)g_nprof, sizeof(ProfEnt), prof_cmp);
+    size_t cap = 256 + (size_t)g_nprof * 120; char *o = (char *)malloc(cap); if (!o) return NULL;
+    size_t n = (size_t)snprintf(o, cap, "[profile] %-24s %10s %12s %12s\n", "function", "calls", "self ms", "total ms");
+    double all = 0; for (int i = 0; i < g_nprof; i++) all += g_prof[i].self;
+    for (int i = 0; i < g_nprof && n + 120 < cap; i++)
+        n += (size_t)snprintf(o + n, cap - n, "[profile] %-24.24s %10lld %12.3f %12.3f  %4.1f%%\n", g_prof[i].name ? g_prof[i].name->s : "lambda", g_prof[i].calls, g_prof[i].self, g_prof[i].tot, all > 0 ? 100.0 * g_prof[i].self / all : 0.0);
+    if (g_prof_over) n += (size_t)snprintf(o + n, cap - n, "[profile] (%d more functions not shown)\n", g_prof_over);
+    n += (size_t)snprintf(o + n, cap - n, "[profile] note: --profile runs the generic interpreter (no JIT, no closed forms); times are relative\n");
+    return o;
+}
+
+char *prism_docs(const char *source) { char *md = NULL; doc_scan(source, (int)strlen(source), 0, &md); return md; }
+
+/* Песочница: необратимо выключает файлы, http, сервер, нативные модули, модули-файлы, JIT и потоки ::par. */
+void prism_set_sandbox(PrismVM *p) {
+    if (!p) return; VM *v = &p->vm;
+    free(v->froot); v->froot = NULL; free(v->natdir); v->natdir = NULL; v->moddir = NULL;
+    v->srv_on = 0; v->http = NULL; v->httpud = NULL; v->nthreads = 1; v->jit = 0; v->sandbox = 1;
 }
 /* ===== g_check ===== */
 /* ---------------------------------------------------------------- статический анализатор (prism_check)
@@ -12628,6 +13348,7 @@ static void ck_arm(Chk *k, Node *a, CScope *s, int match) {
     CScope *as = ck_scope(k, s, 0);
     if (match && a->op == 1 && a->pat) ck_bind(k, a->pat, as, 0, 0);
     else if (a->a) ck_expr(k, a->a, as);
+    if (match && a->c) ck_expr(k, a->c, as);
     if (a->flag) ck_block(k, a->list, a->n, as);
     else { if (a->b) ck_expr(k, a->b, as); ck_pending(k, as); ck_unused(k, as); }
 }

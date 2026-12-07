@@ -4,7 +4,7 @@ static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
     if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
-    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen;
+    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
     return e;
 }
 static void env_release(VM *vm, Env *e) {
@@ -20,7 +20,8 @@ static Var *env_own(Env *e, Str *name) {
 static Var *env_find_o(Env *e, Str *name, int *crossed, int own) {
     int cr = 0;
     for (; e; e = e->parent) {
-        for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
+        if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7))))
+            for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
         if (e->par) cr = 1;
     }
     return NULL;
@@ -32,7 +33,7 @@ __attribute__((noinline)) static Var *env_find_slow(Env *e0, Node *n, int *cross
     for (; e; e = e->parent, h++) {
         int i = -1;
         if (h == hops && cix < e->n && e->vars[cix].name == name) i = cix;
-        else for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
+        else if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7)))) for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
         if (i >= 0) {
             if (h != hops && h < 32000 && i < 65535) __atomic_store_n(&n->cidx, ((h + 1) << 16) | i, __ATOMIC_RELAXED);
             if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1);
@@ -85,6 +86,7 @@ static Var *env_def(VM *vm, Env *e, Str *name, Value v, int mut) {
         }
         x = &e->vars[e->n++];
         name->ep++;
+        if (e->bm) { unsigned h = ENV_BMH(name); e->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); }
     }
     memset(x, 0, sizeof *x);
     x->name = name; x->v = v; x->mut = mut;
@@ -106,6 +108,10 @@ static Value ev_flt(VM *vm, Node *n, Env *env) {
 }
 static inline Value evq(VM *vm, Node *n, Env *env);
 static Value call_fn(VM *vm, Value f, Value *args, int nargs, int par, int line, int *muts);
+static Value bytes_make(VM *vm, const void *data, size_t len);
+static Value bytes_concat(VM *vm, Value x, Value y);
+static Value bytes_to_arr(VM *vm, Value b);
+static int g_hook = 0;   /* 0 — нет, 1 — трассировка, 2 — профайлер */
 static int memo_ok(VM *vm, Clause *c, Fn *fn);
 static Value memo_call(VM *vm, Clause *c, Fn *fn, Value *av, int np);
 
@@ -225,6 +231,7 @@ static Value arith(VM *vm, int op, Value a, Value b, int line) {
     return V_none();
 }
 static Value add_values(VM *vm, Value a, Value b, int line) {
+    if (a.t == T_BYTES && b.t == T_BYTES) return bytes_concat(vm, a, b);
     if (a.t == T_INT && b.t == T_INT) { int64_t r; if (!__builtin_add_overflow(a.u.i, b.u.i, &r)) return V_int(r); }
     if (a.t == T_STR || b.t == T_STR) {
         Str *x = to_str(vm, a, 1), *y = to_str(vm, b, 1);
@@ -420,7 +427,7 @@ static void iter_of(VM *vm, Value v, Value *tmp, int line) {
 
 /* ---------------------------------------------------------------- типы */
 static int is_typename(const char *s) {
-    static const char *T[] = { "number", "int", "float", "string", "bool", "none", "array", "object", "function", "error", "stream", NULL };
+    static const char *T[] = { "number", "int", "float", "string", "bool", "none", "array", "object", "function", "error", "stream", "bytes", NULL };
     for (int i = 0; T[i]; i++) if (!strcmp(s, T[i])) return 1;
     return 0;
 }
@@ -547,7 +554,7 @@ static int NNATS = 0;
 static Value V_nat(int id) { Value v = V_none(); v.t = T_NAT; v.u.nat = id; return v; }
 
 static void clause_classify(Clause *c) {
-    int ok = c->np <= 6;
+    int ok = c->np <= 6 && !g_hook;
     for (int i = 0; ok && i < c->np; i++) { if (c->params[i]->k != P_ID) ok = 0; for (int j = 0; ok && j < i; j++) if (c->params[j]->name == c->params[i]->name) ok = 0; }
     __atomic_store_n(&c->simple, ok ? 1 : 2, __ATOMIC_RELAXED);
 }
@@ -565,7 +572,64 @@ static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   
     vm->depth--;
     return result;
 }
+
+/* ---- трассировка (--trace) и профайлер (--profile): обёртка вокруг call_fn; быстрые пути выключены, чтобы вызовы были видны ---- */
+static int g_trace_all = 0; static char g_trace_only[256];
+static Fn *g_prel[1024]; static int g_nprel = 0;
+#define PROF_MAX 512
+typedef struct { Fn *f; Str *name; long long calls; double tot, self; } ProfEnt;
+static ProfEnt g_prof[PROF_MAX]; static int g_nprof = 0;
+static double g_pstk_child[1024]; static int g_prof_over = 0;
+static double hk_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
+static int hk_is_prel(Fn *f) { for (int i = 0; i < g_nprel; i++) if (g_prel[i] == f) return 1; return 0; }
+static void hk_snapshot_prelude(VM *vm) {
+    g_nprel = 0;
+    for (int i = 0; i < vm->globals->n && g_nprel < 1024; i++) if (vm->globals->vars[i].v.t == T_FN) g_prel[g_nprel++] = vm->globals->vars[i].v.u.fn;
+}
+static int hk_wanted(Fn *f) {
+    if (hk_is_prel(f)) return 0;
+    if (!f->name) return g_trace_all;
+    if (g_trace_only[0]) {
+        char *q = g_trace_only; size_t L = strlen(f->name->s);
+        while (*q) { char *e = strchr(q, ','); size_t l = e ? (size_t)(e - q) : strlen(q); if (l == L && !strncmp(q, f->name->s, l)) return 1; if (!e) break; q = e + 1; }
+        return 0;
+    }
+    return 1;
+}
+static void hk_val(SB *sb, Value v) {
+    SB t; sb_init(sb->vm, &t); repr_to(&t, v, 0);
+    if (t.n > 60) { sb_add(sb, t.b, 57); sb_cs(sb, "..."); } else if (t.b) sb_add(sb, t.b, t.n);
+}
+static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts);
 static Value call_fn(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
+    if (!g_hook || fv.t != T_FN || fv.u.fn->target || fv.u.fn->chand || !hk_wanted(fv.u.fn)) return call_fn_raw(vm, fv, args, nargs, par, line, muts);
+    Fn *f = fv.u.fn; const char *nm = f->name ? f->name->s : "lambda";
+    if (g_hook == 1) {
+        SB sb; sb_init(vm, &sb);
+        for (int i = 0; i < vm->depth && i < 40; i++) sb_cs(&sb, "  ");
+        sb_cs(&sb, "[trace] -> "); sb_cs(&sb, nm); sb_c(&sb, '(');
+        for (int i = 0; i < nargs; i++) { if (i) sb_cs(&sb, ", "); hk_val(&sb, args[i]); }
+        char ln[32]; snprintf(ln, sizeof ln, ")  line %d", line); sb_cs(&sb, ln); sb_c(&sb, '\n'); sb_c(&sb, 0);
+        fputs(sb.b, stderr);
+        Value r = call_fn_raw(vm, fv, args, nargs, par, line, muts);
+        SB o; sb_init(vm, &o);
+        for (int i = 0; i < vm->depth && i < 40; i++) sb_cs(&o, "  ");
+        sb_cs(&o, "[trace] <- "); sb_cs(&o, nm); sb_cs(&o, " = "); hk_val(&o, r); sb_c(&o, '\n'); sb_c(&o, 0);
+        fputs(o.b, stderr);
+        return r;
+    }
+    int d = vm->depth; if (d < 0) d = 0; if (d > 1022) d = 1022;
+    g_pstk_child[d + 1] = 0;
+    double t0 = hk_now();
+    Value r = call_fn_raw(vm, fv, args, nargs, par, line, muts);
+    double dt = hk_now() - t0;
+    int k = -1; for (int i = 0; i < g_nprof; i++) if (g_prof[i].f == f) { k = i; break; }
+    if (k < 0) { if (g_nprof < PROF_MAX) { k = g_nprof++; g_prof[k].f = f; g_prof[k].name = f->name; g_prof[k].calls = 0; g_prof[k].tot = 0; g_prof[k].self = 0; } else g_prof_over++; }
+    if (k >= 0) { g_prof[k].calls++; g_prof[k].self += dt - g_pstk_child[d + 1]; g_prof[k].tot += dt; }
+    g_pstk_child[d] += dt;
+    return r;
+}
+static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int line, int *muts) {
     if (fv.t == T_TYPE) return construct(vm, fv.u.td, args, nargs, line);
     if (fv.t == T_NAT) { if (line > 0) vm->curline = line; vm->curnat = fv.u.nat; return NATS[fv.u.nat](vm, args, nargs); }
     if (fv.t != T_FN) {
@@ -844,8 +908,9 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         return arr_at(cont.u.a, i);
     }
     if (cont.t == T_OBJ) {
-        Str *k = key_str(vm, idx); k = intern(vm, k->s, k->len);
+        Str *k = key_str(vm, idx);
         int j = obj_find(cont.u.o, k);
+        if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
         obj_set(vm, cont.u.o, k, nv);
@@ -902,6 +967,12 @@ static Value exec_block(VM *vm, Node **st, int n, Env *env) {
 
 /* ---------------------------------------------------------------- выражения */
 static Value ev_index(VM *vm, Value o, Value i, int line) {
+    if (o.t == T_BYTES) {
+        if (i.t != T_INT) rt(vm, line, "index must be int, got %s", type_of(i));
+        int64_t k = i.u.i < 0 ? o.u.s->len + i.u.i : i.u.i;
+        if (k < 0 || k >= o.u.s->len) return V_none();
+        return V_int((unsigned char)o.u.s->s[k]);
+    }
     if (o.t == T_ARR || o.t == T_STR) {
         if (i.t != T_INT) rt(vm, line, "index must be int, got %s%s", type_of(i), i.t == T_FLT ? "" : "");
         int L = o.t == T_STR ? str_nchars(o.u.s) : o.u.a->n;
@@ -927,9 +998,9 @@ static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
 }
 static Value ev_slice(VM *vm, Node *n, Env *env) {
     Value o = ev(vm, n->a, env);
-    int isS = o.t == T_STR;
-    if (!isS && o.t != T_ARR) rtn(vm, n, "slice requires an array or string, got %s", type_of(o));
-    int L = isS ? str_nchars(o.u.s) : o.u.a->n;
+    int isS = o.t == T_STR, isB = o.t == T_BYTES;
+    if (!isS && !isB && o.t != T_ARR) rtn(vm, n, "slice requires an array, string or bytes, got %s", type_of(o));
+    int L = isS ? str_nchars(o.u.s) : isB ? o.u.s->len : o.u.a->n;
     int step = 1;
     if (n->n) {
         Value sv = ev(vm, n->list[0], env);
@@ -941,6 +1012,12 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     int a, b;
     if (n->b) { a = slice_bound(vm, n->b, env, 0, n->line); if (a < 0) a += L; a = a < lower ? lower : a > upper ? upper : a; } else a = step > 0 ? lower : upper;
     if (n->c) { b = slice_bound(vm, n->c, env, 0, n->line); if (b < 0) b += L; b = b < lower ? lower : b > upper ? upper : b; } else b = step > 0 ? upper : lower;
+    if (isB) {
+        if (step == 1) return a >= b ? bytes_make(vm, "", 0) : bytes_make(vm, o.u.s->s + a, (size_t)(b - a));
+        int cnt0 = step > 0 ? (a < b ? (int)(((long)b - a + step - 1) / step) : 0) : (a > b ? (int)(((long)a - b + (-(long)step) - 1) / (-(long)step)) : 0);
+        unsigned char *z = (unsigned char *)malloc((size_t)cnt0 + 1); for (int k = 0; k < cnt0; k++) z[k] = (unsigned char)o.u.s->s[a + k * step];
+        Value r = bytes_make(vm, z, (size_t)cnt0); free(z); return r;
+    }
     if (step == 1) {
         if (a >= b) return isS ? V_str(vm->s_empty) : V_arr(arr_new(vm, 0));
         if (isS) return str_slice(vm, o.u.s, a, b);
@@ -971,6 +1048,12 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
     if (b.t == T_ARR) { for (int i = 0; i < b.u.a->n; i++) if (val_eq(arr_at(b.u.a, i), a)) return 1; return 0; }
     if (b.t == T_STR) {
         if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
+        return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
+    }
+    if (b.t == T_BYTES) {
+        if (a.t == T_INT) return a.u.i >= 0 && a.u.i < 256 && memchr(b.u.s->s, (int)a.u.i, (size_t)b.u.s->len) != NULL;
+        if (a.t != T_BYTES) rt(vm, line, "\"x in bytes\" requires an int or bytes on the left, got %s", type_of(a));
+        if (a.u.s->len == 0) return 1;
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
     if (b.t == T_OBJ) return obj_find(b.u.o, key_str(vm, a)) >= 0;
@@ -1009,6 +1092,11 @@ static Env *match_arm(VM *vm, Node *arm, Value subj, Env *env) {
         if (tb && tb->v.t == T_TYPE) ok = has_type(subj, tb->v.u.td);
         else if (ex->type == N_IDENT && is_typename(ex->name->s)) ok = match_typename(ex->name->s, subj);
         else { Value r = ev(vm, ex, aenv); ok = r.t == T_BOOL ? r.u.b : val_eq(r, subj); }
+    }
+    if (ok && arm->c) {
+        Value g = ev(vm, arm->c, aenv);
+        if (g.t != T_BOOL) rt(vm, arm->line, "match: the condition after \"when\" must be a bool, got %s", type_of(g));
+        ok = g.u.b;
     }
     if (!ok) { env_release(vm, aenv); return NULL; }
     return aenv;

@@ -228,6 +228,7 @@ static void ck_arm(Chk *k, Node *a, CScope *s, int match) {
     CScope *as = ck_scope(k, s, 0);
     if (match && a->op == 1 && a->pat) ck_bind(k, a->pat, as, 0, 0);
     else if (a->a) ck_expr(k, a->a, as);
+    if (match && a->c) ck_expr(k, a->c, as);
     if (a->flag) ck_block(k, a->list, a->n, as);
     else { if (a->b) ck_expr(k, a->b, as); ck_pending(k, as); ck_unused(k, as); }
 }
