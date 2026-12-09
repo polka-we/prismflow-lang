@@ -1,0 +1,4 @@
+xs = [10, 20, 30, 40]
+print(xs[4/2], xs[1 < 2], xs[true], xs[false], xs[-4/4])
+print(range(4/2).to_list(), "ab" * (4/2), [0] * (6/3), xs.take(4/2).to_list(), xs[0...4/2])
+print(xs[1.0..3.0], "hello"[4/2], "x".pad_left(3/1, "-"))

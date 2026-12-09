@@ -61,6 +61,7 @@ static void ck_pnames(Pat *p, CScope *s) {   /* имена, вводимые о�
     switch (p->k) {
         case P_ID: ck_addlater(s, p->name); break;
         case P_TYPED: ck_pnames(p->sub, s); break;
+        case P_COND: if (p->name) ck_addlater(s, p->name); break;
         case P_OBJ: for (int i = 0; i < p->n; i++) ck_pnames(p->items[i], s); if (p->rest) ck_addlater(s, p->rest); break;
         case P_ARR: for (int i = 0; i < p->n; i++) ck_pnames(p->items[i], s); if (p->rest) ck_addlater(s, p->rest); break;
         default: break;
@@ -101,7 +102,8 @@ static void ck_bind(Chk *k, Pat *p, CScope *s, int mut, int check_dup) {
             ck_add(s, p->name, 0, mut, p->line)->used = 1; break;
         }
         case P_TYPED: ck_bind(k, p->sub, s, mut, check_dup); break;
-        case P_LIT: case P_COND: ck_expr(k, p->expr, s); break;
+        case P_LIT: ck_expr(k, p->expr, s); break;
+        case P_COND: ck_expr(k, p->expr, s); if (p->name) ck_add(s, p->name, 0, mut, p->line)->used = 1; break;
         case P_OBJ: for (int i = 0; i < p->n; i++) ck_bind(k, p->items[i], s, mut, check_dup); if (p->rest) ck_add(s, p->rest, 0, mut, p->line)->used = 1; break;
         case P_ARR: for (int i = 0; i < p->n; i++) ck_bind(k, p->items[i], s, mut, check_dup); if (p->rest) ck_add(s, p->rest, 0, mut, p->line)->used = 1; break;
     }

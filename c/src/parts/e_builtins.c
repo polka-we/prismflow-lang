@@ -34,13 +34,21 @@ static Value nat_range(VM *vm, Value *a, int n) {
     int64_t v[3] = { 0, 0, 1 }; int hasE = 1;
     for (int i = 0; i < n && i < 3; i++) {
         if (i == 1 && n >= 2 && a[1].t == T_NONE) continue;
-        if (a[i].t != T_INT) rt(vm, 0, "range: expected int, got %s%s", type_of(a[i]), a[i].t == T_FLT ? "" : "");
+        if ((coerce_int(&a[i]), a[i].t != T_INT)) rt(vm, 0, "range: expected int, got %s%s", type_of(a[i]), a[i].t == T_FLT ? "" : "");
     }
     if (n == 1) v[1] = a[0].u.i;
     else if (n == 2 || n == 3) { v[0] = a[0].u.i; if (a[1].t == T_NONE) hasE = 0; else v[1] = a[1].u.i; if (n == 3) v[2] = a[2].u.i; }
     else rt(vm, 0, "range takes 1 to 3 arguments");
     if (v[2] == 0) rt(vm, 0, "range: step cannot be 0");
     return mk_range(vm, v[0], v[1], v[2], hasE);
+}
+static Value nat_crange(VM *vm, Value *a, int n) {   /* закрытый диапазон: crange(b) = 1..b, crange(a, b), crange(a, b, step) — включая конец */
+    Value v[3]; if (n < 1 || n > 3) rt(vm, 0, "crange takes 1 to 3 arguments");
+    for (int i = 0; i < n; i++) { v[i] = a[i]; coerce_int(&v[i]); if (v[i].t != T_INT) rt(vm, 0, "crange: expected int, got %s", type_of(a[i])); }
+    int64_t lo = n == 1 ? 1 : v[0].u.i, hi = n == 1 ? v[0].u.i : v[1].u.i, st = n == 3 ? v[2].u.i : 1;
+    if (st == 0) rt(vm, 0, "crange: step cannot be 0");
+    Value r[3] = { V_int(lo), V_int(st > 0 ? hi + 1 : hi - 1), V_int(st) };
+    return nat_range(vm, r, 3);
 }
 static int jit_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value *out);
 static int closed_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value *out);
@@ -196,6 +204,19 @@ static int read_line(VM *vm, Str **out) {
 static Value nat_req_line(VM *vm, Value *a, int n) { (void)a; (void)n; Str *s; return read_line(vm, &s) ? V_str(s) : V_none(); }
 /* виды потоков */
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
+static Value req_one(VM *vm, int word) {
+    Str *s; if (!read_line(vm, &s)) return V_none();
+    return word ? V_str(trim_str(vm, s)) : parse_int_str(vm, s);
+}
+static Value req_many(VM *vm, Value *a, int n, int word) {
+    if (n == 0) return req_one(vm, word);
+    if (a[0].t != T_INT || a[0].u.i < 0) rt(vm, 0, "request.%s(n): n must be a non-negative integer", word ? "word" : "int");
+    Arr *r = arr_new(vm, 8);
+    for (int64_t i = 0; i < a[0].u.i; i++) { Value v = req_one(vm, word); if (v.t == T_NONE) break; arr_push(vm, r, v); }
+    return V_arr(r);
+}
+static Value nat_req_word(VM *vm, Value *a, int n) { return req_many(vm, a, n, 1); }
+static Value nat_req_int(VM *vm, Value *a, int n) { return req_many(vm, a, n, 0); }
 static Value nat_req_lines(VM *vm, Value *a, int n) { (void)a; (void)n; return mk_stream(vm, SK_LINES, V_none(), V_none(), 0, 1, 0); }
 static Value nat_req_words(VM *vm, Value *a, int n) { (void)a; (void)n; return mk_stream(vm, SK_WORDS, V_none(), V_none(), 0, 1, 0); }
 static Value nat_req_ints(VM *vm, Value *a, int n) { (void)a; (void)n; return mk_stream(vm, SK_INTS, V_none(), V_none(), 0, 1, 0); }
@@ -411,7 +432,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"crange", nat_crange}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
@@ -423,7 +444,10 @@ static void setup_globals(VM *vm) {
     obj_set(vm, rq, S(vm, "lines"), V_nat(reg_nat(vm, "lines", nat_req_lines)));
     obj_set(vm, rq, S(vm, "words"), V_nat(reg_nat(vm, "words", nat_req_words)));
     obj_set(vm, rq, S(vm, "ints"), V_nat(reg_nat(vm, "ints", nat_req_ints)));
+    obj_set(vm, rq, S(vm, "word"), V_nat(reg_nat(vm, "word", nat_req_word)));
+    obj_set(vm, rq, S(vm, "int"), V_nat(reg_nat(vm, "int", nat_req_int)));
     env_def(vm, g, S(vm, "request"), V_obj(rq), 0);
+    env_def(vm, g, S(vm, "req"), V_obj(rq), 0);
     env_def(vm, g, S(vm, "pi"), pi_value(), 0);
     setup_time(vm);
     setup_io(vm);
@@ -798,6 +822,7 @@ static int iter_next(VM *vm, Iter *it, Value *out) {
 }
 
 static int64_t cnt_arg(VM *vm, Value *a, int n, const char *what, int line) {
+    if (n >= 1) coerce_int(&a[0]);
     if (n < 1 || a[0].t != T_INT) rt(vm, line, "%s(n): n must be int, got %s", what, type_of(n ? a[0] : V_none()));
     return a[0].u.i;
 }
@@ -965,7 +990,7 @@ static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *c
         require_mutable(vm, callee ? callee->a : NULL, env, line);
         if (!N) rt(vm, line, ".pop: array is empty");
         if (n < 1) return v[--arr->n];
-        if (a[0].t != T_INT) rt(vm, line, "index must be int");
+        if ((coerce_int(&a[0]), a[0].t != T_INT)) rt(vm, line, "index must be int");
         int64_t i = a[0].u.i < 0 ? N + a[0].u.i : a[0].u.i;
         if (i < 0 || i >= N) rt(vm, line, "index %lld out of range for array of length %d", (long long)a[0].u.i, N);
         Value x = v[i]; memmove(v + i, v + i + 1, sizeof(Value) * (size_t)(N - i - 1)); arr->n--; return x;
@@ -974,7 +999,7 @@ static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *c
         if (fromStream) rt(vm, line, ".%s requires an array stored in a variable", m);
         require_mutable(vm, callee ? callee->a : NULL, env, line);
         need_args(vm, n, 1, m, line);
-        if (a[0].t != T_INT) rt(vm, line, "index must be int");
+        if ((coerce_int(&a[0]), a[0].t != T_INT)) rt(vm, line, "index must be int");
         int64_t i = a[0].u.i < 0 ? N + a[0].u.i : a[0].u.i;
         if (!strcmp(m, "remove")) {
             if (i < 0 || i >= N) rt(vm, line, "index %lld out of range for array of length %d", (long long)a[0].u.i, N);
@@ -1165,6 +1190,7 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     if (!strcmp(m, "first")) return s->len ? str_slice(vm, s, 0, 1) : V_none();
     if (!strcmp(m, "last")) return s->len ? str_slice(vm, s, L - 1, L) : V_none();
     if (!strcmp(m, "skip") || !strcmp(m, "take")) {
+        if (n >= 1) coerce_int(&a[0]);
         if (n < 1 || a[0].t != T_INT || a[0].u.i < 0) rt(vm, line, "%s(n): n must be int >= 0", m);
         int k = a[0].u.i > L ? L : (int)a[0].u.i;
         return m[0] == 's' ? str_slice(vm, s, k, L) : str_slice(vm, s, 0, k);
@@ -1172,7 +1198,7 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     if (!strcmp(m, "remove") || !strcmp(m, "insert")) {   /* строки неизменяемы: возвращают новую строку */
         int ins = m[0] == 'i';
         if (n != (ins ? 2 : 1)) rt(vm, line, ".%s takes %d argument%s", m, ins ? 2 : 1, ins ? "s (index, text)" : " (index)");
-        if (a[0].t != T_INT) rt(vm, line, "index must be int");
+        if ((coerce_int(&a[0]), a[0].t != T_INT)) rt(vm, line, "index must be int");
         int64_t i = a[0].u.i < 0 ? L + a[0].u.i : a[0].u.i;
         if (i < 0 || i > L || (!ins && i >= L)) rt(vm, line, "index %lld out of range for string of length %d", (long long)a[0].u.i, L);
         int o1 = u8_off(s->s, s->len, (int)i);
@@ -1268,11 +1294,13 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         return V_str(sb_str(&sb));
     }
     if (!strcmp(m, "repeat")) {
+        if (n >= 1) coerce_int(&a[0]);
         if (n < 1 || a[0].t != T_INT || a[0].u.i < 0) rt(vm, line, "repeat(n): n must be int >= 0");
         if (a[0].u.i * (int64_t)(s->len ? s->len : 1) > 50000000) rt(vm, line, "string too large");
         SB sb; sb_init(vm, &sb); for (int64_t i = 0; i < a[0].u.i; i++) sb_add(&sb, s->s, s->len); return V_str(sb_str(&sb));
     }
     if (!strcmp(m, "pad_left") || !strcmp(m, "pad_right")) {
+        if (n >= 1) coerce_int(&a[0]);
         if (n < 1 || a[0].t != T_INT) rt(vm, line, "%s(n, c): n must be int", m);
         Str *c = n > 1 ? (a[1].t == T_STR ? a[1].u.s : NULL) : cstr(vm, " ");
         if (!c || str_nchars(c) != 1) rt(vm, line, "%s(n, c): c must be a one-character string", m);
@@ -1315,6 +1343,7 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         *found = 1; SB sb; sb_init(vm, &sb); sb_add(&sb, hv.u.s->s, hv.u.s->len); sb_add(&sb, tv.u.s->s, tv.u.s->len); return V_str(sb_str(&sb));
     }
     if (!strcmp(m, "center")) {
+        if (n >= 1) coerce_int(&a[0]);
         if (n < 1 || a[0].t != T_INT) rt(vm, line, "center(n, c): n must be int");
         Str *c = n > 1 ? (a[1].t == T_STR ? a[1].u.s : NULL) : cstr(vm, " ");
         if (!c || str_nchars(c) != 1) rt(vm, line, "center(n, c): c must be a one-character string");
@@ -1448,6 +1477,9 @@ static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
 static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
     int f = 0; Value r;
     *found = 1;
+    if ((recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR) && (!strcmp(name->s, "rev") || !strcmp(name->s, "cnt"))) {   /* короткие имена; функция пользователя с таким именем главнее */
+        int cr = 0; if (!env_find_o(env, name, &cr, vm->own)) name = S(vm, name->s[0] == 'r' ? "reverse" : "count");
+    }
     switch (recv.t) {
         case T_NONE: rt(vm, line, "cannot access \".%s\" of none", name->s); break;
         case T_ARR: case T_STREAM:

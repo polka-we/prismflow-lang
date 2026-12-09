@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.15.0 — 2026-12-08
+**Shorter code.** Both engines. Every long name keeps working.
+- `req` for `request`; `sel` / `wh` for `select` / `where` (a word only between two expressions, so `sel` stays a usable name); `.rev()` and `.cnt()` for `.reverse()` and `.count()`.
+- `request.word()` (= `request.line().trim()`), `request.int()` (= `request.line().to_int()`), and `request.word(n)` / `request.int(n)` reading `n` lines into an array.
+- `crange(b)` = `range(1, b + 1)`, `crange(a, b)`, `crange(a, b, step)`: a closed range. It is rewritten to `range`, so the JIT and closed-form sums treat it exactly like `range`.
+- Integers by meaning: `true`/`false` and whole floats are accepted where an int is expected (`list[4 / 2]`, `range(4 / 2)`, `list[a > b]`, slices, `take`, `skip`, `repeat`, `"ab" * k`). `list[2.5]` is still an error. This changes one old behaviour: `[1, 2][1.0]` was an error and is now `2`.
+- Function headers: a parameter may carry a condition (`f n < 0 = -n`), and in `f <0 = _` the `_` is the argument instead of starting a lambda.
+- Tests: `short_names`, `short_names_user`, `cond_headers`, `crange`, `coerce_int`.
+
+## 0.14.0 — 2026-12-07
+**Speed.** C engine only; behaviour does not change.
+- **Faster variable lookup in the interpreter.** Every scope now keeps a small bitmap of the names it defines, so a lookup no longer scans the hundreds of built-in names for each variable. Measured against 0.13.0 on our loop benchmarks (interpreter, no JIT): 5–30% less time on loops that declare local variables (e.g. 0.49 s → 0.35 s, 0.15 s → 0.11 s, 0.58 s → 0.45 s); loops with no locals are unchanged.
+- **Fewer allocations when assigning object fields**: the key is reused instead of being interned again on every assignment.
+- **JIT: arrays of strings** (`--jit`). Loops over an array of ASCII strings now compile: `w = words[i % 4]` (a constant alias of a row), `len(w)`, `w[j]`, `words[i] == "kiwi"`, `w != "fig"`, with literals of any length. Anything unexpected (a non-ASCII string in the array, an index out of range, a changed array) still falls back to the interpreter for that iteration, as before. The string comparison runs in the portable executor (no machine code yet).
+  Honest numbers (5 000 000 iterations, 0.13.0 → 0.14.0 with `--jit`; CPython 3 in brackets): `w = words[i%4]; t += len(w)` 0.40 s → 0.13 s (0.41 s); the loop `words[i%4] == "kiwi"` does **not** get faster with the JIT (the interpreter already does it in 0.13 s, the JIT 0.16 s), so the JIT is not a win on every string loop; use `--jit` where you measure a gain.
+- Test `tests/parity/jit_strrows.pr` (string rows, comparisons, non-ASCII fallback, nested loops over rows).
+- Still not compiled: `a += [x]` of arrays, string-keyed object access, building strings.
+
 ## 0.13.0 — 2026-12-06
 **Tools for running, debugging and data.** Both engines unless marked *C engine*.
 - **`--sandbox` (C engine).** Runs untrusted code: no files, no http, no server, no native or file modules, no JIT, no `::par` threads (the C API `prism_set_sandbox` is irreversible). Limits: `--time SEC` (default 5, exit code 124, message `TimeLimit`), `--max-output KB` (default 1024, exit 125, `OutputLimit`), `--mem MB` (default 64). Cannot be combined with `--files`, `--native`, `--http`, `--serve`. This is a language-level and resource-limit sandbox, not an OS container: for hostile code in production also use OS isolation.

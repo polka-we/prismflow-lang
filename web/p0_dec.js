@@ -1,4 +1,6 @@
 /* ===== десятичные числа произвольной точности (float с точностью, которую задаёт precision) ===== */
+/* места, где ждут int: bool (0/1) и целое float (4/2 -> 2) принимаются как int; дробное остаётся ошибкой */
+const ci = x => (x === true ? 1n : x === false ? 0n : (typeof x === 'number' && Number.isInteger(x) && Math.abs(x) < 9e18) ? BigInt(x) : x);
 const DEC = { prec: 0 };   /* 0 — float это обычный double; n > 0 — дробные числа десятичные, n знаков после запятой */
 class Dec {                /* значение = m / 10^s, s >= 0 */
   constructor(m, s) { this.m = m; this.s = s; }

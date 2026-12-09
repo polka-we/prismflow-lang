@@ -4,7 +4,7 @@ typedef struct Pat Pat;
 
 enum { P_ID, P_LIT, P_COND, P_OBJ, P_ARR, P_TYPED };
 struct Pat {
-    int k, line, n;
+    int k, line, n, anon;
     Str *name, *type, *rest;
     Node *expr;
     Pat *sub;
@@ -61,7 +61,7 @@ typedef struct Slot { int kind; Str *nm[24]; int n; int sid; Node *nodes[32]; in
 typedef struct Parser {
     VM *vm;
     Tok *t; int n, pos;
-    int noArrow; int sidN; int arm;
+    int noArrow; int sidN; int arm; int crUser;
     Slot *slots[64]; int nslots;
     char dbuf[160];
     Node *hdefs[64]; int hdefn;
@@ -327,6 +327,18 @@ static int headMode(Parser *p) { /* 0 - нет, 1 - paren, 2 - bare */
             else break;
         }
         Tok *a = peek(p, k);
+        if (isImplicitOp(a) && peek(p, k - 1)->t == TK_ID) {   /* имя n<0 = … — параметр с условием */
+            int d = 0;
+            for (int q = k; ; q++) {
+                Tok *x = peek(p, q);
+                if (x->t == TK_NL || x->t == TK_EOF) return 0;
+                if (x->t != TK_OP) continue;
+                int single = x->o[1] == 0;
+                if (single && (x->o[0] == '(' || x->o[0] == '[' || (x->o[0] == '{' && !(d == 0 && x->gen)))) d++;
+                else if (single && (x->o[0] == ')' || x->o[0] == ']' || x->o[0] == '}')) d--;
+                else if (d == 0 && ((single && x->o[0] == '=') || (single && x->o[0] == '{' && x->gen))) return 2;
+            }
+        }
         return a->t == TK_OP && (!strcmp(a->o, "=") || !strcmp(a->o, "{")) ? 2 : 0;
     }
     return 0;
@@ -341,6 +353,13 @@ static Pat *headParam(Parser *p, int inParens) {
         Tok *nx = peek(p, 1);
         if (nx->t == TK_ID) { next(p); next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = mkIdPat(p, nx->str, t->line); return x; }
         if (nx->t == TK_OP && (!strcmp(nx->o, "{") || !strcmp(nx->o, "["))) { next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = parsePat(p, 1); return x; }
+    }
+    if (t->t == TK_ID && !inParens && isImplicitOp(peek(p, 1))) {   /* n<0: имя с условием */
+        next(p);
+        Node *left = mknode(p, N_IDENT, t->line); left->name = pi(p, "$subject");
+        int sv = p->noArrow; p->noArrow = 1;
+        Pat *x = newPat(p, P_COND, t->line); x->name = t->str; x->expr = parseBinaryFrom(p, left, 0);
+        p->noArrow = sv; return x;
     }
     if (t->t == TK_ID) { next(p); return mkIdPat(p, t->str, t->line); }
     if (t->t == TK_INT) { next(p); Node *e = mknode(p, N_INT, t->line); e->v = tok_int(p, t); return litPat(p, e); }
@@ -359,13 +378,33 @@ static Pat *headParam(Parser *p, int inParens) {
     if (isImplicitOp(t)) {
         Node *left = mknode(p, N_IDENT, t->line); left->name = pi(p, "$subject");
         int sv = p->noArrow; p->noArrow = 1;
-        Pat *x = newPat(p, P_COND, t->line); x->expr = parseBinaryFrom(p, left, 0);
+        Pat *x = newPat(p, P_COND, t->line); x->expr = parseBinaryFrom(p, left, 0); x->anon = 1;
         p->noArrow = sv; return x;
     }
     pfail(p, t, "function header: expected parameter name, literal or pattern, got %s", desc(p, t));
     return NULL;
 }
 static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int mode);
+/* crange(b) → range(1, b + 1), crange(a, b) → range(a, b + 1): остаётся обычным range, поэтому JIT и замкнутые формулы работают как раньше;
+   если программа сама объявляет функцию crange — вызовы не трогаем */
+static Node *crangeSugar(Parser *p, Node *c) {
+    if (!p->crUser) {
+        p->crUser = 1;
+        for (int i = 0; i < p->n; i++) if (p->t[i].t == TK_ID && p->t[i].str && !strcmp(p->t[i].str->s, "crange") && (i == 0 || p->t[i - 1].t == TK_NL)) { p->crUser = 2; break; }
+    }
+    if (p->crUser == 2) return c;
+    for (int i = 0; i < c->n; i++) if (c->list[i]->type == N_SPREAD) return c;
+    int line = c->line;
+    Node *hi = c->list[c->n - 1];
+    Node *one = mknode(p, N_INT, line); one->v = V_int(1);
+    Node *add = mknode(p, N_BIN, line); add->op = OP_ADD; add->a = hi; add->b = one;
+    Node *lo = c->n == 2 ? c->list[0] : NULL;
+    if (!lo) { lo = mknode(p, N_INT, line); lo->v = V_int(1); }
+    Node *id = mknode(p, N_IDENT, line); id->name = pi(p, "range");
+    Node *r = mknode(p, N_CALL, line); r->col = c->col; r->a = id; r->n = 2;
+    r->list = (Node **)amalloc(p->vm, sizeof(Node *) * 3); r->list[0] = lo; r->list[1] = add;
+    return r;
+}
 static Node *parseHead(Parser *p, int mode) {
     Tok *t = next(p);
     Pat *params[64]; int np = 0;
@@ -432,6 +471,10 @@ static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int 
         int sv = p->noArrow; p->noArrow = 0;
         Node *body = parseExpr(p);
         p->noArrow = sv; popSlot(p);
+        if (col.n == 1 && col.nm[0] == pi(p, "_1")) {   /* f <0 = _ : дырка — значение аргумента с условием */
+            int na = 0, wa = -1; for (int i = 0; i < np; i++) if (params[i]->k == P_COND && params[i]->anon) { na++; wa = i; }
+            if (na == 1) { params[wa]->name = col.nm[0]; c->params[wa] = params[wa]; col.n = 0; }
+        }
         if (col.n) body = mkLambdaFromSlot(p, &col, body, NULL, 0, 0, body->line);
         c->expr = body; c->isBlock = 0;
     }
@@ -723,6 +766,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 expectOp(p, ")");
                 Node *c = mknode(p, anyNamed ? N_NCALL : N_CALL, t->line); c->col = (e->col >= 0 && e->line == t->line) ? e->col : t->col; c->a = e; c->list = args.v; c->n = args.n;
                 if (anyNamed) { c->names = (Str **)amalloc(p->vm, sizeof(Str *) * (size_t)(args.n + 1)); memcpy(c->names, anm, sizeof(Str *) * (size_t)args.n); }
+                if (!anyNamed && e->type == N_IDENT && (args.n == 1 || args.n == 2) && !strcmp(e->name->s, "crange")) c = crangeSugar(p, c);
                 e = c; continue;
             }
             if (!strcmp(t->o, ":") && t->adj) {
@@ -1161,7 +1205,7 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     TokVec raw = { 0 }, tv = { 0 };
     lex(vm, src, len, &raw, 1);
     bracket_pass(vm, &raw);
-    where_pass(vm, &raw);
+    soft_low_pass(vm, &raw); where_pass(vm, &raw);
     lambda_block_pass(vm, &raw);
     layout_pass(vm, &raw, &tv);
     Parser p; memset(&p, 0, sizeof p); p.vm = vm; p.t = tv.v; p.n = tv.n;

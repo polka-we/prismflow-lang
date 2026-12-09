@@ -1355,6 +1355,34 @@ print(csv_str(rows))                              # back to text
 ### Many requests at once
 If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `time.wait`), requests are processed at the same time: 20 requests that each wait 300 ms are answered in about 300 ms in total. Limits: WebSocket events are still handled one by one, and every concurrent request keeps about 3 KB until the program ends.
 
+## Short forms
+
+Every short form below is an addition: the long names keep working.
+
+| Long | Short | Notes |
+|---|---|---|
+| `request` | `req` | the same object; your own `req` (for example `::req`) simply hides it |
+| `A select B` | `A sel B` | a word only between two expressions; elsewhere `sel` is an ordinary name |
+| `A where B` | `A wh B` | same rule: `xs wh _ > 1 sel _ * 10` |
+| `request.line().trim()` | `request.word()` | one line, trimmed |
+| `request.line().to_int()` | `request.int()` | one line as int; `"1 2 3"` gives an error value |
+| `crange(b)` | `range(1, b + 1)` | closed range: `crange(a, b)` is `a..b`, `crange(a, b, step)`; the end is included |
+| `.reverse()` | `.rev()` | arrays, strings, streams |
+| `.count(...)` | `.cnt(...)` | arrays, strings, streams |
+
+`request.int(n)` and `request.word(n)` read `n` lines and return an array.
+A user function named `rev` or `cnt` takes precedence over the short method names, and a program that declares its own `crange` keeps it.
+
+Values that mean an integer are accepted where an int is expected (indexes, slices, `range`, `take`, `skip`, `repeat`, `pad_left`, `"ab" * k`):
+`list[4 / 2]`, `range(4 / 2)`, `list[a > b]` (`true` is 1, `false` is 0). A float that is not whole (`list[2.5]`) is still an error.
+
+A function header may put a condition on a parameter: `f n < 0 = -n`. For an unnamed parameter, `_` in the body is the argument itself:
+
+```
+f <0 = _        // returns the argument when it is negative
+f n = 100
+```
+
 ## Practice
 
 Eight small complete programs. Each one has been checked in the playground and in the C version, and the result is given in the comments.

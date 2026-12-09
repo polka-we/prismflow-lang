@@ -355,7 +355,7 @@ class Interp {
         return ok && this.matchPat(p.pat, v, env, n);
       }
       case 'lit': return eq(this.ev(p.expr, env), v);
-      case 'cond': { const e2 = new Env(env); e2.vars.set('$subject', { v, mut: false }); const r = this.ev(p.expr, e2); if (typeof r !== 'boolean') throw this.err('pattern condition must be bool, got ' + typeOf(r), n); return r; }
+      case 'cond': { const e2 = new Env(env); e2.vars.set('$subject', { v, mut: false }); const r = this.ev(p.expr, e2); if (typeof r !== 'boolean') throw this.err('pattern condition must be bool, got ' + typeOf(r), n); if (r && p.name) env.vars.set(p.name, { v, mut: false }); return r; }
       case 'obj':
         if (!isPlain(v)) return false;
         for (const q of p.props) { const key = this.patKey(q, env, n); if (!Object.prototype.hasOwnProperty.call(v, key)) return false; if (!this.matchPat(q.pat.k === 'dyn' ? { k: 'id', name: key } : q.pat, v[key], env, n)) return false; }
@@ -429,9 +429,9 @@ class Interp {
       cont[t.name] = op === ':=' ? val : this.compound(op, cur, val, n);
       return cont[t.name];
     }
-    const idx = this.ev(t.index, env);
+    let idx = this.ev(t.index, env);
     if (Array.isArray(cont)) {
-      if (typeof idx !== 'bigint') throw this.err('array index must be int, got ' + typeOf(idx), n);
+      if (typeof (idx = ci(idx)) !== 'bigint') throw this.err('array index must be int, got ' + typeOf(idx), n);
       const i = Number(idx) < 0 ? cont.length + Number(idx) : Number(idx);
       if (i < 0 || i >= cont.length) throw this.err('index ' + idx + ' out of range for array of length ' + cont.length, n);
       cont[i] = op === ':=' ? val : this.compound(op, cont[i], val, n);
@@ -712,6 +712,7 @@ class Interp {
     return 'the expression';
   }
   evIndex(o, i, n) {
+    i = ci(i);
     if (o instanceof Uint8Array) { if (typeof i !== 'bigint') throw this.err('index must be int, got ' + typeOf(i), n); const k = Number(i) < 0 ? o.length + Number(i) : Number(i); return k < 0 || k >= o.length ? null : BigInt(o[k]); }
     if (Array.isArray(o) || typeof o === 'string') {
       if (typeof i !== 'bigint') throw this.err('index must be int, got ' + typeOf(i) + (typeof i === 'number' ? '' : ''), n);
@@ -730,15 +731,15 @@ class Interp {
     if (!isS && !isB && !Array.isArray(o)) throw this.err('slice requires an array, string or bytes, got ' + typeOf(o), n);
     const bound = (node, dflt) => {
       if (!node) return dflt;
-      const v = this.ev(node, env);
-      if (typeof v !== 'bigint') throw this.err('slice bounds must be int, got ' + typeOf(v), n);
+      let v = this.ev(node, env);
+      if (typeof (v = ci(v)) !== 'bigint') throw this.err('slice bounds must be int, got ' + typeOf(v), n);
       return Number(v);
     };
     const L = isS ? sLen(o) : o.length;
     let step = 1;
     if (n.step) {
-      const sv = this.ev(n.step, env);
-      if (typeof sv !== 'bigint') throw this.err('slice step must be an int, got ' + typeOf(sv), n);
+      let sv = this.ev(n.step, env);
+      if (typeof (sv = ci(sv)) !== 'bigint') throw this.err('slice step must be an int, got ' + typeOf(sv), n);
       if (sv === 0n) throw this.err('slice step cannot be 0', n);
       step = sv > 1000000000n ? 1000000000 : sv < -1000000000n ? -1000000000 : Number(sv);
     }
@@ -873,6 +874,7 @@ class Interp {
   mul(a, b, n) {
     if (isNum(a) && isNum(b)) return this.arith('*', a, b, n);
     let s = null, k = null;
+    if (typeof a === 'string' || Array.isArray(a)) b = ci(b); else if (typeof b === 'string' || Array.isArray(b)) a = ci(a);
     if ((typeof a === 'string' || Array.isArray(a)) && typeof b === 'bigint') { s = a; k = Number(b); }
     else if ((typeof b === 'string' || Array.isArray(b)) && typeof a === 'bigint') { s = b; k = Number(a); }
     if (s === null) throw this.err('cannot multiply ' + typeOf(a) + ' and ' + typeOf(b), n);

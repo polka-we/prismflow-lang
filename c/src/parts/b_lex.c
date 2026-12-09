@@ -300,6 +300,32 @@ static int prev_blocks_dot(const Tok *pv) { /* перед .имя / ["имя"] �
     if (pv->t == TK_KW && (kw_is(pv, "and") || kw_is(pv, "or") || kw_is(pv, "not") || kw_is(pv, "is") || kw_is(pv, "in"))) return 1;
     return 0;
 }
+/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); имя в остальных местах */
+static int soft_starts_expr(const Tok *t) {
+    if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return 1;
+    if (t->t == TK_KW) return kw_is(t, "true") || kw_is(t, "false") || kw_is(t, "none") || kw_is(t, "not");
+    if (t->t == TK_OP) return !strcmp(t->o, "(") || !strcmp(t->o, "[") || !strcmp(t->o, "-") || !strcmp(t->o, "!");
+    return 0;
+}
+static void soft_low_pass(VM *vm, TokVec *tv) {
+    Tok *a = tv->v; int n = tv->n;
+    for (int k = 1; k + 1 < n; k++) {
+        if (a[k].t != TK_ID || !(id_is(&a[k], "sel") || id_is(&a[k], "wh"))) continue;
+        const Tok *pv = &a[k - 1];
+        int cont = pv->t == TK_NL && k >= 2;   /* продолжение цепочки с новой строки */
+        if (!(cont || pv->t == TK_ID || pv->t == TK_INT || pv->t == TK_FLT || pv->t == TK_STR || pv->t == TK_ISTR || is_close(pv))) continue;
+        if (!soft_starts_expr(&a[k + 1])) continue;
+        int first = cont || k == 1 || a[k - 2].t == TK_NL;
+        int hdr = 0, d = 0;
+        if (first) for (int q = k + 1; q < n && a[q].t != TK_NL && a[q].t != TK_EOF; q++) {
+            if (is_open(&a[q])) d++; else if (is_close(&a[q])) d--;
+            else if (d == 0 && a[q].t == TK_OP && !strcmp(a[q].o, "=")) { hdr = 1; break; }
+        }
+        if (hdr) continue;
+        int line = a[k].line, col = a[k].col;
+        a[k] = mk_id(vm, id_is(&a[k], "sel") ? "select" : "where", line); a[k].col = col;
+    }
+}
 static void where_pass(VM *vm, TokVec *tv) {
     for (int guard = 0; guard < 5000; guard++) {
         Tok *a = tv->v; int n = tv->n;
@@ -480,6 +506,7 @@ static void lex_src(VM *vm, const char *src, int n, TokVec *out, int with_layout
     TokVec raw = { 0 };
     lex(vm, src, n, &raw, 1);
     bracket_pass(vm, &raw);
+    soft_low_pass(vm, &raw);
     where_pass(vm, &raw);
     if (with_layout) { lambda_block_pass(vm, &raw); layout_pass(vm, &raw, out); }
     else *out = raw;

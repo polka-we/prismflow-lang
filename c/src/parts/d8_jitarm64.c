@@ -394,6 +394,7 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
 #if defined(__aarch64__) && !defined(PRISM_NO_JIT_NATIVE)
 #include <sys/mman.h>
 static int jit_native_compile(JKern *k) {
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     int cap = 16384; uint32_t *w = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap); if (!w) return 0;
     int n = jit_a64_gen(k, w, cap); int ok = n > 0;
     if (ok) {

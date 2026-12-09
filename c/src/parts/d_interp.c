@@ -4,7 +4,7 @@ static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
     if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
-    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen;
+    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
     return e;
 }
 static void env_release(VM *vm, Env *e) {
@@ -20,7 +20,8 @@ static Var *env_own(Env *e, Str *name) {
 static Var *env_find_o(Env *e, Str *name, int *crossed, int own) {
     int cr = 0;
     for (; e; e = e->parent) {
-        for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
+        if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7))))
+            for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
         if (e->par) cr = 1;
     }
     return NULL;
@@ -32,7 +33,7 @@ __attribute__((noinline)) static Var *env_find_slow(Env *e0, Node *n, int *cross
     for (; e; e = e->parent, h++) {
         int i = -1;
         if (h == hops && cix < e->n && e->vars[cix].name == name) i = cix;
-        else for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
+        else if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7)))) for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
         if (i >= 0) {
             if (h != hops && h < 32000 && i < 65535) __atomic_store_n(&n->cidx, ((h + 1) << 16) | i, __ATOMIC_RELAXED);
             if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1);
@@ -85,6 +86,7 @@ static Var *env_def(VM *vm, Env *e, Str *name, Value v, int mut) {
         }
         x = &e->vars[e->n++];
         name->ep++;
+        if (e->bm) { unsigned h = ENV_BMH(name); e->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); }
     }
     memset(x, 0, sizeof *x);
     x->name = name; x->v = v; x->mut = mut;
@@ -267,6 +269,7 @@ static Value add_values(VM *vm, Value a, Value b, int line) {
 static Value mul_values(VM *vm, Value a, Value b, int line) {
     if (is_num(a) && is_num(b)) return arith(vm, OP_MUL, a, b, line);
     Value s = V_none(); int64_t k = 0; int ok = 0;
+    if (a.t == T_STR || a.t == T_ARR) coerce_int(&b); else if (b.t == T_STR || b.t == T_ARR) coerce_int(&a);
     if ((a.t == T_STR || a.t == T_ARR) && b.t == T_INT) { s = a; k = b.u.i; ok = 1; }
     else if ((b.t == T_STR || b.t == T_ARR) && a.t == T_INT) { s = b; k = a.u.i; ok = 1; }
     if (!ok) rt(vm, line, "cannot multiply %s and %s", type_of(a), type_of(b));
@@ -475,6 +478,7 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
             Env *e2 = env_new(vm, env, 0); env_def(vm, e2, S(vm, "$subject"), v, 0);
             Value r = ev(vm, p->expr, e2); env_release(vm, e2);
             if (r.t != T_BOOL) rt(vm, line, "pattern condition must be bool, got %s", type_of(r));
+            if (r.u.b && p->name) env_def(vm, env, p->name, v, 0);
             return r.u.b;
         }
         case P_OBJ:
@@ -897,7 +901,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
     }
     Value idx = ev(vm, t->b, env);
     if (cont.t == T_ARR) {
-        if (idx.t != T_INT) rt(vm, line, "array index must be int, got %s", type_of(idx));
+        if ((coerce_int(&idx), idx.t != T_INT)) rt(vm, line, "array index must be int, got %s", type_of(idx));
         int64_t i = idx.u.i < 0 ? cont.u.a->n + idx.u.i : idx.u.i;
         if (i < 0 || i >= cont.u.a->n) rt(vm, line, "index %lld out of range for array of length %d", (long long)idx.u.i, cont.u.a->n);
         Value nv = op == 1 ? val : compound(vm, op, arr_at(cont.u.a, i), val, line);   /* результат += может быть Big: утекает из итерации, даже если операнд — int */
@@ -906,8 +910,9 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         return arr_at(cont.u.a, i);
     }
     if (cont.t == T_OBJ) {
-        Str *k = key_str(vm, idx); k = intern(vm, k->s, k->len);
+        Str *k = key_str(vm, idx);
         int j = obj_find(cont.u.o, k);
+        if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
         obj_set(vm, cont.u.o, k, nv);
@@ -965,13 +970,13 @@ static Value exec_block(VM *vm, Node **st, int n, Env *env) {
 /* ---------------------------------------------------------------- выражения */
 static Value ev_index(VM *vm, Value o, Value i, int line) {
     if (o.t == T_BYTES) {
-        if (i.t != T_INT) rt(vm, line, "index must be int, got %s", type_of(i));
+        if ((coerce_int(&i), i.t != T_INT)) rt(vm, line, "index must be int, got %s", type_of(i));
         int64_t k = i.u.i < 0 ? o.u.s->len + i.u.i : i.u.i;
         if (k < 0 || k >= o.u.s->len) return V_none();
         return V_int((unsigned char)o.u.s->s[k]);
     }
     if (o.t == T_ARR || o.t == T_STR) {
-        if (i.t != T_INT) rt(vm, line, "index must be int, got %s%s", type_of(i), i.t == T_FLT ? "" : "");
+        if ((coerce_int(&i), i.t != T_INT)) rt(vm, line, "index must be int, got %s%s", type_of(i), i.t == T_FLT ? "" : "");
         int L = o.t == T_STR ? str_nchars(o.u.s) : o.u.a->n;
         int64_t k = i.u.i < 0 ? L + i.u.i : i.u.i;
         if (k < 0 || k >= L) return V_none();
@@ -988,7 +993,7 @@ static Value ev_index(VM *vm, Value o, Value i, int line) {
 static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
     if (!nd) return dflt;
     Value v = ev(vm, nd, env);
-    if (v.t != T_INT) rt(vm, line, "slice bounds must be int, got %s", type_of(v));
+    if ((coerce_int(&v), v.t != T_INT)) rt(vm, line, "slice bounds must be int, got %s", type_of(v));
     if (v.u.i > 1000000000) return 1000000000;
     if (v.u.i < -1000000000) return -1000000000;
     return (int)v.u.i;
@@ -1001,7 +1006,7 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     int step = 1;
     if (n->n) {
         Value sv = ev(vm, n->list[0], env);
-        if (sv.t != T_INT) rtn(vm, n, "slice step must be an int, got %s", type_of(sv));
+        if ((coerce_int(&sv), sv.t != T_INT)) rtn(vm, n, "slice step must be an int, got %s", type_of(sv));
         if (sv.u.i == 0) rtn(vm, n, "slice step cannot be 0");
         step = sv.u.i > 1000000000 ? 1000000000 : sv.u.i < -1000000000 ? -1000000000 : (int)sv.u.i;
     }

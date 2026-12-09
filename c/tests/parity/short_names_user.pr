@@ -1,0 +1,5 @@
+xs = [1, 2, 3]
+rev a = a.len()
+cnt a = 42
+print(xs.rev(), xs.cnt(), "abc".rev())
+print(xs.reverse(), xs.count())

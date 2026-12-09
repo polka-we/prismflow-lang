@@ -1,0 +1,7 @@
+print(crange(5).to_list(), crange(3, 6).to_list(), crange(10, 1, -3).to_list(), crange(0).to_list())
+t := 0
+crange(100000)::i
+    t += i
+print(t, crange(10).sum(), crange(4).map(_ * _).to_list())
+n = 6
+print(crange(n).count(), crange(2, n + 1).to_list())

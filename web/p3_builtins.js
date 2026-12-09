@@ -68,12 +68,19 @@ Object.assign(Interp.prototype, {
       return stream;
     };
     def('range', a => {
-      const nums = a.map(x => { if (typeof x !== 'bigint') throw new PrismError('range: expected int, got ' + typeOf(x) + (typeof x === 'number' ? '' : '')); return x; });
+      const nums = a.map(x => { x = ci(x); if (typeof x !== 'bigint') throw new PrismError('range: expected int, got ' + typeOf(x) + (typeof x === 'number' ? '' : '')); return x; });
       let s = 0n, e, st = 1n;
       if (nums.length === 1) e = nums[0]; else if (nums.length === 2) { s = nums[0]; e = nums[1]; } else if (nums.length === 3) { s = nums[0]; e = nums[1]; st = nums[2]; }
       else throw new PrismError('range takes 1 to 3 arguments');
       if (st === 0n) throw new PrismError('range: step cannot be 0');
       return self.mkRange(s, e, st);
+    });
+    def('crange', a => {   /* crange(b) = 1..b, crange(a, b), crange(a, b, step) — включая конец */
+      if (a.length < 1 || a.length > 3) throw new PrismError('crange takes 1 to 3 arguments');
+      const v = a.map(x => { const y = ci(x); if (typeof y !== 'bigint') throw new PrismError('crange: expected int, got ' + typeOf(x)); return y; });
+      const lo = a.length === 1 ? 1n : v[0], hi = a.length === 1 ? v[0] : v[1], st = a.length === 3 ? v[2] : 1n;
+      if (st === 0n) throw new PrismError('crange: step cannot be 0');
+      return self.mkRange(lo, st > 0n ? hi + 1n : hi - 1n, st);
     });
     def('len', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
     def('str', a => str(a[0]));
@@ -512,7 +519,14 @@ Object.assign(Interp.prototype, {
         return httpDo('http.request', method, url, hdrStr(hv, 'http.request'), body, timeout);
       })
     }, mut: false });
-    g.vars.set('request', {
+    const reqOne = word => { if (!more()) return null; const l = self.stdin[self.stdinPos++]; return word ? l.trim() : parseIntStr(l); };
+    const reqMany = (a, word) => {
+      if (!a.length) return reqOne(word);
+      if (typeof a[0] !== 'bigint' || a[0] < 0n) throw new PrismError('request.' + (word ? 'word' : 'int') + '(n): n must be a non-negative integer');
+      const r = []; for (let i = 0n; i < a[0]; i++) { const v = reqOne(word); if (v === null) break; r.push(v); }
+      return r;
+    };
+    const reqBinding = {
       v: {
         line: nat('line', () => (more() ? self.stdin[self.stdinPos++] : null)),
         lines: nat('lines', () => new Stream(function* () { while (more()) yield self.stdin[self.stdinPos++]; }, true)),
@@ -523,9 +537,12 @@ Object.assign(Interp.prototype, {
             if (v instanceof PError) throw new PrismError('request.ints(): invalid integer "' + w + '"');
             yield v;
           }
-        }, true))
+        }, true)),
+        word: nat('word', a => reqMany(a, true)),
+        int: nat('int', a => reqMany(a, false))
       }, mut: false
-    });
+    };
+    g.vars.set('request', reqBinding); g.vars.set('req', reqBinding);
   },
 
   /* быстрый вызов лямбды с одним параметром: окружение переиспользуется, пока его не захватило замыкание */
@@ -573,6 +590,7 @@ Object.assign(Interp.prototype, {
     return nat(name, a => this.callFn(b.v, [o, ...a], false, n, [recvMut]));
   },
   getMember(o, name, n, env) {
+    if ((name === 'rev' || name === 'cnt') && (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) && !env.lookup(name)) name = name === 'rev' ? 'reverse' : 'count';   /* короткие имена; функция пользователя главнее */
     const r = this.getMember0(o, name, n, env);
     if (r instanceof Native) {
       const NEED_IT = { map: 1, filter: 1, take_while: 1, skip_while: 1, zip: 1, find: 1, any: 1, all: 1, group_by: 1, reduce: 1, contains: 1, index_of: 1 };
@@ -738,7 +756,7 @@ Object.assign(Interp.prototype, {
     const st = !!(src instanceof Stream && src.stateful);
     /* массив даёт цепочку, которая идёт поэлементно; поток остаётся потоком */
     const wrap = g => (isArr || src instanceof ArrChain ? new ArrChain(g, st) : new Stream(g, st));
-    const cnt = (k, what) => { if (typeof k !== 'bigint') throw self.err(what + '(n): n must be int, got ' + typeOf(k), n); return Number(k); };
+    const cnt = (k, what) => { k = ci(k); if (typeof k !== 'bigint') throw self.err(what + '(n): n must be int, got ' + typeOf(k), n); return Number(k); };
     switch (name) {
       case 'map': return nat(name, a => { const g = self.fn1(a[0], n); return wrap(function* () { for (const x of src) { let r; try { r = g(x); } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) return; continue; } throw e; } yield r; } }); });
       case 'filter': return nat(name, a => { const g = self.pred1(a[0], n); return wrap(function* () { for (const x of src) { let r; try { r = g(x); } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) return; continue; } throw e; } if (r) yield x; } }); });
@@ -843,7 +861,7 @@ Object.assign(Interp.prototype, {
           this.requireMutable(n.obj, env, n);
           if (!arr.length) throw this.err('.pop: array is empty', n);
           if (!a.length) return arr.pop();
-          if (typeof a[0] !== 'bigint') throw this.err('index must be int', n);
+          if (typeof (a[0] = ci(a[0])) !== 'bigint') throw this.err('index must be int', n);
           const i = Number(a[0]) < 0 ? arr.length + Number(a[0]) : Number(a[0]);
           if (i < 0 || i >= arr.length) throw this.err('index ' + a[0] + ' out of range for array of length ' + arr.length, n);
           return arr.splice(i, 1)[0];
@@ -852,7 +870,7 @@ Object.assign(Interp.prototype, {
         if (fromStream) throw this.err('.' + name + ' requires an array stored in a variable', n);
         return nat(name, a => {
           this.requireMutable(n.obj, env, n);
-          if (typeof a[0] !== 'bigint') throw this.err('index must be int', n);
+          if (typeof (a[0] = ci(a[0])) !== 'bigint') throw this.err('index must be int', n);
           const i = Number(a[0]) < 0 ? arr.length + Number(a[0]) : Number(a[0]);
           if (name === 'remove') { if (i < 0 || i >= arr.length) throw this.err('index ' + a[0] + ' out of range for array of length ' + arr.length, n); return arr.splice(i, 1)[0]; }
           if (i < 0 || i > arr.length) throw this.err('index ' + a[0] + ' out of range for array of length ' + arr.length, n);
@@ -869,6 +887,7 @@ Object.assign(Interp.prototype, {
       case 'first': return nat(name, () => (s.length ? sAt(s, 0) : null));
       case 'last': return nat(name, () => (s.length ? sAt(s, sLen(s) - 1) : null));
       case 'skip': case 'take': return nat(name, a => {
+        a[0] = ci(a[0]);
         if (typeof a[0] !== 'bigint' || a[0] < 0n) throw this.err(name + '(n): n must be int >= 0', n);
         const k = Number(a[0]);
         return name === 'skip' ? sSlice(s, k) : sSlice(s, 0, k);
@@ -876,7 +895,7 @@ Object.assign(Interp.prototype, {
       case 'remove': case 'insert': return nat(name, a => {   /* строки неизменяемы: новая строка */
         const ins = name === 'insert', cs = Array.from(s), L = cs.length;
         if (a.length !== (ins ? 2 : 1)) throw this.err('.' + name + ' takes ' + (ins ? '2 arguments (index, text)' : '1 argument (index)'), n);
-        if (typeof a[0] !== 'bigint') throw this.err('index must be int', n);
+        if (typeof (a[0] = ci(a[0])) !== 'bigint') throw this.err('index must be int', n);
         const i = Number(a[0]) < 0 ? L + Number(a[0]) : Number(a[0]);
         if (i < 0 || i > L || (!ins && i >= L)) throw this.err('index ' + a[0] + ' out of range for string of length ' + L, n);
         if (ins) cs.splice(i, 0, str(a[1])); else cs.splice(i, 1);
@@ -897,8 +916,9 @@ Object.assign(Interp.prototype, {
       case 'sort': return nat(name, a => Array.from(s).sort(this.cmpFor(a[0], n)).join(''));   // новая строка; sort(ключ) — по ключу
       case 'matches_re': case 'contains_re': case 'find_re': case 'find_all_re': case 'replace_re': case 'split_re': return nat(name, a => this.rxMethod(s, name, a, n));
       case 'reverse': return nat(name, () => Array.from(s).reverse().join(''));
-      case 'repeat': return nat(name, a => { if (typeof a[0] !== 'bigint' || a[0] < 0n) throw this.err('repeat(n): n must be int >= 0', n); if (Number(a[0]) * s.length > 50000000) throw this.err('string too large', n); return s.repeat(Number(a[0])); });
+      case 'repeat': return nat(name, a => { a[0] = ci(a[0]); if (typeof a[0] !== 'bigint' || a[0] < 0n) throw this.err('repeat(n): n must be int >= 0', n); if (Number(a[0]) * s.length > 50000000) throw this.err('string too large', n); return s.repeat(Number(a[0])); });
       case 'pad_left': case 'pad_right': return nat(name, a => {
+        a[0] = ci(a[0]);
         if (typeof a[0] !== 'bigint') throw this.err(name + '(n, c): n must be int', n);
         const c = a.length > 1 ? a[1] : ' ';
         if (typeof c !== 'string' || sLen(c) !== 1) throw this.err(name + '(n, c): c must be a one-character string', n);
@@ -912,6 +932,7 @@ Object.assign(Interp.prototype, {
       case 'is_alpha': return nat(name, () => /^[A-Za-z]+$/.test(s));
       case 'capitalize': return nat(name, () => { const cs = Array.from(s); return cs.length ? cs[0].toUpperCase() + cs.slice(1).join('').toLowerCase() : s; });
       case 'center': return nat(name, a => {
+        a[0] = ci(a[0]);
         if (typeof a[0] !== 'bigint') throw this.err('center(n, c): n must be int', n);
         const c = a.length > 1 ? a[1] : ' ';
         if (typeof c !== 'string' || sLen(c) !== 1) throw this.err('center(n, c): c must be a one-character string', n);

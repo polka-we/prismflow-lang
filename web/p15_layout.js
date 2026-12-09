@@ -69,6 +69,28 @@ function bracketPass(src) {
   return out.filter(t => !t.del);
 }
 
+/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); в остальных местах это обычное имя */
+function softLowPass(src) {
+  const a = src.slice();
+  const startsExpr = t => t && (t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
+  for (let k = 1; k + 1 < a.length; k++) {
+    const t = a[k];
+    if (t.t !== 'id' || (t.v !== 'sel' && t.v !== 'wh')) continue;
+    const pv = a[k - 1];
+    const cont = pv.t === 'nl' && k >= 2;
+    if (!(cont || endsExpr(pv))) continue;
+    if (!startsExpr(a[k + 1])) continue;
+    const first = cont || k === 1 || a[k - 2].t === 'nl';
+    let hdr = false;
+    if (first) for (let q = k + 1, d = 0; q < a.length && a[q].t !== 'nl' && a[q].t !== 'eof'; q++) {
+      if (a[q].t === 'op' && OPEN.includes(a[q].v)) d++; else if (a[q].t === 'op' && CLOSE.includes(a[q].v)) d--;
+      else if (d === 0 && a[q].t === 'op' && a[q].v === '=') { hdr = true; break; }
+    }
+    if (hdr) continue;
+    a[k] = Object.assign({}, t, { v: t.v === 'sel' ? 'select' : 'where' });
+  }
+  return a;
+}
 /* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
 function wherePass(src) {
   const a = src.slice();
@@ -204,7 +226,7 @@ function lambdaBlockPass(src) {
 }
 
 function toV1(toks, opts) {
-  let t = wherePass(bracketPass(toks));
+  let t = wherePass(softLowPass(bracketPass(toks)));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }

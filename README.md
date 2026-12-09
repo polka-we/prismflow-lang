@@ -140,6 +140,9 @@ prismflow --doc program.pr                    # Markdown from /// comments
 ```
 See the tutorial section "Running safely, debugging, data formats".
 
+### Short forms
+`req` = `request`, `sel`/`wh` = `select`/`where`, `.rev()`/`.cnt()`, `request.word()`/`request.int()`, `crange(n)` = `range(1, n + 1)`, `f n < 0 = ...`; whole floats and `bool` work as indexes (`list[4 / 2]`). Long names keep working. See "Short forms" in the tutorial.
+
 ## Repository layout
 
 | Path | Contents |

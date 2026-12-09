@@ -59,7 +59,9 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
-struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; Var inl[6]; };
+struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
+#define ENV_BMBITS 4096
+#define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;
 
@@ -260,6 +262,11 @@ static Str *sb_str(SB *sb) { return mkstr(sb->vm, sb->b ? sb->b : "", sb->n); }
 static inline Value V_none(void) { Value v = { T_NONE, { 0 } }; return v; }
 static inline Value V_bool(int b) { Value v = { T_BOOL, { 0 } }; v.u.b = b ? 1 : 0; return v; }
 static inline Value V_int(int64_t i) { Value v = { T_INT, { 0 } }; v.u.i = i; return v; }
+/* места, где ждут int: bool (0/1) и целое float (4/2 → 2) принимаются как int; дробное остаётся ошибкой */
+static inline void coerce_int(Value *v) {
+    if (v->t == T_BOOL) { int64_t k = v->u.b ? 1 : 0; *v = V_int(k); }
+    else if (v->t == T_FLT) { double f = v->u.f; if (f == f && f >= -9.0e18 && f <= 9.0e18 && f == (double)(int64_t)f) *v = V_int((int64_t)f); }
+}
 static inline Value V_flt(double f) { Value v = { T_FLT, { 0 } }; v.u.f = f; return v; }
 static inline Value V_str(Str *s) { Value v = { T_STR, { 0 } }; v.u.s = s; return v; }
 static inline Value V_arr(Arr *a) { Value v = { T_ARR, { 0 } }; v.u.a = a; return v; }

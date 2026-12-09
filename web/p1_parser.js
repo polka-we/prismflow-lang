@@ -369,6 +369,17 @@ class Parser {
         else break;
       }
       const a = this.peek(k);
+      if (a.t === 'op' && IMPLICIT_OPS.has(a.v) && this.peek(k - 1).t === 'id') {   /* имя n<0 = … — параметр с условием */
+        let d = 0;
+        for (let q = k; ; q++) {
+          const x = this.peek(q);
+          if (x.t === 'nl' || x.t === 'eof') return null;
+          if (x.t !== 'op') continue;
+          if (x.v === '(' || x.v === '[' || (x.v === '{' && !(d === 0 && x.gen))) d++;
+          else if (x.v === ')' || x.v === ']' || x.v === '}') d--;
+          else if (d === 0 && (x.v === '=' || (x.v === '{' && x.gen))) return 'bare';
+        }
+      }
       return a.t === 'op' && (a.v === '=' || a.v === '{') ? 'bare' : null;
     }
     return null;
@@ -380,6 +391,10 @@ class Parser {
       if (nx.t === 'id') { this.next(); this.next(); return { k: 'typed', type: t.v, pat: { k: 'id', name: nx.v } }; }
       if (nx.t === 'op' && (nx.v === '{' || nx.v === '[')) { this.next(); return { k: 'typed', type: t.v, pat: this.parsePat(true) }; }
     }
+    if (t.t === 'id' && !inParens && this.peek(1).t === 'op' && IMPLICIT_OPS.has(this.peek(1).v)) {   /* n<0: имя с условием */
+      this.next(); const s = this.noArrow; this.noArrow = true;
+      try { return { k: 'cond', name: t.v, expr: this.parseBinaryFrom({ type: 'Ident', name: '$subject', line: t.line }, 0) }; } finally { this.noArrow = s; }
+    }
     if (t.t === 'id') { this.next(); return { k: 'id', name: t.v }; }
     if (t.t === 'num') { this.next(); return { k: 'lit', expr: { type: 'Num', v: t.v, txt: t.txt, dec: t.dec, line: t.line } }; }
     if (t.t === 'str') { this.next(); return { k: 'lit', expr: { type: 'Str', v: t.v, line: t.line } }; }
@@ -387,7 +402,7 @@ class Parser {
     if (t.t === 'kw' && t.v === 'none') { this.next(); return { k: 'lit', expr: { type: 'None', line: t.line } }; }
     if (t.t === 'op' && t.v === '-' && this.peek(1).t === 'num') { this.next(); const x = this.next(); return { k: 'lit', expr: { type: 'Num', v: x.v instanceof Dec ? decNeg(x.v) : -x.v, txt: x.txt === undefined ? undefined : '-' + x.txt, dec: x.dec, line: t.line } }; }
     if (t.t === 'op' && (t.v === '{' || t.v === '[')) return this.parsePat(true);
-    if (t.t === 'op' && IMPLICIT_OPS.has(t.v)) { const s = this.noArrow; this.noArrow = true; try { return { k: 'cond', expr: this.parseBinaryFrom({ type: 'Ident', name: '$subject', line: t.line }, 0) }; } finally { this.noArrow = s; } }
+    if (t.t === 'op' && IMPLICIT_OPS.has(t.v)) { const s = this.noArrow; this.noArrow = true; try { return { k: 'cond', anon: true, expr: this.parseBinaryFrom({ type: 'Ident', name: '$subject', line: t.line }, 0) }; } finally { this.noArrow = s; } }
     this.fail('function header: expected parameter name, literal or pattern, got ' + this.desc(t));
   }
   parseHead(mode) {
@@ -406,6 +421,14 @@ class Parser {
       this.expectOp(')');
     } else while (!this.isOp('=') && !this.isOp('{')) params.push(this.headParam(false));
     return this.headTail(t.v, t.line, params, mode);
+  }
+  /* crange(b) -> range(1, b + 1), crange(a, b) -> range(a, b + 1); если программа сама объявляет crange — вызовы не трогаем */
+  crangeSugar(c) {
+    if (this.crUser === undefined) this.crUser = this.toks.some((t, i) => t.t === 'id' && t.v === 'crange' && (i === 0 || this.toks[i - 1].t === 'nl'));
+    if (this.crUser) return c;
+    const line = c.line, hi = c.args[c.args.length - 1];
+    const lo = c.args.length === 2 ? c.args[0] : { type: 'Num', v: 1n, line };
+    return { type: 'Call', callee: { type: 'Ident', name: 'range', line }, args: [lo, { type: 'Bin', op: '+', left: hi, right: { type: 'Num', v: 1n, line }, line }], line, col: c.col };
   }
   patName(p) { return p.k === 'id' ? p.name : (p.k === 'typed' && p.pat && p.pat.k === 'id') ? p.pat.name : null; }
   applyDefaults(clause, name, line, defs) {   /* f(a, b: 2): служебные клаузы для вызова с меньшим числом аргументов */
@@ -437,6 +460,10 @@ class Parser {
       this.next(); this.skipNl();
       const col = []; col.kind = "d"; this.slots.push(col);
       try { body = this.withArrows(() => this.parseExpr()); } finally { this.slots.pop(); }
+      if (col.length === 1 && col[0] === '_1') {   /* f <0 = _ : дырка — значение аргумента с условием */
+        const an = params.filter(p => p.k === 'cond' && p.anon);
+        if (an.length === 1) { an[0].name = '_1'; col.length = 0; }
+      }
       if (col.length) body = this.mkLambda(col, body, false, body.line);
       isBlock = false;
     }
@@ -628,7 +655,8 @@ class Parser {
           });
           this.expectOp(')');
           { const cc = (e.col != null && e.col >= 0 && e.line === t.line) ? e.col : t.col;
-            e = names.length ? { type: 'NCall', callee: e, args, names: Array.from(names, x => x || null), line: t.line, col: cc } : { type: 'Call', callee: e, args, line: t.line, col: cc }; }
+            e = names.length ? { type: 'NCall', callee: e, args, names: Array.from(names, x => x || null), line: t.line, col: cc } : { type: 'Call', callee: e, args, line: t.line, col: cc };
+            if (!names.length && e.callee.type === 'Ident' && e.callee.name === 'crange' && (args.length === 1 || args.length === 2) && !args.some(x => x && x.type === 'Spread')) e = this.crangeSugar(e); }
           continue;
         }
         if (t.v === ':' && t.adj) {
