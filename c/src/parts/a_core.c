@@ -59,9 +59,7 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
-struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
-#define ENV_BMBITS 4096
-#define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
+struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; Var inl[6]; };
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;
 

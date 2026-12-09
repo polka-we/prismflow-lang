@@ -27,11 +27,11 @@ PrismVM *prism_new(void) {
     vm->s_empty = mkstr(vm, "", 0);
     vm->globals = env_new(vm, NULL, 0);
     setup_globals(vm);
-    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); { Env *g = vm->globals; g->bm = (unsigned char *)calloc(ENV_BMBITS / 8, 1); for (int i = 0; g->bm && i < g->n; i++) { unsigned h = ENV_BMH(g->vars[i].name); g->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); } } }   /* библиотека на Prismflow */
+    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); }   /* библиотека на Prismflow */
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;

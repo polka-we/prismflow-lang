@@ -60,9 +60,7 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
-struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
-#define ENV_BMBITS 4096
-#define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
+struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; Var inl[6]; };
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;
 
@@ -3376,7 +3374,7 @@ static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
     if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
-    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
+    e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen;
     return e;
 }
 static void env_release(VM *vm, Env *e) {
@@ -3392,8 +3390,7 @@ static Var *env_own(Env *e, Str *name) {
 static Var *env_find_o(Env *e, Str *name, int *crossed, int own) {
     int cr = 0;
     for (; e; e = e->parent) {
-        if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7))))
-            for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
+        for (int i = e->n - 1; i >= 0; i--) if (e->vars[i].name == name) { if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1); return &e->vars[i]; }
         if (e->par) cr = 1;
     }
     return NULL;
@@ -3405,7 +3402,7 @@ __attribute__((noinline)) static Var *env_find_slow(Env *e0, Node *n, int *cross
     for (; e; e = e->parent, h++) {
         int i = -1;
         if (h == hops && cix < e->n && e->vars[cix].name == name) i = cix;
-        else if (!e->bm || (e->bm[ENV_BMH(name) >> 3] & (1u << (ENV_BMH(name) & 7)))) for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
+        else for (int k = e->n - 1; k >= 0; k--) if (e->vars[k].name == name) { i = k; break; }
         if (i >= 0) {
             if (h != hops && h < 32000 && i < 65535) __atomic_store_n(&n->cidx, ((h + 1) << 16) | i, __ATOMIC_RELAXED);
             if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1);
@@ -3458,7 +3455,6 @@ static Var *env_def(VM *vm, Env *e, Str *name, Value v, int mut) {
         }
         x = &e->vars[e->n++];
         name->ep++;
-        if (e->bm) { unsigned h = ENV_BMH(name); e->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); }
     }
     memset(x, 0, sizeof *x);
     x->name = name; x->v = v; x->mut = mut;
@@ -4280,9 +4276,8 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         return arr_at(cont.u.a, i);
     }
     if (cont.t == T_OBJ) {
-        Str *k = key_str(vm, idx);
+        Str *k = key_str(vm, idx); k = intern(vm, k->s, k->len);
         int j = obj_find(cont.u.o, k);
-        if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
         obj_set(vm, cont.u.o, k, nv);
@@ -5159,7 +5154,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
    ------------------------------------------------------------------------------------------------ */
 enum { JT_I = 1, JT_F = 2, JT_B = 3, JT_C = 4 };   /* JT_C — код символа строки: только сравнение с литералом-символом */
 enum { JO_CI, JO_CF, JO_MOV, JO_ADDI, JO_SUBI, JO_MULI, JO_MODI, JO_NEGI, JO_ADDF, JO_SUBF, JO_MULF, JO_DIVF, JO_NEGF,
-       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH, JO_STREQ };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
+       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
 #define JAK_STR 5   /* вид «массива» для строки только из ASCII: байты, элемент — код символа (JT_C) */
 enum { JC_EQ, JC_NE, JC_LT, JC_GT, JC_LE, JC_GE };
 #define JIT_MAXSL 400
@@ -5201,7 +5196,6 @@ typedef struct JCtx {
 } JCtx;
 
 /* ---------------------------------------------------------------- компилятор */
-/* ty==12: const-псевдоним строки массива строк (w = words[i]); slot = индекс «массива» с указателем и длиной строки */
 typedef struct JScope { Str *name; int slot, ty, mut; Str *an; Env *ae; int asrc; } JScope;   /* ty==10: параметр — массив вызывающего (slot = индекс в k->fv; an/ae/asrc — исходное имя, окружение и источник для проверки записи) */
 typedef struct JC {
     VM *vm; Env *fenv; JKern *k; Str *pname;
@@ -5379,20 +5373,6 @@ static int jc_row(JC *c, Node *inner, int wr, int *rowk) {
     if (c->nrc < 8) { c->rc[c->nrc].out = k->fv[f].aidx; c->rc[c->nrc].idx = ix; c->rc[c->nrc].row = ra; c->nrc++; }
     return ra;
 }
-/* e — «строка» массива ASCII-строк: псевдоним (ty 12) или words[i] */
-static int jc_is_strrow(JC *c, Node *e) {
-    if (e->type == N_IDENT) { JScope *l = jc_local(c, e->name); return l && l->ty == 12; }
-    if (e->type != N_INDEX || e->a->type != N_IDENT) return 0;
-    Str *nm = e->a->name; JScope *l = jc_local(c, nm);
-    if (l) return l->ty == 10 && c->k->fv[l->slot].rowk == JAK_STR;
-    if (nm == c->pname) return 0;
-    int f = jc_free2(c, nm, NULL, 0); if (f < 0 || !c->ok) return 0;
-    return c->k->fv[f].isarr && c->k->fv[f].rowk == JAK_STR;
-}
-static int jc_strrow_get(JC *c, Node *e) {
-    if (e->type == N_IDENT) return jc_local(c, e->name)->slot;
-    int rk; return jc_row(c, e, 0, &rk);
-}
 static int jc_expr(JC *c, Node *n) {
     if (!c->ok) return 0;
     switch (n->type) {
@@ -5415,7 +5395,7 @@ static int jc_expr(JC *c, Node *n) {
             return c->k->fv[f].slot;
         }
         case N_IDENT: {
-            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
+            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } return l->slot; }
             if (n->name == c->pname) return 0;
             int f = jc_free(c, n->name, 0);
             if (f < 0) { if (c->ok) jc_fail(c, "undefined name"); return 0; }
@@ -5453,14 +5433,6 @@ static int jc_expr(JC *c, Node *n) {
                 jc_emit(c, JO_MOV, d, b, 0, 0, 0, 0, 0);
                 jc_lbl(c, l); return d;
             }
-            if ((n->op == OP_EQ || n->op == OP_NE) && ((n->b->type == N_STR && jc_is_strrow(c, n->a)) || (n->a->type == N_STR && jc_is_strrow(c, n->b)))) {
-                Node *lit = n->b->type == N_STR ? n->b : n->a, *se = lit == n->b ? n->a : n->b;
-                if (lit->v.t != T_STR) { jc_fail(c, "string literal"); return 0; }
-                int row = jc_strrow_get(c, se); if (!c->ok || row < 0) return 0;
-                int d = jc_slot(c, JT_B); jc_emit(c, JO_STREQ, d, row, 0, (int64_t)(intptr_t)lit->v.u.s, 0, 0, 0);
-                if (n->op == OP_EQ) return d;
-                int e2 = jc_slot(c, JT_B); jc_emit(c, JO_NOT, e2, d, 0, 0, 0, 0, 0); return e2;
-            }
             if (n->op > OP_GE) { jc_fail(c, "unsupported operator"); return 0; }
             if (n->b->type == N_INT && n->b->v.t == T_INT && n->op != OP_DIV) {
                 int a = jc_expr(c, n->a); if (!c->ok) return 0;
@@ -5474,12 +5446,6 @@ static int jc_expr(JC *c, Node *n) {
             int aidx, ty, ak;
             if (n->a->type == N_IDENT) {
                 JScope *l = jc_local(c, n->a->name);
-                if (l && l->ty == 12) {
-                    int ix = jc_expr(c, n->b); if (!c->ok) return 0;
-                    if (c->sty[ix] != JT_I) { jc_fail(c, "index must be int"); return 0; }
-                    int d = jc_slot(c, JT_C); c->isasc[d] = 1;
-                    jc_emit(c, JO_LDEL, d, l->slot, ix, 0, 0, 0, JAK_STR); return d;
-                }
                 if (l && l->ty == 9) {
                     Node *ib = n->b; int len = 0; while (len < 4 && c->carr[l->slot][len] >= 0) len++;
                     if (ib->type != N_INT || ib->v.t != T_INT || ib->v.u.i < 0 || ib->v.u.i >= len) { jc_fail(c, "index of a constant row"); return 0; }
@@ -5522,14 +5488,6 @@ static void jc_assign(JC *c, Node *s) {
         Str *name = t->name;
         if (name == c->pname) { jc_fail(c, "assigning the loop variable"); return; }
         JScope *l = jc_local(c, name);
-        if (op == 0 && !l && s->b->type == N_INDEX && jc_is_strrow(c, s->b)) {
-            { int cr = 0; if (env_find_o(c->fenv, name, &cr, c->vm->own)) { jc_fail(c, "constant shadows an outer name"); return; } }
-            jc_absent(c, name);
-            if (c->nsc >= 64) { jc_fail(c, "too many locals"); return; }
-            int row = jc_strrow_get(c, s->b); if (!c->ok || row < 0) return;
-            c->sc[c->nsc].name = name; c->sc[c->nsc].slot = row; c->sc[c->nsc].ty = 12; c->sc[c->nsc].mut = 0; c->nsc++;
-            return;
-        }
         int v = jc_expr(c, s->b); if (!c->ok) return;
         if (c->sty[v] == JT_C) { jc_fail(c, "a character cannot be stored in a variable"); return; }
         if (op == 0) {
@@ -5772,8 +5730,7 @@ static int jc_native(JC *c, Node *n, int nat) {
     if (isln && n->n == 1) {
         int guard = jc_guard(c, n->a->name, NULL, nat); (void)guard; if (!c->ok) return 0;
         Node *an = n->list[0]; int aidx;
-        if (an->type == N_IDENT && jc_local(c, an->name) && jc_local(c, an->name)->ty == 12) aidx = jc_local(c, an->name)->slot;
-        else if (an->type == N_INDEX) { int rk; aidx = jc_row(c, an, 0, &rk); if (aidx < 0) return 0; }
+        if (an->type == N_INDEX) { int rk; aidx = jc_row(c, an, 0, &rk); if (aidx < 0) return 0; }
         else { int f = jc_arr_of(c, an, 0, 0); if (f < 0) return 0; aidx = c->k->fv[f].aidx; }
         int d = jc_slot(c, JT_I); jc_emit(c, JO_LEN, d, aidx, 0, 0, 0, 0, 0); return d;
     }
@@ -6100,7 +6057,6 @@ static int jit_count_uses(const JKern *k, int *uses) {   /* обращения �
             case JO_PUSH: uses[j->d]++; break;
             case JO_ROW: uses[j->a]++; break;
             case JO_LEN: uses[j->d]++; break;
-            case JO_STREQ: uses[j->d]++; break;
             case JO_MATH: uses[j->d]++; uses[j->a]++; uses[j->b]++; break;
             case JO_NOP: case JO_JMP: case JO_LBL: case JO_CONT: case JO_STOP: break;
             default: return 0;
@@ -6428,7 +6384,6 @@ static inline int jit_exec_op(JKern *k, JCtx *x, int64_t *s, const JI *j, int *p
                     if (vp->t != T_STR) return 1;
                     s[j->d] = (int64_t)(intptr_t)vp->u.s; break; }
                 case JO_LEN: s[j->d] = x->an[j->a]; break;
-                case JO_STREQ: { const Str *ls = (const Str *)(intptr_t)j->imm; s[j->d] = x->an[j->a] == (int64_t)ls->len && (ls->len == 0 || memcmp(x->araw[j->a], ls->s, (size_t)ls->len) == 0); break; }
                 case JO_F2I: { double v = jd(s[j->a]); if (!(v > -9.2e18 && v < 9.2e18)) return 1; s[j->d] = (int64_t)v; break; }
                 case JO_ROW: {
                     int64_t ix = s[j->a];
@@ -6809,7 +6764,6 @@ static void g_row(XG *g, JI *j) {   /* строка массива массив�
     X_LOAD32(b, RCX, RAX, (int)offsetof(Arr, n)); X_STORE64(b, RBP, OFF_AN(j->d), RCX);
 }
 static int jit_native_compile(JKern *k) {
-    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     XG *g = (XG *)calloc(1, sizeof(XG)); if (!g) return 0;
     g->k = k; g->b.cap = 65536; g->b.p = (uint8_t *)malloc(g->b.cap); if (!g->b.p) { free(g); return 0; }
     /* --- распределение регистров по числу обращений --- */
@@ -7547,7 +7501,6 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
 #if defined(__aarch64__) && !defined(PRISM_NO_JIT_NATIVE)
 #include <sys/mman.h>
 static int jit_native_compile(JKern *k) {
-    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     int cap = 16384; uint32_t *w = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap); if (!w) return 0;
     int n = jit_a64_gen(k, w, cap); int ok = n > 0;
     if (ok) {
@@ -12979,11 +12932,11 @@ PrismVM *prism_new(void) {
     vm->s_empty = mkstr(vm, "", 0);
     vm->globals = env_new(vm, NULL, 0);
     setup_globals(vm);
-    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); { Env *g = vm->globals; g->bm = (unsigned char *)calloc(ENV_BMBITS / 8, 1); for (int i = 0; g->bm && i < g->n; i++) { unsigned h = ENV_BMH(g->vars[i].name); g->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); } } }   /* библиотека на Prismflow */
+    { int pn = 0; Node **pg = parse_program(vm, PRELUDE_SRC, (int)sizeof(PRELUDE_SRC) - 1, &pn); exec_block(vm, pg, pn, vm->globals); vm->ctl = 0; hk_snapshot_prelude(vm); }   /* библиотека на Prismflow */
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;

@@ -119,7 +119,6 @@ static void g_row(XG *g, JI *j) {   /* строка массива массив�
     X_LOAD32(b, RCX, RAX, (int)offsetof(Arr, n)); X_STORE64(b, RBP, OFF_AN(j->d), RCX);
 }
 static int jit_native_compile(JKern *k) {
-    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_STREQ) return 0;   /* сравнение строк — только в переносимом исполнителе */
     XG *g = (XG *)calloc(1, sizeof(XG)); if (!g) return 0;
     g->k = k; g->b.cap = 65536; g->b.p = (uint8_t *)malloc(g->b.cap); if (!g->b.p) { free(g); return 0; }
     /* --- распределение регистров по числу обращений --- */
