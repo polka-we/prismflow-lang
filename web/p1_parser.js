@@ -25,6 +25,7 @@ function suggestName(name, cands) {
   }
   return best;
 }
+class TrySig { constructor(v) { this.v = v; } }
 class RetSig { constructor(v) { this.v = v; } }   /* return из ветки is/else: выход из ближайшей функции */
 class NeedInput extends Error { constructor() { super('input required'); } }
 class PError { constructor(message, ex) { this.message = message; this.ex = ex || null; } }   /* ex: поля ошибки (kind, line, status, body, ...) */
@@ -445,7 +446,12 @@ class Parser {
     }
     return out;
   }
+  tryWrap(before, body, isBlock) {
+    if ((this.ntry || 0) === before) return { body, isBlock };
+    return { body: { type: 'TryScope', arg: isBlock ? { type: 'Block', body, line: 0 } : body, line: 0 }, isBlock: false };
+  }
   headTail(name, line, params, mode) {
+    const tryb = this.ntry || 0;
     const t = { v: name, line };
     const hd = this.hdefs; this.hdefs = null;
     let body, isBlock;
@@ -467,6 +473,7 @@ class Parser {
       if (col.length) body = this.mkLambda(col, body, false, body.line);
       isBlock = false;
     }
+    ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     const cl0 = { params, body, isBlock };
     return { type: 'FnDecl', name: t.v, head: true, clauses: hd ? this.applyDefaults(cl0, t.v, t.line, hd) : [cl0], line: t.line };
   }
@@ -690,6 +697,9 @@ class Parser {
           this.expectOp(']');
           e = r.slice ? { type: 'Slice', obj: e, start: r.a, end: r.b, step: r.step, line: t.line, col: t.col } : { type: 'Index', obj: e, index: r.a, line: t.line, col: t.col };
           continue;
+        }
+        if (t.v === '?') {
+          this.next(); this.ntry = (this.ntry || 0) + 1; e = { type: 'Try', arg: e, line: t.line, col: t.col }; continue;
         }
         if (t.v === '.') {
           this.next(); this.skipNl(); const name = this.expectId();
@@ -921,9 +931,11 @@ class Parser {
   parseLambdaHere() {
     const t = this.peek();
     const params = this.parseLambdaHead();
+    const tryb = this.ntry || 0;
     let body, isBlock = false;
     if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
     else body = this.withArrows(() => this.parseExpr());
+    ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     return { type: 'Lambda', params, body, isBlock, line: t.line };
   }
   parseParamList(close) {

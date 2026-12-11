@@ -301,7 +301,9 @@ static int prev_blocks_dot(const Tok *pv) { /* перед .имя / ["имя"] �
     return 0;
 }
 /* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); имя в остальных местах */
+static int hole_binop(const Tok *t);
 static int soft_starts_expr(const Tok *t) {
+    if (hole_binop(t) || (t->t == TK_OP && !strcmp(t->o, "."))) return 1;
     if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return 1;
     if (t->t == TK_KW) return kw_is(t, "true") || kw_is(t, "false") || kw_is(t, "none") || kw_is(t, "not");
     if (t->t == TK_OP) return !strcmp(t->o, "(") || !strcmp(t->o, "[") || !strcmp(t->o, "-") || !strcmp(t->o, "!");
@@ -325,6 +327,30 @@ static void soft_low_pass(VM *vm, TokVec *tv) {
         int line = a[k].line, col = a[k].col;
         a[k] = mk_id(vm, id_is(&a[k], "sel") ? "select" : "where", line); a[k].col = col;
     }
+}
+/* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
+static int hole_binop(const Tok *t) {
+    static const char *B[] = { "<", "<=", ">", ">=", "==", "!=", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", "??", NULL };
+    if (t->t == TK_OP) { for (int i = 0; B[i]; i++) if (!strcmp(t->o, B[i])) return 1; return 0; }
+    return t->t == TK_KW && (kw_is(t, "and") || kw_is(t, "or") || kw_is(t, "in"));
+}
+static void hole_pass(VM *vm, TokVec *tv) {
+    int cnt = 0;
+    for (int k = 1; k + 1 < tv->n; k++) {
+        const Tok *pv = &tv->v[k - 1], *x = &tv->v[k];
+        if (!(op_is(pv, "(") || op_is(pv, ","))) continue;
+        if (hole_binop(x) || (op_is(x, ".") && tv->v[k + 1].t == TK_ID)) cnt++;
+    }
+    if (!cnt) return;
+    Tok *nv = (Tok *)amalloc(vm, sizeof(Tok) * (size_t)(tv->n + cnt + 1)); int m = 0;
+    for (int k = 0; k < tv->n; k++) {
+        if (k >= 1 && k + 1 < tv->n && (op_is(&tv->v[k - 1], "(") || op_is(&tv->v[k - 1], ",")) &&
+            (hole_binop(&tv->v[k]) || (op_is(&tv->v[k], ".") && tv->v[k + 1].t == TK_ID))) {
+            Tok h = mk_id(vm, "_", tv->v[k].line); h.col = tv->v[k].col; nv[m++] = h;
+        }
+        nv[m++] = tv->v[k];
+    }
+    tv->v = nv; tv->n = m;
 }
 static void where_pass(VM *vm, TokVec *tv) {
     for (int guard = 0; guard < 5000; guard++) {
@@ -508,6 +534,7 @@ static void lex_src(VM *vm, const char *src, int n, TokVec *out, int with_layout
     bracket_pass(vm, &raw);
     soft_low_pass(vm, &raw);
     where_pass(vm, &raw);
+    hole_pass(vm, &raw);
     if (with_layout) { lambda_block_pass(vm, &raw); layout_pass(vm, &raw, out); }
     else *out = raw;
 }

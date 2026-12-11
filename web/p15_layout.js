@@ -72,7 +72,7 @@ function bracketPass(src) {
 /* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); в остальных местах это обычное имя */
 function softLowPass(src) {
   const a = src.slice();
-  const startsExpr = t => t && (t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
+  const startsExpr = t => t && (((t.t === 'op' || t.t === 'kw') && HOLE_BIN.has(t.v)) || (t.t === 'op' && t.v === '.') || t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
   for (let k = 1; k + 1 < a.length; k++) {
     const t = a[k];
     if (t.t !== 'id' || (t.v !== 'sel' && t.v !== 'wh')) continue;
@@ -90,6 +90,18 @@ function softLowPass(src) {
     a[k] = Object.assign({}, t, { v: t.v === 'sel' ? 'select' : 'where' });
   }
   return a;
+}
+/* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
+const HOLE_BIN = new Set(['<', '<=', '>', '>=', '==', '!=', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '??', 'and', 'or', 'in']);
+function holePass(src) {
+  const out = [];
+  for (let k = 0; k < src.length; k++) {
+    const x = src[k], pv = out[out.length - 1];
+    if (pv && pv.t === 'op' && (pv.v === '(' || pv.v === ',') && k + 1 < src.length &&
+        (((x.t === 'op' || x.t === 'kw') && HOLE_BIN.has(x.v)) || (x.t === 'op' && x.v === '.' && src[k + 1].t === 'id'))) out.push(Object.assign({}, x, { t: 'id', v: '_' }));
+    out.push(x);
+  }
+  return out;
 }
 /* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
 function wherePass(src) {
@@ -226,7 +238,7 @@ function lambdaBlockPass(src) {
 }
 
 function toV1(toks, opts) {
-  let t = wherePass(softLowPass(bracketPass(toks)));
+  let t = holePass(wherePass(softLowPass(bracketPass(toks))));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }

@@ -1371,6 +1371,8 @@ Every short form below is an addition: the long names keep working.
 | `.count(...)` | `.cnt(...)` | arrays, strings, streams |
 
 `request.int(n)` and `request.word(n)` read `n` lines and return an array.
+Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enumerate`, `.reduce`. `.filter`, `.take_while` and `.skip_while` return a string (`"a1b2".filter(is_digit)` is `"12"`), the others return a list.
+
 A user function named `rev` or `cnt` takes precedence over the short method names, and a program that declares its own `crange` keeps it.
 
 Values that mean an integer are accepted where an int is expected (indexes, slices, `range`, `take`, `skip`, `repeat`, `pad_left`, `"ab" * k`):
@@ -1511,4 +1513,18 @@ request.ints().take(2 * (n - 1)).chunk(2).to_list() :: e ->
 kids = p -> adj[p[0]] where _ != p[1] select [_, p[0]]
 print([[1, 0]].expand(kids).map(_[0]).to_list())       // [1, 2, 4, 3, 5]
 print([[1, 0]].expand_bfs(kids).map(_[0]).to_list())   // [1, 2, 3, 4, 5]
+```
+
+### Convenience (0.16)
+
+```
+a.find(>2)            // = a.find(_ > 2)
+a sel *2              // = a.select(_ * 2)
+o.items().map((k, v) -> k + "=" + v)
+o.map_values(_ * 2).filter_values(>1)
+words.max(len)        // element with the longest length
+x.fixed(2)            // "3.14"
+a.sort(desc)
+read(x)? + read(y)?   // an error returns from the function at once
+print(system.version, system.os)
 ```

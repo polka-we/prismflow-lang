@@ -542,6 +542,8 @@ class Interp {
       case 'Lambda': { markCap(env); const c = new Closure(n.params, n.body, env, n.isBlock, null); c.async = !!n.async; return c; }
       case 'Val': return n.v;
       case 'Block': try { return this.runBlock(n.body, new Env(env)); } catch (e) { if (e instanceof RetSig) return e.v; throw e; }
+      case 'Try': { const v = this.ev(n.arg, env); if (v instanceof PError) { if (!(this.tryDepth > 0)) throw new PrismError(v.message, n.line); throw new TrySig(v); } return v; }
+      case 'TryScope': { this.tryDepth = (this.tryDepth || 0) + 1; try { return this.ev(n.arg, env); } catch (e) { if (e instanceof TrySig) return e.v; throw e; } finally { this.tryDepth--; } }
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }

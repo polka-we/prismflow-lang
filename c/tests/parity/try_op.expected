@@ -1,0 +1,5 @@
+11 error("negative")
+6 error("negative")
+caught negative
+[3, error("negative"), 7]
+true true none

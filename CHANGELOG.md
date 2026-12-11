@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0 — 2026-12-11
+**Convenience and capabilities.** Both engines.
+- Automatic `_`: right after `(` or `,` a lone operator or method gets the hole in front: `a.find(>2)` = `a.find(_ > 2)`, `a sel *2`, `a.map(.upper())`. Unary minus is not touched (`f(-1)` stays `-1`). `sel` / `wh` also work after an expression that ends a line and in chains.
+- Objects as streams of pairs: `obj.items()` ([key, value] pairs), `.map_values(f)`, `.filter_values(f)`, `.to_obj()` (pairs back to an object).
+- `max(f)` / `min(f)` pick the element with the largest/smallest `f(x)`; `sum(f)` / `avg(f)` aggregate `f(x)`. Behaviour change: `sum(pred)` used to ignore its argument; now `range(5).sum(_ > 2)` is `2`.
+- A lambda with two or more parameters receives a pair/array spread: `obj.items().map((k, v) -> ...)`.
+- `x.fixed(k)` — text with exactly `k` decimals; `.sort(desc)`, `.sort(f, desc)` (stable).
+- Strings: `.min()`, `.max()`, `.count(f)`, `.sum()` (concatenation).
+- `?` after an expression: if it is an error, the current function returns that error at once (`a = read(x)? + read(y)?`). Outside of any function it is an ordinary uncaught error.
+- `system` object: `system.version`, `system.engine` ("c" / "js"), `system.os`, `system.sandbox`, `system.env(name)` (always `none` in the sandbox and in the browser).
+- Not done, on purpose: stack traces. The call paths are many (interpreter, VM, JIT) and a uniform frame record would cost speed in all of them; the error line and the code excerpt stay as before.
+- Tests: `auto_hole`, `new_builtins`, `try_op`; `jit_pipe` expectation updated for `sum(f)`.
+
 ## 0.15.0 — 2026-12-08
 **Shorter code.** Both engines. Every long name keeps working.
 - `req` for `request`; `sel` / `wh` for `select` / `where` (a word only between two expressions, so `sel` stays a usable name); `.rev()` and `.cnt()` for `.reverse()` and `.count()`.
@@ -7,7 +20,8 @@
 - `crange(b)` = `range(1, b + 1)`, `crange(a, b)`, `crange(a, b, step)`: a closed range. It is rewritten to `range`, so the JIT and closed-form sums treat it exactly like `range`.
 - Integers by meaning: `true`/`false` and whole floats are accepted where an int is expected (`list[4 / 2]`, `range(4 / 2)`, `list[a > b]`, slices, `take`, `skip`, `repeat`, `"ab" * k`). `list[2.5]` is still an error. This changes one old behaviour: `[1, 2][1.0]` was an error and is now `2`.
 - Function headers: a parameter may carry a condition (`f n < 0 = -n`), and in `f <0 = _` the `_` is the argument instead of starting a lambda.
-- Tests: `short_names`, `short_names_user`, `cond_headers`, `crange`, `coerce_int`.
+- Strings accept the stream methods over their characters: `"abc".map(f)`, `.any`, `.all`, `.find`, `.enumerate`, `.zip`, `.reduce`, `.unique`, ...; `.filter`, `.take_while` and `.skip_while` return a string, the others a list/stream. So `s sel _ + "-"` and `s wh is_digit(_)` work too.
+- Tests: `string_streams`, `short_names`, `short_names_user`, `cond_headers`, `crange`, `coerce_int`.
 
 ## 0.14.0 — 2026-12-07
 **Speed.** C engine only; behaviour does not change.

@@ -1373,6 +1373,8 @@ print(csv_str(rows))                              # обратно в текст
 | `.count(...)` | `.cnt(...)` | массивы, строки, потоки |
 
 `request.int(n)` и `request.word(n)` читают `n` строк и возвращают массив.
+Строки тоже принимают методы потоков над символами: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enumerate`, `.reduce`. `.filter`, `.take_while` и `.skip_while` возвращают строку (`"a1b2".filter(is_digit)` даёт `"12"`), остальные — список.
+
 Функция пользователя с именем `rev` или `cnt` главнее коротких имён методов, а программа, которая сама объявляет `crange`, сохраняет свою функцию.
 
 Там, где ждут целое (индексы, срезы, `range`, `take`, `skip`, `repeat`, `pad_left`, `"ab" * k`), принимаются значения, которые означают целое:
@@ -1513,4 +1515,18 @@ request.ints().take(2 * (n - 1)).chunk(2).to_list() :: e ->
 kids = p -> adj[p[0]] where _ != p[1] select [_, p[0]]
 print([[1, 0]].expand(kids).map(_[0]).to_list())       // [1, 2, 4, 3, 5]
 print([[1, 0]].expand_bfs(kids).map(_[0]).to_list())   // [1, 2, 3, 4, 5]
+```
+
+### Удобства (0.16)
+
+```
+a.find(>2)            // = a.find(_ > 2)
+a sel *2              // = a.select(_ * 2)
+o.items().map((k, v) -> k + "=" + v)
+o.map_values(_ * 2).filter_values(>1)
+words.max(len)        // слово с наибольшей длиной
+x.fixed(2)            // "3.14"
+a.sort(desc)
+read(x)? + read(y)?   // ошибка сразу возвращается из функции
+print(system.version, system.os)
 ```

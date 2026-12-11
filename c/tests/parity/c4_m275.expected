@@ -1,3 +1,1 @@
-RuntimeError (line 1): string has no method .chunk. Did you mean: .count?
-1 | print("Привет, Мир".chunk(3))
-  |                    ^
+[["П", "р", "и"], ["в", "е", "т"], [",", " ", "М"], ["и", "р"]]

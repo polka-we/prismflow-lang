@@ -75,6 +75,7 @@ struct VM {
     size_t total, limit;
     Env *globals, *user;
     jmp_buf jb, *jbp;
+    Value tryv; int trythrow, tryscope; Obj *sysobj;
     unsigned egen;
     int maxdepth, userdepth, inl, prog_hw, shutdown;
     Task *curtask, *mainTask, **tasks, **alltasks;

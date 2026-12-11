@@ -1,3 +1,1 @@
-RuntimeError (line 1): string has no method .chunk. Did you mean: .count?
-1 | print(" 1.5 ".chunk(3))
-  |              ^
+[[" ", "1", "."], ["5", " "]]

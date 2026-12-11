@@ -164,4 +164,5 @@ void prism_set_sandbox(PrismVM *p) {
     if (!p) return; VM *v = &p->vm;
     free(v->froot); v->froot = NULL; free(v->natdir); v->natdir = NULL; v->moddir = NULL;
     v->srv_on = 0; v->http = NULL; v->httpud = NULL; v->nthreads = 1; v->jit = 0; v->sandbox = 1;
+    if (v->sysobj) obj_set(v, v->sysobj, S(v, "sandbox"), V_bool(1));
 }

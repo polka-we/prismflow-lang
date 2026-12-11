@@ -1,0 +1,8 @@
+print("hello".count(_ == "l"), "hello".sum(), "123".sum(int), "hello".max(), "hello".min())
+print([1, 2, 3].max(_ * -1), [1, 2, 3].min(_ * -1), [1, 2, 3].sum(_ * 2), [1, 2, 3].avg(_ * 2))
+o = [x: 1, y: 2]
+print(o.items(), o.map_values(_ * 10), o.filter_values(>1), o.items().to_obj())
+print([[1, 2], [3, 4]].map((a, b) -> a + b), [[1, 2], [3, 4]].filter((a, b) -> a > 1))
+print(3.14159.fixed(2), 2.fixed(2), 0.5.fixed(0), (10/4).fixed(1))
+print([3, 1, 2].sort(desc), ["bb", "a", "ccc"].sort(.len(), desc), "hello".sort(desc))
+print([[1, "a"], [1, "b"], [0, "c"]].sort(.first(), desc))

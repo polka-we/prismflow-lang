@@ -2,7 +2,7 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
-const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
+const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
@@ -82,6 +82,7 @@ Object.assign(Interp.prototype, {
       if (st === 0n) throw new PrismError('crange: step cannot be 0');
       return self.mkRange(lo, st > 0n ? hi + 1n : hi - 1n, st);
     });
+    def('desc', () => { throw new PrismError('desc is only a marker: use it as .sort(desc) or .sort(key, desc)'); });
     def('len', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
     def('str', a => str(a[0]));
     def('type', a => typeOf(a[0]));
@@ -144,6 +145,9 @@ Object.assign(Interp.prototype, {
     const mm = (name, sign) => def(name, a => {
       const xs = a.length === 1 && (Array.isArray(a[0]) || a[0] instanceof Stream) ? Array.from(a[0]) : a;
       if (!xs.length) return null;
+      if (typeof xs[0] === 'string') {
+        return xs.reduce((m, x) => { if (typeof x !== 'string') throw new PrismError(name + ': cannot compare string and ' + typeOf(x)); return sign * self.order(x, m) > 0 ? x : m; });
+      }
       if (xs.some(x => !isNum(x))) throw new PrismError(name + ': expected number, got ' + typeOf(xs.find(x => !isNum(x))));
       return xs.reduce((m, x) => (sign * self.order(x, m) > 0 ? x : m));
     });
@@ -543,6 +547,14 @@ Object.assign(Interp.prototype, {
       }, mut: false
     };
     g.vars.set('request', reqBinding); g.vars.set('req', reqBinding);
+    {
+      const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
+      const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
+      g.vars.set('system', { v: {
+        version: '0.16.0', engine: 'js', os: osn, sandbox: false,
+        env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
+      }, mut: false });
+    }
   },
 
   /* быстрый вызов лямбды с одним параметром: окружение переиспользуется, пока его не захватило замыкание */
@@ -558,6 +570,9 @@ Object.assign(Interp.prototype, {
         try { return this.ev(body, env); } finally { busy = false; }
       };
     }
+    if (f instanceof Closure && !f.clauses && f.params.length >= 2) {   /* (a, b) -> … над элементом-парой: массив раскладывается по параметрам */
+      return x => (Array.isArray(x) && x.length === f.params.length ? this.callFn(f, x, false, n) : this.callFn(f, [x], false, n));
+    }
     return x => this.callFn(f, [x], false, n);
   },
   pred1(f, n) {
@@ -565,7 +580,7 @@ Object.assign(Interp.prototype, {
     return x => { const r = g(x); if (typeof r !== 'boolean') throw this.err('predicate must return bool, got ' + typeOf(r) + ' ' + repr(r), n); return r; };
   },
   pred(f, x, n) {
-    const r = this.callFn(f, [x], false, n);
+    const r = this.callFn(f, f instanceof Closure && !f.clauses && Array.isArray(x) && f.params.length >= 2 && x.length === f.params.length ? x : [x], false, n);
     if (typeof r !== 'boolean') throw this.err('predicate must return bool, got ' + typeOf(r) + ' ' + repr(r), n);
     return r;
   },
@@ -591,6 +606,30 @@ Object.assign(Interp.prototype, {
   },
   getMember(o, name, n, env) {
     if ((name === 'rev' || name === 'cnt') && (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) && !env.lookup(name)) name = name === 'rev' ? 'reverse' : 'count';   /* короткие имена; функция пользователя главнее */
+    if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) {
+      const isF = x => x instanceof Closure || x instanceof Native || x instanceof TypeDef;
+      const sub = (v, nm, a) => this.getMember(v, nm, n, env).fn(a);
+      if (typeof o === 'string' && (name === 'min' || name === 'max')) return nat(name, a => (a.length ? sub(o, name === 'min' ? 'min_by' : 'max_by', a) : sub(sub(o, 'chars', []), name, [])));
+      if (name === 'min' || name === 'max' || name === 'sum' || name === 'avg' || name === 'count' || name === 'sort') {
+        const base = this.getMember0(o, name, n, env);
+        if (base instanceof Native) return new Native(base.name, a => {
+          if (a.length === 1 && isF(a[0])) {
+            if (name === 'min' || name === 'max') return sub(o, name === 'min' ? 'min_by' : 'max_by', a);
+            if (name === 'sum' || name === 'avg') return sub(sub(o, 'map', a), name, []);
+            if (name === 'count' && typeof o === 'string') return sub(sub(o, 'chars', []), 'count', a);
+          }
+          if (name === 'sort' && a.length && a[a.length - 1] instanceof Native && a[a.length - 1].name === 'desc') {   /* по убыванию, равные остаются в исходном порядке */
+            return sub(sub(sub(o, 'reverse', []), 'sort', a.slice(0, -1)), 'reverse', []);
+          }
+          return base.fn(a);
+        });
+      }
+      if (name === 'to_obj' && !(typeof o === 'string')) return nat(name, () => {
+        const out = {};
+        for (const x of o) { if (!Array.isArray(x) || x.length !== 2) throw this.err('to_obj expects pairs [key, value], got ' + typeOf(x), n); out[String(x[0])] = x[1]; }
+        return out;
+      });
+    }
     const r = this.getMember0(o, name, n, env);
     if (r instanceof Native) {
       const NEED_IT = { map: 1, filter: 1, take_while: 1, skip_while: 1, zip: 1, find: 1, any: 1, all: 1, group_by: 1, reduce: 1, contains: 1, index_of: 1 };
@@ -726,6 +765,12 @@ Object.assign(Interp.prototype, {
       });
       if (name === 'to_int') return nat(name, () => (typeof o === 'bigint' ? o : o instanceof Dec ? decInt(o, 'trunc') : Number.isFinite(o) ? BigInt(Math.trunc(o)) : new PError('cannot convert ' + fmtFloat(o) + ' to int')));
       if (name === 'to_float') return nat(name, () => (DEC.prec > 0 ? toDec(o) : Number(o)));
+      if (name === 'fixed') return nat(name, a => {   // x.fixed(k): ровно k знаков после точки
+        if (a.length !== 1) throw this.err('fixed(k) takes one argument', n);
+        const k = ci(a[0]); if (typeof k !== 'bigint' || k < 0n || k > 40n) throw this.err('fixed(k): k must be an int from 0 to 40', n);
+        if (typeof o === 'bigint') return String(o) + (k ? '.' + '0'.repeat(Number(k)) : '');
+        return Number(o instanceof Dec ? o.toNumber ? o.toNumber() : Number(String(o)) : o).toFixed(Number(k));
+      });
       const u = this.ufcs(o, name, n, env); if (u) return u;
       throw this.noMethod('number', name, NUM_METHODS, env, n);
     }
@@ -741,6 +786,13 @@ Object.assign(Interp.prototype, {
     switch (name) {
       case 'keys': return nat(name, () => Object.keys(o));
       case 'values': return nat(name, () => Object.values(o));
+      case 'items': return nat(name, () => Object.entries(o).map(([k, v]) => [k, v]));
+      case 'map_values': case 'filter_values': return nat(name, a => {
+        if (a.length !== 1) throw this.err(name + '(f) needs one function', n);
+        const out = {}, g = this.fn1(a[0], n);
+        for (const [k, v] of Object.entries(o)) { if (name === 'map_values') out[k] = g(v); else if (this.pred(a[0], v, n)) out[k] = v; }
+        return out;
+      });
       case 'has': return nat(name, a => Object.prototype.hasOwnProperty.call(o, String(a[0])));
       case 'copy': return nat(name, () => tagLike(o, Object.assign({}, o)));
       case 'dcopy': return nat(name, () => deepCopy(o));
@@ -826,7 +878,7 @@ Object.assign(Interp.prototype, {
         }
         return out;
       });
-      case 'sum': return nat(name, () => { let s = 0n; for (const x of src) s = typeof s === 'bigint' && typeof x === 'bigint' ? s + x : self.add(s, x, n); return s; });
+      case 'sum': return nat(name, () => { let s = 0n, fst = true; for (const x of src) { if (fst && typeof x === 'string') s = ''; fst = false; s = typeof s === 'bigint' && typeof x === 'bigint' ? s + x : self.add(s, x, n); } return s; });
       case 'reduce': return nat(name, a => {
         let acc, started = false, f;
         if (a.length >= 2) { acc = a[0]; f = a[1]; started = true; } else f = a[0];
@@ -945,6 +997,10 @@ Object.assign(Interp.prototype, {
       case 'to_float': return nat(name, () => parseFloatStr(s));
       case 'to_number': return nat(name, () => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : parseFloatStr(s); }); // старое имя: int, если записано без точки
       case 'interpret': return nat(name, () => this.interpret(s, env, n));
+    }
+    {   /* остальные методы потоков работают над символами: "abc".map(f); filter/take_while/skip_while возвращают строку */
+      const im = this.iterMember(Array.from(s), name, true, n, env);
+      if (im) return (name === 'filter' || name === 'take_while' || name === 'skip_while') ? nat(name, a => Array.from(this.callFn(im, a, false, n)).join('')) : im;
     }
     const u = this.ufcs(s, name, n, env); if (u) return u;
     throw this.noMethod('string', name, STR_METHODS, env, n);

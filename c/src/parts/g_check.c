@@ -243,7 +243,7 @@ static void ck_expr(Chk *k, Node *n, CScope *s) {
         case N_ISTR: case N_IFMT: ck_list(k, n->list, n->n, s); break;
         case N_ARR: ck_list(k, n->list, n->n, s); break;
         case N_OBJ: for (int i = 0; i < n->n; i++) ck_expr(k, n->list[i]->a, s); break;
-        case N_SPREAD: case N_AWAIT: case N_UN: case N_RETURN: ck_expr(k, n->a, s); break;
+        case N_SPREAD: case N_AWAIT: case N_UN: case N_TRY: case N_TRYSCOPE: case N_RETURN: ck_expr(k, n->a, s); break;
         case N_LAMBDA: ck_defer(s, n->cl); break;
         case N_CALL: ck_call(k, n, s); break;
         case N_BIND: ck_expr(k, n->a, s); ck_list(k, n->list, n->n, s); break;

@@ -1,3 +1,1 @@
-RuntimeError (line 1): string has no method .unique
-1 | print("12".unique())
-  |           ^
+["1", "2"]

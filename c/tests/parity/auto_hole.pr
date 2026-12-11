@@ -1,0 +1,7 @@
+a = [1, 2, 3, 4, 5]
+print(a.find(>2), a sel *2, a wh %2==1 sel *10)
+print("hello world" wh in "lo")
+print(["a", "bb"] sel .len(), ["ab", "cd"] sel .upper())
+print(a.filter(<=2), a.cnt(>3), a.map(**2))
+f x = x
+print([[1, 2], [3]] sel .len())

@@ -1,0 +1,7 @@
+print("abc".map(_ + "!"))
+print("a1b2c3".filter(_ in "123"))
+print("hello".take_while(_ != "l"), "hello".skip_while(_ != "l"))
+print("abc".any(_ == "b"), "abc".all(_ != "z"), "abc".enumerate())
+print("abc" sel _ + "-", "a1b2" wh is_digit(_))
+print("hello".find(_ > "h"), "abcd".zip("xyz"), "a-b".flat_map(_ + _))
+print("hello".unique(), "abc".reduce((a, b) -> b + a))

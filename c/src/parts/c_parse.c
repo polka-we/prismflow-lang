@@ -28,7 +28,7 @@ struct Clause {
 enum {
     N_INT, N_FLT, N_STR, N_ISTR, N_BOOL, N_NONE, N_IDENT, N_ARR, N_OBJ, N_SPREAD, N_LAMBDA, N_CALL, N_MEMBER,
     N_INDEX, N_SLICE, N_BIN, N_UN, N_CHAIN, N_IS, N_MATCH, N_ARM, N_FOREACH, N_AS, N_ASSIGN, N_RETURN, N_CTL,
-    N_FNDECL, N_TYPEDECL, N_DESTR, N_PROP, N_IFMT, N_BLOCK, N_BIND, N_WHEN, N_AWAIT, N_NCALL   /* N_NCALL: вызов с именованными аргументами или ...obj; names[i] = имя, NULL (позиционный) или "..." (spread) */
+    N_FNDECL, N_TYPEDECL, N_DESTR, N_PROP, N_IFMT, N_BLOCK, N_BIND, N_WHEN, N_AWAIT, N_TRY, N_TRYSCOPE, N_NCALL   /* N_NCALL: вызов с именованными аргументами или ...obj; names[i] = имя, NULL (позиционный) или "..." (spread) */
 };
 
 struct Node {
@@ -61,7 +61,7 @@ typedef struct Slot { int kind; Str *nm[24]; int n; int sid; Node *nodes[32]; in
 typedef struct Parser {
     VM *vm;
     Tok *t; int n, pos;
-    int noArrow; int sidN; int arm; int crUser;
+    int noArrow; int sidN; int arm; int crUser; int ntry;
     Slot *slots[64]; int nslots;
     char dbuf[160];
     Node *hdefs[64]; int hdefn;
@@ -445,7 +445,9 @@ static Node *applyDefaults(Parser *p, Node *n, Str *name, int line, Node **defs)
     }
     n->cl = nc; n->ncl = 1 + extra; return n;
 }
+static void wrapTry(Parser *p, Clause *c, int before);
 static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int mode) {
+    int tryb = p->ntry;
     Node *ldefs[64]; int ldn = p->hdefn; if (ldn) memcpy(ldefs, p->hdefs, sizeof(Node *) * (size_t)np); p->hdefn = 0;
     Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
     c->params = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(np + 1)); memcpy(c->params, params, sizeof(Pat *) * (size_t)np); c->np = np;
@@ -478,6 +480,7 @@ static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int 
         if (col.n) body = mkLambdaFromSlot(p, &col, body, NULL, 0, 0, body->line);
         c->expr = body; c->isBlock = 0;
     }
+    wrapTry(p, c, tryb);
     Node *n = mknode(p, N_FNDECL, line); n->name = name; n->flag = 1; n->cl = c; n->ncl = 1;
     if (ldn) return applyDefaults(p, n, name, line, ldefs);
     return n;
@@ -495,7 +498,16 @@ static Pat **parseParamList(Parser *p, const char *close, int *outn) {
     Pat **r = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(n + 1)); memcpy(r, tmp, sizeof(Pat *) * (size_t)n);
     *outn = n; return r;
 }
-static void parseFnBody(Parser *p, Clause *c) {
+static void wrapTry(Parser *p, Clause *c, int before) {
+    if (p->ntry == before) return;
+    Node *sc = mknode(p, N_TRYSCOPE, 0);
+    if (c->isBlock) { Node *b = mknode(p, N_BLOCK, 0); b->list = c->body; b->n = c->nbody; sc->a = b; c->body = NULL; c->nbody = 0; c->isBlock = 0; }
+    else sc->a = c->expr;
+    c->expr = sc;
+}
+static void parseFnBody0(Parser *p, Clause *c);
+static void parseFnBody(Parser *p, Clause *c) { int b = p->ntry; parseFnBody0(p, c); wrapTry(p, c, b); }
+static void parseFnBody0(Parser *p, Clause *c) {
     skipNl(p);
     if (isOp(p, "->", 0)) {
         next(p); skipNl(p);
@@ -801,6 +813,9 @@ static Node *parsePostfix(Parser *p, Node *e) {
                 if (stp) { n->list = (Node **)amalloc(p->vm, sizeof(Node *)); n->list[0] = stp; n->n = 1; }
                 e = n; continue;
             }
+            if (t->o[0] == '?' && t->o[1] == 0) {   /* x? — если значение-ошибка, функция возвращает эту ошибку; иначе значение */
+                next(p); p->ntry++; Node *n = mknode(p, N_TRY, t->line); n->col = t->col; n->a = e; e = n; continue;
+            }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = expectId(p);
                 Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n; continue;
@@ -905,8 +920,10 @@ static Node *parseLambdaHere(Parser *p) {
     else if (op_is(t, "{") || op_is(t, "[")) { c->params = (Pat **)amalloc(p->vm, sizeof(Pat *) * 2); c->params[0] = parsePat(p, 0); c->np = 1; }
     else pfail(p, t, "expected function (x -> ...), got %s", desc(p, t));
     skipNl(p); expectOp(p, "->"); skipNl(p);
+    int tryb = p->ntry;
     if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
     else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    wrapTry(p, c, tryb);
     Node *n = mknode(p, N_LAMBDA, t->line); n->cl = c; n->ncl = 1; return n;
 }
 
@@ -1205,7 +1222,7 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     TokVec raw = { 0 }, tv = { 0 };
     lex(vm, src, len, &raw, 1);
     bracket_pass(vm, &raw);
-    soft_low_pass(vm, &raw); where_pass(vm, &raw);
+    soft_low_pass(vm, &raw); where_pass(vm, &raw); hole_pass(vm, &raw);
     lambda_block_pass(vm, &raw);
     layout_pass(vm, &raw, &tv);
     Parser p; memset(&p, 0, sizeof p); p.vm = vm; p.t = tv.v; p.n = tv.n;

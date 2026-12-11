@@ -1613,6 +1613,29 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         case N_NONE: return V_none();
         case N_CTL: vm->ctl = n->flag; vm->ctlline = n->line; return V_none();
         case N_RETURN: return do_return(vm, n, env);
+        case N_TRY: {
+            Value v = ev(vm, n->a, env);
+            if (vm->ctl || v.t != T_ERR) return v;
+            if (vm->tryscope <= 0) rtn(vm, n, "%s", v.u.s->s);   /* вне функции ошибка не поймана */
+            vm->tryv = v; vm->trythrow = 1;
+            longjmp(*vm->jbp, 1);
+        }
+        case N_TRYSCOPE: {
+            jmp_buf jb, *saved = vm->jbp;
+            int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+            int sloop = vm->loopcall, sinl = vm->inl, sts = vm->tryscope;
+            vm->jbp = &jb; vm->tryscope = sts + 1;
+            if (setjmp(jb)) {
+                vm->jbp = saved; vm->tryscope = sts;
+                vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+                vm->loopcall = sloop; vm->inl = sinl;
+                if (vm->trythrow) { vm->trythrow = 0; vm->ctl = 0; return vm->tryv; }
+                longjmp(*vm->jbp, 1);   /* настоящая ошибка — дальше */
+            }
+            Value r = ev(vm, n->a, env);
+            vm->jbp = saved; vm->tryscope = sts;
+            return r;
+        }
         case N_IDENT: {
             Var *b = env_find_c(env, n);
             if (!b && is_method_name(n->name->s)) {   /* split без точки: если переменной нет — метод элемента, split(x) = x.split() */
