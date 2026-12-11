@@ -42,6 +42,7 @@ void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p && !
 void prism_set_threads(PrismVM *p, int n) { if (p && !p->vm.sandbox) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }
 void prism_set_input(PrismVM *p, PrismReadFn fn, void *user) { p->vm.in = fn; p->vm.inud = user; }
+void prism_set_input_ready(PrismVM *p, int (*fn)(void *), void *user) { p->vm.inrdy = fn; p->vm.inrdyud = user; }
 void prism_set_memory_limit(PrismVM *p, size_t bytes) { p->vm.limit = bytes; }
 void prism_set_jit(PrismVM *p, int mode) { if (p->vm.sandbox) return; p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }

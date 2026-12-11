@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.16.0"
+#define PRISM_VERSION "0.16.1"
 
 typedef struct PrismVM PrismVM;
 
@@ -45,6 +45,8 @@ void prism_set_http_handler(PrismVM *vm, PrismHttpFn fn, void *user);
 void prism_set_server(PrismVM *vm, int enable);
 void prism_set_output(PrismVM *vm, PrismWriteFn fn, void *user);
 void prism_set_input(PrismVM *vm, PrismReadFn fn, void *user);
+/* необязательно: fn(user) != 0, если чтение не заблокируется; тогда request.* не вешает задачи (time.wait) в ожидании ввода */
+void prism_set_input_ready(PrismVM *vm, int (*fn)(void *), void *user);
 /* Лимит памяти арены в байтах (по умолчанию 256 МБ). */
 void prism_set_memory_limit(PrismVM *vm, size_t bytes);
 /* JIT для горячих числовых циклов `range(..):: i ...`. 0 — выключен (по умолчанию), 1 — переносимый исполнитель,

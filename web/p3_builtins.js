@@ -551,7 +551,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.16.0', engine: 'js', os: osn, sandbox: false,
+        version: '0.16.1', engine: 'js', os: osn, sandbox: false,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }

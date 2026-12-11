@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.16.1 — 2026-12-11
+- Fix: in the C CLI, `request.line()` / `request.lines()` blocked the whole program while waiting for input, so background tasks (`time.wait`) froze until Ctrl+D. Now, while no input is available and other tasks are alive, they keep running (stdin is polled every 20 ms). Embedders can opt in with `prism_set_input_ready`.
+
 ## 0.16.0 — 2026-12-11
 **Convenience and capabilities.** Both engines.
 - Automatic `_`: right after `(` or `,` a lone operator or method gets the hole in front: `a.find(>2)` = `a.find(_ > 2)`, `a sel *2`, `a.map(.upper())`. Unary minus is not touched (`f(-1)` stays `-1`). `sel` / `wh` also work after an expression that ends a line and in chains.

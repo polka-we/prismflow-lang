@@ -185,6 +185,14 @@ static Value nat_random(VM *vm, Value *a, int n) {
 static int read_line(VM *vm, Str **out) {
     if (vm->wid) rt(vm, vm->curline, "request.* cannot be used inside ::par");
     if (!vm->in) return 0;
+    if (vm->inrdy) {   /* пока ввода нет, а другие задачи живы — отдаём им время (time.wait в фоне не замирает) */
+        for (;;) {
+            int others = 0;
+            for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (!t->done && t != vm->curtask && t != vm->mainTask) others = 1; }
+            if (!others || vm->inrdy(vm->inrdyud)) break;
+            wait_ms(vm, 20);
+        }
+    }
     /* строка любой длины: fgets-подобный обратный вызов отдаёт куски по <=64 КБ, склеиваем до '\n' */
     char sbuf[65536]; char *buf = sbuf; size_t cap = sizeof sbuf, len = 0; int got = 0;
     for (;;) {

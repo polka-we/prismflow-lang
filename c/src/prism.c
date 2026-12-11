@@ -76,7 +76,7 @@ struct VM {
     size_t total, limit;
     Env *globals, *user;
     jmp_buf jb, *jbp;
-    Value tryv; int trythrow, tryscope; Obj *sysobj;
+    Value tryv; int trythrow, tryscope; Obj *sysobj; int (*inrdy)(void *); void *inrdyud;
     unsigned egen;
     int maxdepth, userdepth, inl, prog_hw, shutdown;
     Task *curtask, *mainTask, **tasks, **alltasks;
@@ -9792,6 +9792,14 @@ static Value nat_random(VM *vm, Value *a, int n) {
 static int read_line(VM *vm, Str **out) {
     if (vm->wid) rt(vm, vm->curline, "request.* cannot be used inside ::par");
     if (!vm->in) return 0;
+    if (vm->inrdy) {   /* пока ввода нет, а другие задачи живы — отдаём им время (time.wait в фоне не замирает) */
+        for (;;) {
+            int others = 0;
+            for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (!t->done && t != vm->curtask && t != vm->mainTask) others = 1; }
+            if (!others || vm->inrdy(vm->inrdyud)) break;
+            wait_ms(vm, 20);
+        }
+    }
     /* строка любой длины: fgets-подобный обратный вызов отдаёт куски по <=64 КБ, склеиваем до '\n' */
     char sbuf[65536]; char *buf = sbuf; size_t cap = sizeof sbuf, len = 0; int got = 0;
     for (;;) {
@@ -13258,6 +13266,7 @@ void prism_set_http_handler(PrismVM *p, PrismHttpFn fn, void *user) { if (p && !
 void prism_set_threads(PrismVM *p, int n) { if (p && !p->vm.sandbox) p->vm.nthreads = n < 1 ? 1 : (n > 64 ? 64 : n); }
 void prism_set_output(PrismVM *p, PrismWriteFn fn, void *user) { p->vm.out = fn; p->vm.outud = user; }
 void prism_set_input(PrismVM *p, PrismReadFn fn, void *user) { p->vm.in = fn; p->vm.inud = user; }
+void prism_set_input_ready(PrismVM *p, int (*fn)(void *), void *user) { p->vm.inrdy = fn; p->vm.inrdyud = user; }
 void prism_set_memory_limit(PrismVM *p, size_t bytes) { p->vm.limit = bytes; }
 void prism_set_jit(PrismVM *p, int mode) { if (p->vm.sandbox) return; p->vm.jit = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 void prism_set_max_depth(PrismVM *pv, int depth) { VM *v = &pv->vm; v->userdepth = depth > 0 ? depth : 0; v->maxdepth = depth > 0 ? depth : PRISM_MAX_DEPTH; }

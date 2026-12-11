@@ -7,6 +7,7 @@
 #include <string.h>
 #ifdef __unix__
 #include <unistd.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -32,10 +33,32 @@ static void sb_out_cb(const char *t, size_t n, void *u) {
     while (n) { size_t k = n > sizeof sb_buf - sb_n ? sizeof sb_buf - sb_n : n; memcpy(sb_buf + sb_n, t, k); sb_n += k; t += k; n -= k; if (sb_n == sizeof sb_buf) sb_flush(); }
 }
 static void sb_alarm(int sig) { (void)sig; sb_flush(); sb_msg("TimeLimit: the program ran longer than the allowed time\n"); _exit(124); }
-static int in_cb(char *buf, size_t cap, void *u) {
+/* свой буфер stdin: можно спросить, есть ли данные, не блокируясь (нужно, чтобы фоновые задачи шли, пока ждём ввод) */
+static char in_buf[65536]; static size_t in_pos = 0, in_len = 0; static int in_eof = 0;
+static int in_fill(void) {
+    if (in_pos < in_len) return 1;
+    if (in_eof) return 0;
+    ssize_t k;
+    do k = read(0, in_buf, sizeof in_buf); while (k < 0 && errno == EINTR);
+    if (k <= 0) { in_eof = 1; return 0; }
+    in_pos = 0; in_len = (size_t)k; return 1;
+}
+static int in_ready_cb(void *u) {
     (void)u;
-    if (!fgets(buf, (int)cap, stdin)) return -1;
-    return (int)strlen(buf);
+    if (in_pos < in_len || in_eof) return 1;
+    struct pollfd p; p.fd = 0; p.events = POLLIN; p.revents = 0;
+    return poll(&p, 1, 0) != 0;
+}
+static int in_cb(char *buf, size_t cap, void *u) {
+    (void)u; size_t n = 0;
+    if (cap < 2) return 0;
+    while (n + 1 < cap) {
+        if (!in_fill()) break;
+        char c = in_buf[in_pos++]; buf[n++] = c;
+        if (c == '\n') break;
+    }
+    buf[n] = 0;
+    return n ? (int)n : -1;
 }
 
 static char *read_all(FILE *f) {
@@ -134,7 +157,7 @@ static void *run_job(void *arg) {
     if (getenv("PRISM_DEPTH")) prism_set_max_depth(vm, atoi(getenv("PRISM_DEPTH")));
     if (g_sandbox) prism_set_sandbox(vm);
     prism_set_output(vm, g_sandbox ? sb_out_cb : out_cb, NULL);
-    prism_set_input(vm, in_cb, NULL);
+    prism_set_input(vm, in_cb, NULL); prism_set_input_ready(vm, in_ready_cb, NULL);
     if (j->dir) prism_set_module_dir(vm, j->dir);
     if (g_files) prism_set_file_root(vm, g_files);
     if (g_native) prism_set_native_dir(vm, g_native);
