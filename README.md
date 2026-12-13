@@ -56,6 +56,24 @@ It installs `prismflow` (the interpreter) and `prismcheck` (the static checker).
 from the latest release; everything else is built locally. Uninstall: delete both files from the install directory
 (the script prints it). Or build by hand with `make -C c install PREFIX=~/.local`.
 
+## In web pages
+
+Prismflow works as the script language of an HTML page, in place of JavaScript:
+
+```html
+<button id="b">Click</button>
+<p id="out"></p>
+<script src="https://polka-we.github.io/prismflow-lang/web/prism.js"></script>
+<script type="text/prism">
+n := 0
+query("#b").on_click::
+    n += 1
+    query("#out").text := `clicked {n}`
+</script>
+```
+
+Guide with the DOM, events, canvas, timers, storage and the list of JavaScript habits that do not apply: [docs/web-guide.md](docs/web-guide.md) ([Русский](docs/web-guide.ru.md)). For AI assistants there is one plain-text file: [llms.txt](https://polka-we.github.io/prismflow-lang/llms.txt). Examples: [`examples/web/`](examples/web).
+
 ## Web server
 
 Prism can also receive requests (C engine): HTTP routes, static files, cookies, WebSocket.

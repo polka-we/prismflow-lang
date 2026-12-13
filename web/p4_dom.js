@@ -17,7 +17,7 @@ const PrismWeb = (() => {
     const toJs = v => {
       if (typeof v === 'bigint') return Number(v);
       if (v instanceof HostObj) return v.raw;
-      if (v instanceof Closure || v instanceof Native) return (...args) => { const r = it.callFn(v, args.map(fromJs), false, null); it.pagePump(); return toJs(r); };
+      if (v instanceof Closure || v instanceof Native) return (...args) => { try { const r = it.callFn(v, args.map(fromJs), false, null); it.pagePump(); return toJs(r); } catch (e) { if (it.opts.onError) it.opts.onError(e); else throw e; } };
       if (Array.isArray(v)) return v.map(toJs);
       if (v instanceof Dec) return Number(decStr(v));
       if (v !== null && typeof v === 'object' && !(v instanceof Stream)) { const o = {}; for (const k of Object.keys(v)) o[k] = toJs(v[k]); return o; }
@@ -35,7 +35,8 @@ const PrismWeb = (() => {
     };
     const evt = (el, name) => new Listenable(cb => el.addEventListener(name, e => {
       if (name === 'submit') e.preventDefault();
-      const o = { type: e.type, target: fromJs(e.target), key: e.key === undefined ? null : e.key, x: e.clientX === undefined ? null : BigInt(Math.round(e.clientX)), y: e.clientY === undefined ? null : BigInt(Math.round(e.clientY)),
+      const tp = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]) || e;   /* касание: x/y из первого пальца */
+      const o = { type: e.type, target: fromJs(e.target), key: e.key === undefined ? null : e.key, x: tp.clientX === undefined ? null : BigInt(Math.round(tp.clientX)), y: tp.clientY === undefined ? null : BigInt(Math.round(tp.clientY)),
         value: e.target && e.target.value !== undefined ? e.target.value : null, prevent: nat('prevent', () => { e.preventDefault(); return null; }), raw: wrap(e) };
       cb(o);
     }));
@@ -78,6 +79,9 @@ const PrismWeb = (() => {
         if (name === 'reload') return nat('reload', () => { win.location.reload(); return null; });
         return undefined;
       }, (name, val) => { if (name === 'title') doc.title = String(val); else throw new PrismError('page.' + name + ' is read-only'); }, doc));
+      def('alert', nat('alert', a => { win.alert(a.length ? String(a[0]) : ''); return null; }));
+      def('confirm', nat('confirm', a => !!win.confirm(a.length ? String(a[0]) : '')));
+      def('prompt', nat('prompt', a => { const r = win.prompt(a.length ? String(a[0]) : '', a.length > 1 ? String(a[1]) : ''); return r === null ? null : r; }));   /* none, если нажали «Отмена» */
       def('every', nat('every', a => new Listenable(cb => { win.setInterval(() => cb(null), Number(a[0])); })));
       def('after', nat('after', a => new Listenable(cb => { win.setTimeout(() => cb(null), Number(a[0])); })));
       def('storage', new HostObj('storage', (name) => {

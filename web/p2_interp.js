@@ -735,6 +735,7 @@ class Interp {
       return typeof o === 'string' ? sAt(o, k) : o[k];
     }
     if (isPlain(o)) { const k = String(i); return Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null; }
+    if (o instanceof HostObj) { const v = o.get(String(i), this, n); return v === undefined ? null : v; }   /* touches[0], nodeList[2] */
     throw this.err('cannot index ' + typeOf(o), n);
   }
   /* срез a[от..до]: конец не включается, отрицательные счёт с конца, выход за границы обрезается */

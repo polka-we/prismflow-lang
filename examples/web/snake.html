@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Змейка на Prism</title>
+<style>body{font:16px system-ui;text-align:center}canvas{border:1px solid #888;touch-action:none}</style>
+<h2>Змейка</h2>
+<canvas id="c" width="320" height="320"></canvas>
+<p id="info">Стрелки или WASD; на телефоне — свайп. Пробел — заново.</p>
+
+<script src="prism.js"></script>
+<script type="text/prism">
+N = 20
+S = 16
+ctx = query("#c").get_context("2d")
+info = query("#info")
+
+snake := [[10, 10], [9, 10], [8, 10]]
+dir := [1, 0]
+next_dir := [1, 0]
+food := [15, 10]
+score := 0
+alive := true
+
+place_food() =
+    p = [int(random() * N), int(random() * N)]
+    is p in snake -> place_food()
+    else -> p
+
+turn(dx, dy) =
+    is dir[0] + dx != 0 or dir[1] + dy != 0 -> next_dir := [dx, dy]
+
+restart() =
+    snake := [[10, 10], [9, 10], [8, 10]]
+    dir := [1, 0]
+    next_dir := [1, 0]
+    score := 0
+    alive := true
+    food := place_food()
+
+step() =
+    is alive ->
+        dir := next_dir
+        head = [snake[0][0] + dir[0], snake[0][1] + dir[1]]
+        is head[0] < 0 or head[0] >= N or head[1] < 0 or head[1] >= N or head in snake ->
+            alive := false
+        else ->
+            snake.insert(0, head)
+            is head == food ->
+                score += 1
+                food := place_food()
+            else -> snake.pop()
+
+draw() =
+    ctx.fill_style := "#111"
+    ctx.fill_rect(0, 0, N * S, N * S)
+    ctx.fill_style := "crimson"
+    ctx.fill_rect(food[0] * S, food[1] * S, S - 1, S - 1)
+    ctx.fill_style := is alive -> "limegreen" else -> "gray"
+    snake:: p -> ctx.fill_rect(p[0] * S, p[1] * S, S - 1, S - 1)
+    info.text := is alive -> `очки: {score}` else -> `конец, очки: {score}. Пробел — заново`
+
+js.document.on_keydown:: e ->
+    k = e.key
+    is k in ["ArrowUp", "w"] -> turn(0, -1)
+    is k in ["ArrowDown", "s"] -> turn(0, 1)
+    is k in ["ArrowLeft", "a"] -> turn(-1, 0)
+    is k in ["ArrowRight", "d"] -> turn(1, 0)
+    is k == " " and not alive -> restart()
+
+tx := 0
+ty := 0
+c = query("#c")
+c.on_touchstart:: e ->
+    tx := e.x
+    ty := e.y
+c.on_touchend:: e ->
+    dx = e.x - tx
+    dy = e.y - ty
+    is abs(dx) > abs(dy) -> turn(is dx > 0 -> 1 else -> -1, 0)
+    else -> turn(0, is dy > 0 -> 1 else -> -1)
+
+food := place_food()
+every(120):: _ ->
+    step()
+    draw()
+</script>
+</html>

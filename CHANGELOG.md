@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.3 — 2026-12-14
+- Web pages: indexing browser objects works (`e.raw.touches[0]`, node lists: "cannot index js" is gone); touch events fill `e.x` / `e.y` from the first finger; new example `examples/web/snake.html` (keyboard + swipe).
+
+## 0.17.2 — 2026-12-14
+- Web pages: built-in `prompt(text[, default])` (text or `none`), `confirm(text)`, `alert(text)`; errors in handlers assigned with `el.onclick := f` are reported like the others (red box, line number).
+- Documentation for web pages: `docs/web-guide.md` / `web-guide.ru.md` (DOM, events, timers, canvas, storage, fetch, a table of JavaScript habits that do not apply, common mistakes) and `docs/llms.txt`, one plain-text file for AI assistants, served at `/llms.txt` on GitHub Pages. All HTML examples in the guides were run in a browser.
+
 ## 0.17.1 — 2026-12-13
 - Web pages: `snake_case` names reach camelCase JS members (`ctx.fill_rect` = `ctx.fillRect`); typed arrays (`getImageData().data`) arrive as arrays; example `examples/web/canvas.html` (2D canvas, animation with `every`).
 

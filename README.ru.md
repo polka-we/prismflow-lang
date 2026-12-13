@@ -37,6 +37,24 @@ prismflow program.pr
 из последнего релиза, в остальных случаях сборка идёт локально. Удалить: стереть оба файла из каталога установки (скрипт его
 напечатает). Вручную: `make -C c install PREFIX=~/.local`.
 
+## В веб-страницах
+
+Prismflow работает как язык скриптов HTML-страницы, вместо JavaScript:
+
+```html
+<button id="b">Нажми</button>
+<p id="out"></p>
+<script src="https://polka-we.github.io/prismflow-lang/web/prism.js"></script>
+<script type="text/prism">
+n := 0
+query("#b").on_click::
+    n += 1
+    query("#out").text := `нажато {n}`
+</script>
+```
+
+Руководство (DOM, события, canvas, таймеры, хранилище и список привычек из JavaScript, которые не работают): [docs/web-guide.ru.md](docs/web-guide.ru.md) ([English](docs/web-guide.md)). Для нейросетей есть один текстовый файл: [llms.txt](https://polka-we.github.io/prismflow-lang/llms.txt). Примеры: [`examples/web/`](examples/web).
+
 ## Веб-сервер
 
 Prism умеет и принимать запросы (C-движок): HTTP-маршруты, статические файлы, куки, WebSocket.
