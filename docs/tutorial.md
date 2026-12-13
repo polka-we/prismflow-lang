@@ -1528,3 +1528,23 @@ a.sort(desc)
 read(x)? + read(y)?   // an error returns from the function at once
 print(system.version, system.os)
 ```
+
+## Prism in web pages (0.17)
+
+```html
+<button id="b">Click</button>
+<p id="out"></p>
+<script src="prism.js"></script>
+<script type="text/prism">
+n := 0
+query("#b").on_click::
+    n += 1
+    query("#out").text := `clicked {n}`
+</script>
+```
+
+- Events are streams: `el.on_click:: e -> ...` subscribes and returns immediately; the body runs per event.
+- Elements: `text`, `html`, `value`, `class`, `style.color := "red"`, `append`, `remove`, `query`, `toggle_class`...; create with `create("li", "text")`.
+- `every(ms):: _ -> ...` is a timer stream; `time.wait` works without blocking the page.
+- `js` is the browser `window` (for example `js.Telegram.WebApp.ready()`).
+- Double-click use (`file://`): `python3 web/prism-pack.py page.html` makes one self-contained file. On a server (GitHub Pages) `<script type="text/prism" src="app.pr">` works as is.

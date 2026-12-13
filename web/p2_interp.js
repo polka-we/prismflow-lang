@@ -1,7 +1,7 @@
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
-const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !(v instanceof Uint8Array) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task);
+const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !(v instanceof Uint8Array) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task) && !(v instanceof HostObj) && !(v instanceof Listenable);
 function typeOf(v) {
   if (v === null || v === undefined) return 'none';
   if (typeof v === 'boolean') return 'bool';
@@ -14,6 +14,8 @@ function typeOf(v) {
   if (v instanceof PError) return 'error';
   if (v instanceof TypeDef) return 'type';
   if (v instanceof Task) return 'task';
+  if (v instanceof HostObj) return v.kind;
+  if (v instanceof Listenable) return 'events';
   if (v instanceof Uint8Array) return 'bytes';
   if (v[TYPE]) return v[TYPE].name;
   return 'object';
@@ -31,6 +33,8 @@ function repr(v) {
   if (v instanceof Native) return '<fn ' + v.name + '>';
   if (v instanceof PError) return 'error(' + repr(v.message) + ')';
   if (v instanceof TypeDef) return '<type ' + v.name + '>';
+  if (v instanceof HostObj) return '<' + v.kind + '>';
+  if (v instanceof Listenable) return '<events>';
   if (v instanceof Task) return '<task' + (v.done ? ' done' : '') + '>';
   if (v instanceof Uint8Array) { let t = '<bytes'; for (let i = 0; i < Math.min(v.length, 32); i++) t += ' ' + v[i].toString(16).padStart(2, '0'); if (v.length > 32) t += ' ... ' + v.length + ' bytes'; return t + '>'; }
   const body = Object.keys(v).map(k => k + ': ' + repr(v[k])).join(', '), nm = v[TYPE] ? v[TYPE].name : '';
@@ -141,7 +145,7 @@ class Interp {
   constructor(opts) {
     this.opts = opts; this.files = opts.files || {}; this.stdin = (opts.stdin || []).slice(); this.stdinPos = 0;
     this.lines = 0; this.maxLines = opts.maxLines || 20000; this.cache = new Map();
-    this.tasks = []; this.main = null; this.warp = 0; this.t0 = performance.now();
+    this.tasks = []; this.main = null; this.warp = 0; this.vt = 0; this.t0 = performance.now();
     this.globals = new Env(null); this.setupGlobals();
     if (typeof PRELUDE_SRC === 'string') { this.exec(this.parseSrc(PRELUDE_SRC), this.globals); this.lines = 0; }   /* библиотека на Prismflow */
   }
@@ -172,6 +176,7 @@ class Interp {
     const prog = this.parseSrc(src);
     const env = new Env(this.globals);
     if (prog.hw) this.main = this.spawn(this.gExec(prog, env)); else { try { this.exec(prog, env); if (this.last instanceof Stream) for (const _ of this.last); } catch (e) { if (!(e instanceof RetSig)) throw e; } }
+    if (this.opts.page) { this.pagePump(); return; }   /* страница: задачи ведёт браузер (setTimeout), а не блокирующий цикл */
     this.drain();
   }
   loadModule(name, n) {
@@ -416,13 +421,19 @@ class Interp {
       f.b.v = this.compound(op, f.b.v, val, n);
       return f.b.v;
     }
-    if (op === '=') throw this.err('cannot assign to a field or element with =', n);
+    if (op === '=' && !(t.type === 'Member' && this.opts.page)) throw this.err('cannot assign to a field or element with =', n);
     const root = this.rootIdent(t);
+    let cont0;
+    if (t.type === 'Member') {   /* поле объекта страницы: el.text := "…", query("#x").value := "" */
+      cont0 = this.ev(t.obj, env);
+      if (cont0 instanceof HostObj) { const cur = op === ':=' || op === '=' ? null : cont0.get(t.name, this, n); const nv = op === ':=' || op === '=' ? val : this.compound(op, cur, val, n); cont0.set(t.name, nv, this, n); return nv; }
+    }
+    if (op === '=') throw this.err('cannot assign a field or element with =', n);
     if (!root) throw this.err('cannot assign to an expression result', n);
     const f = this.findBinding(env, root.name);
     if (!f) throw this.err('undefined variable "' + root.name + '"', n);
     this.checkContent(f, root.name, n);
-    const cont = this.ev(t.obj, env);
+    const cont = cont0 !== undefined ? cont0 : this.ev(t.obj, env);
     if (t.type === 'Member') {
       if (!isPlain(cont)) throw this.err('cannot assign a field of ' + typeOf(cont) + '', n);
       const cur = Object.prototype.hasOwnProperty.call(cont, t.name) ? cont[t.name] : null;
@@ -809,6 +820,7 @@ class Interp {
       let i = 0n; for (const x of this.iterOf(raw, n)) if (call([i++, x])) break;
       return null;
     }
+    if (raw instanceof Listenable) { raw.listen(x => { try { call([x]); } catch (e) { if (this.opts.onError) this.opts.onError(e); else throw e; } if (this.pagePump) this.pagePump(); }); return null; }   /* поток событий: тело вызывается на каждое событие */
     const src = this.iterOf(raw, n);
     if (n.par && src instanceof Stream && src.stateful) throw this.err('::par cannot be used on a stateful stream', n);
     if (f instanceof Closure && !f.clauses && !f.async && f.params.length === 1 && f.params[0].k === 'id') {

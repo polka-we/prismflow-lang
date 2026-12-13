@@ -27,7 +27,7 @@ function suggestName(name, cands) {
 }
 class TrySig { constructor(v) { this.v = v; } }
 class RetSig { constructor(v) { this.v = v; } }   /* return из ветки is/else: выход из ближайшей функции */
-class NeedInput extends Error { constructor() { super('input required'); } }
+class NeedInput extends Error { constructor(wake) { super('input required'); this.wake = wake === undefined ? Infinity : wake; } }   /* wake: виртуальное время (мс), когда задачам снова есть что делать */
 class PError { constructor(message, ex) { this.message = message; this.ex = ex || null; } }   /* ex: поля ошибки (kind, line, status, body, ...) */
 class Stream { constructor(mk, stateful) { this.mk = mk; this.stateful = !!stateful; } [Symbol.iterator]() { return this.mk(); } }
 const TYPE = Symbol('type'); /* скрытая метка типа у объекта */
@@ -35,6 +35,9 @@ class TypeDef { constructor(name, fields, env) { this.name = name; this.fields =
 class ArrChain extends Stream {} /* цепочка над массивом: выполняется поэлементно, в конце превращается в массив */
 class Closure { constructor(params, body, env, isBlock, name) { this.params = params; this.body = body; this.env = env; this.isBlock = isBlock; this.name = name || null; this.clauses = null; } }
 class Native { constructor(name, fn) { this.name = name; this.fn = fn; } }
+/* объект хоста (страница браузера): get/set вызывают JS; Listenable — поток событий: `el.on_click:: e -> …` подписывает тело и сразу возвращается */
+class HostObj { constructor(kind, get, set, raw) { this.kind = kind; this.get = get; this.set = set; this.raw = raw; } }
+class Listenable { constructor(listen) { this.listen = listen; } }
 class Task { constructor(gen) { this.gen = gen; this.done = false; this.value = null; this.error = null; this.wake = undefined; this.waitFor = null; this.running = false; this.awaited = false; } }
 
 function afterHint(t) {   /* пояснение к «unexpected X after expression» */

@@ -1530,3 +1530,23 @@ a.sort(desc)
 read(x)? + read(y)?   // ошибка сразу возвращается из функции
 print(system.version, system.os)
 ```
+
+## Prism в веб-страницах (0.17)
+
+```html
+<button id="b">Нажми</button>
+<p id="out"></p>
+<script src="prism.js"></script>
+<script type="text/prism">
+n := 0
+query("#b").on_click::
+    n += 1
+    query("#out").text := `нажато {n}`
+</script>
+```
+
+- События — потоки: `el.on_click:: e -> ...` подписывается и сразу возвращается, тело выполняется на каждое событие.
+- Элементы: `text`, `html`, `value`, `class`, `style.color := "red"`, `append`, `remove`, `query`, `toggle_class`…; создание: `create("li", "текст")`.
+- `every(ms):: _ -> ...` — поток таймера, `time.wait` не блокирует страницу.
+- `js` — это `window` браузера (например `js.Telegram.WebApp.ready()`).
+- Двойной клик по файлу (`file://`): `python3 web/prism-pack.py page.html` собирает один самодостаточный файл. На сервере (GitHub Pages) работает и `<script type="text/prism" src="app.pr">`.

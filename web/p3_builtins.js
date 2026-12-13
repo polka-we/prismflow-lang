@@ -205,7 +205,7 @@ Object.assign(Interp.prototype, {
     let seed = (self.opts.seed || 0x9e3779b9) >>> 0;
     def('random', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
     /* есть ли ещё строка ввода; если её нет и ввод не закрыт (eof:false) - программа ждёт пользователя */
-    const more = () => { if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
+    const more = () => { if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
     g.vars.set('time', { v: self.makeTime(), mut: false });
 
     /* ---- JSON, file, http: доступ даёт хост (opts.fs / opts.http), по умолчанию выключено; ошибки — значениями error(...) ---- */
@@ -551,7 +551,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.16.1', engine: 'js', os: osn, sandbox: false,
+        version: '0.17.1', engine: 'js', os: osn, sandbox: false,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -744,6 +744,7 @@ Object.assign(Interp.prototype, {
   },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
+    if (o instanceof HostObj) { const r = o.get(name, this, n); if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
     if (o instanceof Uint8Array) return this.bytesMember(o, name, n, env);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
@@ -1080,6 +1081,6 @@ function prismRun(opts) {
   const it = new Interp(opts);
   try { it.runMain(opts.source); return { ok: true }; }
   catch (e) {
-    if (e instanceof NeedInput) return { ok: false, needInput: true }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
+    if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };

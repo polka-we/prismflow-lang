@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.1 — 2026-12-13
+- Web pages: `snake_case` names reach camelCase JS members (`ctx.fill_rect` = `ctx.fillRect`); typed arrays (`getImageData().data`) arrive as arrays; example `examples/web/canvas.html` (2D canvas, animation with `every`).
+
+## 0.17.0 — 2026-12-13
+**Prism in web pages** (JS engine; `web/prism.js`, one file, ~270 KB).
+- `<script src="prism.js"></script>` + `<script type="text/prism">…</script>` run Prism in any browser. Several scripts run in order; `src="x.pr"` works over http(s). For `file://` (double click) pack the page into one file: `python3 prism-pack.py page.html`.
+- Events are streams: `query("#b").on_click:: e -> …` subscribes and returns at once; `on_submit` (auto prevent-default), `on_input`, `on_keydown`… any `on_<event>`; `e.target`, `e.value`, `e.key`, `e.x`, `e.y`, `e.prevent()`.
+- Globals: `query(sel)`, `query_all(sel)`, `create(tag, text?)`, `page` (title, url, body, alert), `every(ms)` / `after(ms)` event streams, `storage.get/set/remove`, `js` (the browser `window`: `js.Telegram.WebApp.ready()`, `js.console.log(x)`).
+- Elements: fields `text`, `html`, `value`, `class`, `id`, `checked`, `hidden`, `style.<prop>`, `data.<key>`, `parent`, `children`; methods `query`, `query_all`, `append`, `remove`, `clear`, `attr`, `add_class` / `remove_class` / `toggle_class` / `has_class`, `show`, `hide`, `focus`. Set a field with `:=` (or `=` on a page element).
+- `time.wait` and tasks work on a page without blocking it (the browser drives the scheduler). `print` goes to the console and to `<pre id="prism-out">` if present. Errors show in the console and in a red box at the bottom.
+- Example: `examples/web/todo.html`.
+
+## 0.16.2 — 2026-12-11
+- Playground: live input. While the program waits for a line, background tasks (`time.wait`) keep running and print on time; the input row stays open, so you can type a line or press Ctrl+D at any moment. (Technique: each pass replays the program in virtual time with time-stamped input lines, so there is no `SharedArrayBuffer` requirement and it works on GitHub Pages.) Prepared input in the "Prepared input" field works as before.
 ## 0.16.1 — 2026-12-11
 - Fix: in the C CLI, `request.line()` / `request.lines()` blocked the whole program while waiting for input, so background tasks (`time.wait`) froze until Ctrl+D. Now, while no input is available and other tasks are alive, they keep running (stdin is polled every 20 ms). Embedders can opt in with `prism_set_input_ready`.
 

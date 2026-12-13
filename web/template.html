@@ -766,13 +766,13 @@ text.json() json_str(x)</pre></section>
     'function flush(){if(batch.length){self.postMessage({type:"out",lines:batch});batch=[];}last=Date.now();}' +
     'var mem={};var vfs={read:function(p){if(!(p in mem))throw new Error("No such file or directory");return mem[p];},write:function(p,t,m){mem[p]=(m==="a"&&p in mem?mem[p]:"")+t;},exists:function(p){return p in mem;},remove:function(p){if(!(p in mem))throw new Error("No such file or directory");delete mem[p];},list:function(p){var q=p==="."?"":p.replace(/\\/$/,"")+"/";return Object.keys(mem).filter(function(k){return k.indexOf(q)===0&&k.slice(q.length).indexOf("/")<0;}).map(function(k){return k.slice(q.length);});}};' +
     'function xhr(m,u,h,b,t){var x=new XMLHttpRequest();x.open(m,u,false);for(var k in h)x.setRequestHeader(k,h[k]);try{x.send(b);}catch(e){throw new Error("network error or blocked by CORS");}if(x.status===0)throw new Error("network error or blocked by CORS");var hs={};x.getAllResponseHeaders().split("\\r\\n").forEach(function(l){var c=l.indexOf(":");if(c>0)hs[l.slice(0,c)]=l.slice(c+1).trim();});return {status:x.status,headers:hs,body:x.responseText};}' +
-    'var r=prismRun({fs:vfs,http:xhr,source:d.source,files:d.files,stdin:d.stdin,eof:d.eof,skip:d.skip,seed:d.seed,flush:flush,onSleep:function(ms){self.postMessage({type:"sleep",ms:ms});},print:function(s){batch.push(s);if(batch.length>=300||Date.now()-last>60)flush();}});' +
-    'flush();self.postMessage({type:"done",ok:r.ok,error:r.error,line:r.line,needInput:!!r.needInput,ms:performance.now()-t0});};';
+    'var r=prismRun({fs:vfs,http:xhr,source:d.source,files:d.files,stdin:d.stdin,eof:d.eof,live:d.live,stamps:d.stamps,eofAt:d.eofAt,until:d.until,skip:d.skip,seed:d.seed,flush:flush,onSleep:function(ms){self.postMessage({type:"sleep",ms:ms});},print:function(s){batch.push(s);if(batch.length>=300||Date.now()-last>60)flush();}});' +
+    'flush();self.postMessage({type:"done",ok:r.ok,error:r.error,line:r.line,needInput:!!r.needInput,wake:r.wake,ms:performance.now()-t0});};';
   var workerUrl = null;
   function getUrl() { if (!workerUrl) workerUrl = URL.createObjectURL(new Blob([ENGINE + GLUE], { type: 'text/javascript' })); return workerUrl; }
 
   function finish(kind, msg, ms, line) {
-    clearTimeout(timer); timer = null; inrow.hidden = true;
+    clearTimeout(timer); timer = null; inrow.hidden = true; if (session) clearTimeout(session.wakeTimer);
     runBtn.disabled = false; stopBtn.hidden = true;
     if (kind === 'ok') setStatus(tr('done') + (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + tr('ms'), 'ok');
     else if (kind === 'err') { setStatus(tr('error'), 'bad'); showError(msg, line); }
@@ -787,23 +787,32 @@ text.json() json_str(x)</pre></section>
   function echo(text) {
     var s = document.createElement('span'); s.className = 'echo'; s.textContent = text + '\n'; out.appendChild(s); out.scrollTop = out.scrollHeight;
   }
-  function awaitInput() {
+  /* программа ждёт ввод; если при этом живы задачи с time.wait, хост сам запустит следующий проход, когда им придёт время */
+  function awaitInput(wake) {
     killWorker(); clearTimeout(timer); timer = null;
+    var s = session; clearTimeout(s.wakeTimer);
     runBtn.disabled = false; stopBtn.hidden = false; setStatus(tr('waiting'));
-    inrow.hidden = false; live.value = ''; try { live.focus(); } catch (e) {}
+    if (!s.started || inrow.hidden) { inrow.hidden = false; live.value = ''; try { live.focus(); } catch (e) {} }
+    s.started = true;
+    if (s.interactive && typeof wake === 'number' && isFinite(wake)) {
+      s.lastWake = wake;
+      var id = runId;
+      s.wakeTimer = setTimeout(function () { if (id === runId && session === s) step(); }, Math.max(0, wake - (performance.now() - s.t0)));
+    }
   }
   function run() {
     killWorker(); runId++;
     var inter = $('stdin').value === '';
-    session = { interactive: inter, pre: stdinLines(), inputs: [], eof: false, shown: 0, seed: (Math.random() * 1e9) | 0 };
+    session = { interactive: inter, pre: stdinLines(), inputs: [], stamps: [], eof: false, eofAt: null, shown: 0, seed: (Math.random() * 1e9) | 0, t0: performance.now(), lastWake: 0 };
     clearOut(false); renderGutter(); inrow.hidden = true;
     step();
   }
   /* один проход программы; после ввода строки программа перезапускается, уже показанный вывод пропускается */
   function step() {
-    var id = ++runId, s = session;
-    runBtn.disabled = true; stopBtn.hidden = false; inrow.hidden = true; setStatus(tr('running'));
+    killWorker(); var id = ++runId, s = session;
+    clearTimeout(session.wakeTimer); runBtn.disabled = true; stopBtn.hidden = false; if (!s.interactive || !s.started) inrow.hidden = true; setStatus(tr('running'));
     var payload = { source: state.files.main, files: state.files, stdin: s.interactive ? s.inputs : s.pre, eof: s.interactive ? s.eof : true, skip: s.shown, seed: s.seed };
+    if (s.interactive) { payload.live = true; payload.stamps = s.stamps; payload.eofAt = s.eofAt; payload.until = Math.max(performance.now() - s.t0, s.lastWake); }
     var w; try { w = new Worker(getUrl()); } catch (e) { w = null; }
     if (!w) { runInline(payload, id); return; }
     worker = w;
@@ -811,7 +820,7 @@ text.json() json_str(x)</pre></section>
       if (id !== runId) return; var m = e.data;
       if (m.type === 'out') { s.shown += m.lines.length; appendLines(m.lines); }
       else if (m.type === 'sleep') { extra += m.ms; armTimer(); }
-      else if (m.type === 'done') { killWorker(); if (m.needInput) awaitInput(); else if (m.ok) finish('ok', '', m.ms); else finish('err', m.error, m.ms, m.line); }
+      else if (m.type === 'done') { killWorker(); if (m.needInput) awaitInput(m.wake); else if (m.ok) finish('ok', '', m.ms); else finish('err', m.error, m.ms, m.line); }
     };
     w.onerror = function (e) { if (id !== runId) return; killWorker(); finish('err', tr('internal') + (e.message || tr('crash')), 0, null); };
     var extra = 0, t0 = Date.now();
@@ -829,15 +838,15 @@ text.json() json_str(x)</pre></section>
       payload.print = function (x) { batch.push(x); };
       var r = f(payload);
       s.shown += batch.length; appendLines(batch);
-      if (r.needInput) awaitInput(); else r.ok ? finish('ok', '', performance.now() - t0) : finish('err', r.error, 0, r.line);
+      if (r.needInput) awaitInput(r.wake); else r.ok ? finish('ok', '', performance.now() - t0) : finish('err', r.error, 0, r.line);
     } catch (e) { finish('err', tr('internal') + e.message, 0, null); }
   }
   inrow.addEventListener('submit', function (e) {
     e.preventDefault(); if (!session || inrow.hidden) return;
-    var text = live.value; session.inputs.push(text); echo('› ' + text); step();
+    var text = live.value; session.inputs.push(text); session.stamps.push(performance.now() - session.t0); live.value = ''; echo('› ' + text); step();
   });
   $('eof').addEventListener('click', function () {
-    if (!session || inrow.hidden) return; session.eof = true; echo('^D'); step();
+    if (!session || inrow.hidden) return; session.eof = true; session.eofAt = performance.now() - session.t0; echo('^D'); step();
   });
   live.addEventListener('keydown', function (e) {
     if (e.ctrlKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); $('eof').click(); }

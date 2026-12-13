@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Дела на Prism</title>
+<style>body{font:16px system-ui;max-width:28rem;margin:2rem auto;padding:0 1rem}li{padding:.3rem 0;cursor:pointer}li.done{text-decoration:line-through;opacity:.5}</style>
+<h1>Дела</h1>
+<form id="f"><input id="t" placeholder="Что сделать?"> <button>Добавить</button></form>
+<ul id="list"></ul>
+<p id="info"></p>
+
+<script src="prism.js"></script>
+<script type="text/prism">
+list = query("#list")
+info = query("#info")
+total := 0
+
+refresh() =
+    left = query_all("li").filter(x -> not x.has_class("done")).len()
+    info.text := `осталось: {left} из {total}`
+
+query("#f").on_submit:: e ->
+    box = query("#t")
+    is box.value.trim() != "" ->
+        li = create("li", box.value.trim())
+        li.on_click:: _ ->
+            li.toggle_class("done")
+            refresh()
+        list.append(li)
+        total += 1
+        box.value := ""
+        refresh()
+refresh()
+</script>
+</html>

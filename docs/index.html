@@ -639,7 +639,7 @@ function suggestName(name, cands) {
 }
 class TrySig { constructor(v) { this.v = v; } }
 class RetSig { constructor(v) { this.v = v; } }   /* return из ветки is/else: выход из ближайшей функции */
-class NeedInput extends Error { constructor() { super('input required'); } }
+class NeedInput extends Error { constructor(wake) { super('input required'); this.wake = wake === undefined ? Infinity : wake; } }   /* wake: виртуальное время (мс), когда задачам снова есть что делать */
 class PError { constructor(message, ex) { this.message = message; this.ex = ex || null; } }   /* ex: поля ошибки (kind, line, status, body, ...) */
 class Stream { constructor(mk, stateful) { this.mk = mk; this.stateful = !!stateful; } [Symbol.iterator]() { return this.mk(); } }
 const TYPE = Symbol('type'); /* скрытая метка типа у объекта */
@@ -647,6 +647,9 @@ class TypeDef { constructor(name, fields, env) { this.name = name; this.fields =
 class ArrChain extends Stream {} /* цепочка над массивом: выполняется поэлементно, в конце превращается в массив */
 class Closure { constructor(params, body, env, isBlock, name) { this.params = params; this.body = body; this.env = env; this.isBlock = isBlock; this.name = name || null; this.clauses = null; } }
 class Native { constructor(name, fn) { this.name = name; this.fn = fn; } }
+/* объект хоста (страница браузера): get/set вызывают JS; Listenable — поток событий: `el.on_click:: e -> …` подписывает тело и сразу возвращается */
+class HostObj { constructor(kind, get, set, raw) { this.kind = kind; this.get = get; this.set = set; this.raw = raw; } }
+class Listenable { constructor(listen) { this.listen = listen; } }
 class Task { constructor(gen) { this.gen = gen; this.done = false; this.value = null; this.error = null; this.wake = undefined; this.waitFor = null; this.running = false; this.awaited = false; } }
 
 function afterHint(t) {   /* пояснение к «unexpected X after expression» */
@@ -1924,7 +1927,7 @@ function toV1(toks, opts) {
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
-const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !(v instanceof Uint8Array) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task);
+const isPlain = v => v !== null && typeof v === 'object' && !(v instanceof Dec) && !(v instanceof Uint8Array) && !Array.isArray(v) && !(v instanceof Stream) && !(v instanceof PError) && !(v instanceof Closure) && !(v instanceof Native) && !(v instanceof TypeDef) && !(v instanceof Task) && !(v instanceof HostObj) && !(v instanceof Listenable);
 function typeOf(v) {
   if (v === null || v === undefined) return 'none';
   if (typeof v === 'boolean') return 'bool';
@@ -1937,6 +1940,8 @@ function typeOf(v) {
   if (v instanceof PError) return 'error';
   if (v instanceof TypeDef) return 'type';
   if (v instanceof Task) return 'task';
+  if (v instanceof HostObj) return v.kind;
+  if (v instanceof Listenable) return 'events';
   if (v instanceof Uint8Array) return 'bytes';
   if (v[TYPE]) return v[TYPE].name;
   return 'object';
@@ -1954,6 +1959,8 @@ function repr(v) {
   if (v instanceof Native) return '<fn ' + v.name + '>';
   if (v instanceof PError) return 'error(' + repr(v.message) + ')';
   if (v instanceof TypeDef) return '<type ' + v.name + '>';
+  if (v instanceof HostObj) return '<' + v.kind + '>';
+  if (v instanceof Listenable) return '<events>';
   if (v instanceof Task) return '<task' + (v.done ? ' done' : '') + '>';
   if (v instanceof Uint8Array) { let t = '<bytes'; for (let i = 0; i < Math.min(v.length, 32); i++) t += ' ' + v[i].toString(16).padStart(2, '0'); if (v.length > 32) t += ' ... ' + v.length + ' bytes'; return t + '>'; }
   const body = Object.keys(v).map(k => k + ': ' + repr(v[k])).join(', '), nm = v[TYPE] ? v[TYPE].name : '';
@@ -2064,7 +2071,7 @@ class Interp {
   constructor(opts) {
     this.opts = opts; this.files = opts.files || {}; this.stdin = (opts.stdin || []).slice(); this.stdinPos = 0;
     this.lines = 0; this.maxLines = opts.maxLines || 20000; this.cache = new Map();
-    this.tasks = []; this.main = null; this.warp = 0; this.t0 = performance.now();
+    this.tasks = []; this.main = null; this.warp = 0; this.vt = 0; this.t0 = performance.now();
     this.globals = new Env(null); this.setupGlobals();
     if (typeof PRELUDE_SRC === 'string') { this.exec(this.parseSrc(PRELUDE_SRC), this.globals); this.lines = 0; }   /* библиотека на Prismflow */
   }
@@ -2095,6 +2102,7 @@ class Interp {
     const prog = this.parseSrc(src);
     const env = new Env(this.globals);
     if (prog.hw) this.main = this.spawn(this.gExec(prog, env)); else { try { this.exec(prog, env); if (this.last instanceof Stream) for (const _ of this.last); } catch (e) { if (!(e instanceof RetSig)) throw e; } }
+    if (this.opts.page) { this.pagePump(); return; }   /* страница: задачи ведёт браузер (setTimeout), а не блокирующий цикл */
     this.drain();
   }
   loadModule(name, n) {
@@ -2339,13 +2347,19 @@ class Interp {
       f.b.v = this.compound(op, f.b.v, val, n);
       return f.b.v;
     }
-    if (op === '=') throw this.err('cannot assign to a field or element with =', n);
+    if (op === '=' && !(t.type === 'Member' && this.opts.page)) throw this.err('cannot assign to a field or element with =', n);
     const root = this.rootIdent(t);
+    let cont0;
+    if (t.type === 'Member') {   /* поле объекта страницы: el.text := "…", query("#x").value := "" */
+      cont0 = this.ev(t.obj, env);
+      if (cont0 instanceof HostObj) { const cur = op === ':=' || op === '=' ? null : cont0.get(t.name, this, n); const nv = op === ':=' || op === '=' ? val : this.compound(op, cur, val, n); cont0.set(t.name, nv, this, n); return nv; }
+    }
+    if (op === '=') throw this.err('cannot assign a field or element with =', n);
     if (!root) throw this.err('cannot assign to an expression result', n);
     const f = this.findBinding(env, root.name);
     if (!f) throw this.err('undefined variable "' + root.name + '"', n);
     this.checkContent(f, root.name, n);
-    const cont = this.ev(t.obj, env);
+    const cont = cont0 !== undefined ? cont0 : this.ev(t.obj, env);
     if (t.type === 'Member') {
       if (!isPlain(cont)) throw this.err('cannot assign a field of ' + typeOf(cont) + '', n);
       const cur = Object.prototype.hasOwnProperty.call(cont, t.name) ? cont[t.name] : null;
@@ -2732,6 +2746,7 @@ class Interp {
       let i = 0n; for (const x of this.iterOf(raw, n)) if (call([i++, x])) break;
       return null;
     }
+    if (raw instanceof Listenable) { raw.listen(x => { try { call([x]); } catch (e) { if (this.opts.onError) this.opts.onError(e); else throw e; } if (this.pagePump) this.pagePump(); }); return null; }   /* поток событий: тело вызывается на каждое событие */
     const src = this.iterOf(raw, n);
     if (n.par && src instanceof Stream && src.stateful) throw this.err('::par cannot be used on a stateful stream', n);
     if (f instanceof Closure && !f.clauses && !f.async && f.params.length === 1 && f.params[0].k === 'id') {
@@ -2896,7 +2911,7 @@ function markHw(n) {
 }
 
 Object.assign(Interp.prototype, {
-  now() { return performance.now() + this.warp; },
+  now() { return this.opts.live ? this.vt : performance.now() + this.warp; },
   spawn(gen) { const t = new Task(gen); this.tasks.push(t); (this.allTasks || (this.allTasks = [])).push(t); this.resume(t); return t; },
   resume(t) {
     t.wake = undefined; t.waitFor = null; t.running = true;
@@ -2929,6 +2944,10 @@ Object.assign(Interp.prototype, {
     const d = w - this.now();
     if (d <= 0) return;
     const o = this.opts;
+    if (o.live) {   /* живой ввод: время виртуальное, настоящее ожидание делает хост; дальше `until` не идём */
+      if (w > o.until + 0.001) { this.vt = o.until; throw new NeedInput(w); }
+      this.vt = w; return;
+    }
     if (o.skip > 0 && this.lines <= o.skip) { this.warp += d; return; } // повторный проход после ввода: уже прошедшее ожидание не повторяем
     if (o.flush) o.flush();
     if (o.onSleep) o.onSleep(d);
@@ -2941,6 +2960,37 @@ Object.assign(Interp.prototype, {
     this.loop(() => m && m.done && m.error);
     if (m && m.error) throw m.error;
     for (const t of this.allTasks || []) if (t.error && !t.awaited) throw t.error;
+  },
+  /* живой режим (плейграунд): ждём строку ввода, пока идут фоновые задачи; stamps[i] — виртуальное время появления i-й строки */
+  liveMore() {
+    const o = this.opts;
+    if (this.stdinPos < this.stdin.length) {
+      const ts = o.stamps[this.stdinPos] || 0;
+      if (ts > this.vt) this.loop(() => false, ts);
+      return true;
+    }
+    if (o.eofAt !== null && o.eofAt !== undefined) { if (o.eofAt > this.vt) this.loop(() => false, o.eofAt); return false; }
+    this.loop(() => false, o.until + 0.001);   /* включительно: задачи, проснувшиеся ровно в until, тоже идут */
+    let w = Infinity;
+    for (const t of this.tasks) if (!t.done && t.wake !== undefined && t.wake < w) w = t.wake;
+    throw new NeedInput(w);
+  },
+  /* страница: неблокирующий шаг планировщика; следующий шаг ставим через setTimeout на ближайшее пробуждение */
+  pagePump() {
+    if (this._pumping) return; this._pumping = true;
+    try {
+      for (;;) {
+        this.tasks = this.tasks.filter(t => !t.done);
+        const rd = this.tasks.filter(t => this.ready(t));
+        if (!rd.length) break;
+        for (const t of rd) if (this.ready(t)) this.resume(t);
+      }
+      for (const t of this.allTasks || []) if (t.error && !t.awaited && !t.reported) { t.reported = true; if (this.opts.onError) this.opts.onError(t.error); }
+    } finally { this._pumping = false; }
+    let w = Infinity;
+    for (const t of this.tasks) if (!t.done && t.wake !== undefined && t.wake < w) w = t.wake;
+    clearTimeout(this._pt);
+    if (w !== Infinity) this._pt = setTimeout(() => this.pagePump(), Math.max(0, w - this.now()));
   },
   runFor(ms) { this.loop(() => false, this.now() + ms); },
   syncAwait(v, n) {
@@ -3055,6 +3105,7 @@ Object.assign(Interp.prototype, {
   *gForeach(n, env) {
     const raw = n.src.hw ? yield* this.gEv(n.src, env) : this.evRaw(n.src, env);
     const f = n.fn.hw ? yield* this.gEv(n.fn, env) : this.ev(n.fn, env);
+    if (raw instanceof Listenable) { raw.listen(x => { try { this.callFn(f, [x], false, n); } catch (e) { if (this.opts.onError) this.opts.onError(e); else throw e; } if (this.pagePump) this.pagePump(); }); return null; }
     const inline = f instanceof Closure && f.async && !f.clauses && !n.par;
     const call = function* (self, args) {
       try {
@@ -3761,7 +3812,7 @@ Object.assign(Interp.prototype, {
     let seed = (self.opts.seed || 0x9e3779b9) >>> 0;
     def('random', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
     /* есть ли ещё строка ввода; если её нет и ввод не закрыт (eof:false) - программа ждёт пользователя */
-    const more = () => { if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
+    const more = () => { if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
     g.vars.set('time', { v: self.makeTime(), mut: false });
 
     /* ---- JSON, file, http: доступ даёт хост (opts.fs / opts.http), по умолчанию выключено; ошибки — значениями error(...) ---- */
@@ -4107,7 +4158,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.16.1', engine: 'js', os: osn, sandbox: false,
+        version: '0.17.1', engine: 'js', os: osn, sandbox: false,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -4300,6 +4351,7 @@ Object.assign(Interp.prototype, {
   },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
+    if (o instanceof HostObj) { const r = o.get(name, this, n); if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
     if (o instanceof Uint8Array) return this.bytesMember(o, name, n, env);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
@@ -4636,7 +4688,7 @@ function prismRun(opts) {
   const it = new Interp(opts);
   try { it.runMain(opts.source); return { ok: true }; }
   catch (e) {
-    if (e instanceof NeedInput) return { ok: false, needInput: true }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
+    if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };
 const PRELUDE_SRC = "// Стандартная библиотека Prismflow, написанная на самом Prismflow:\n// один и тот же текст исполняют C-ядро и JS-песочница.\n// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).\n\n// ---- числа ----\nlcm a b = is a == 0 or b == 0 -> 0 else -> div(abs(a * b), gcd(a, b))\nfactorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\nprod xs = xs.reduce(1, (a, b) -> a * b)\ncomb n k =\n    is k < 0 or k > n -> 0\n    else -> div(factorial(n), factorial(k) * factorial(n - k))\nbit_count n =\n    bits := 0\n    m := n\n    range(64):: _i\n        is m <= 0 -> stop\n        bits := bits + m % 2\n        m := div(m, 2)\n    bits\nisqrt n =\n    is n < 0 -> error(\"isqrt: negative number\")\n    is n < 2 -> n\n    else ->\n        nr x = div(x + div(n, x), 2)\n        nr.from(n).until(x -> x * x <= n).last()\n\n// ---- потоки ----\nuntil s p =\n    done := false\n    chk x =\n        r = not done\n        done := p(x)\n        r\n    s.take_while(chk)\niterate f x = f.from(x)\nunfold f seed =\n    st := seed\n    step _k =\n        r = f(st)\n        is r == none -> none\n        else ->\n            st := r[1]\n            r[0]\n    step.from(0).skip(1).take_while(x -> x != none)\n\n// ---- поиск в отсортированном массиве ----\nbisect_left xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is xs[mid] < x -> lo := mid + 1\n        else -> hi := mid\n    lo\nbisect_right xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is x < xs[mid] -> hi := mid\n        else -> lo := mid + 1\n    lo\npartition_point xs p =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is p(xs[mid]) -> lo := mid + 1\n        else -> hi := mid\n    lo\n\n// ---- куча (минимальная; элементы сравниваются как числа, строки или массивы) ----\nheap_push h x =\n    h += x\n    i := len(h) - 1\n    range(64):: _k\n        is i <= 0 -> stop\n        par = div(i - 1, 2)\n        is h[i] < h[par] ->\n            h[i], h[par] := h[par], h[i]\n            i := par\n        else -> stop\n    none\nheap_peek h = is len(h) == 0 -> error(\"heap_peek: heap is empty\") else -> h[0]\nheap_pop h =\n    is len(h) == 0 -> error(\"heap_pop: heap is empty\")\n    else ->\n        top = h[0]\n        tail = h.pop()\n        is len(h) > 0 ->\n            h[0] := tail\n            i := 0\n            range(64):: _k\n                l = 2 * i + 1\n                is l >= len(h) -> stop\n                r = l + 1\n                c = is r < len(h) and h[r] < h[l] -> r else -> l\n                is h[c] < h[i] ->\n                    h[c], h[i] := h[i], h[c]\n                    i := c\n                else -> stop\n        top\n\n// ---- массивы ----\ntranspose m = is len(m) == 0 -> [] else -> range(len(m[0])).map(j -> m.map(r -> r[j]).to_list()).to_list()\nrotate xs k =\n    n = len(xs)\n    is n == 0 -> xs\n    else ->\n        s = k % n\n        [...xs[s..n], ...xs[0..s]]\n\n// ---- комбинаторика (результат — массив массивов) ----\nproduct xs ys = xs.map(x -> ys.map(y -> [x, y]).to_list()).flat().to_list()\ncombinations xs k =\n    is k == 0 -> [[]]\n    is len(xs) < k -> []\n    else ->\n        head = xs[0]\n        tl = xs[1..len(xs)]\n        with_head = combinations(tl, k - 1).map(c -> [head, ...c]).to_list()\n        [...with_head, ...combinations(tl, k)]\n_perm_at xs i = permutations([...xs[0..i], ...xs[i + 1..len(xs)]]).map(p -> [xs[i], ...p]).to_list()\npermutations xs =\n    is len(xs) <= 1 -> [xs]\n    else -> range(len(xs)).map(i -> _perm_at(xs, i)).flat().to_list()\n";
@@ -6420,13 +6472,13 @@ const EXAMPLES = { ru: EX_RU, en: EX_EN };
     'function flush(){if(batch.length){self.postMessage({type:"out",lines:batch});batch=[];}last=Date.now();}' +
     'var mem={};var vfs={read:function(p){if(!(p in mem))throw new Error("No such file or directory");return mem[p];},write:function(p,t,m){mem[p]=(m==="a"&&p in mem?mem[p]:"")+t;},exists:function(p){return p in mem;},remove:function(p){if(!(p in mem))throw new Error("No such file or directory");delete mem[p];},list:function(p){var q=p==="."?"":p.replace(/\\/$/,"")+"/";return Object.keys(mem).filter(function(k){return k.indexOf(q)===0&&k.slice(q.length).indexOf("/")<0;}).map(function(k){return k.slice(q.length);});}};' +
     'function xhr(m,u,h,b,t){var x=new XMLHttpRequest();x.open(m,u,false);for(var k in h)x.setRequestHeader(k,h[k]);try{x.send(b);}catch(e){throw new Error("network error or blocked by CORS");}if(x.status===0)throw new Error("network error or blocked by CORS");var hs={};x.getAllResponseHeaders().split("\\r\\n").forEach(function(l){var c=l.indexOf(":");if(c>0)hs[l.slice(0,c)]=l.slice(c+1).trim();});return {status:x.status,headers:hs,body:x.responseText};}' +
-    'var r=prismRun({fs:vfs,http:xhr,source:d.source,files:d.files,stdin:d.stdin,eof:d.eof,skip:d.skip,seed:d.seed,flush:flush,onSleep:function(ms){self.postMessage({type:"sleep",ms:ms});},print:function(s){batch.push(s);if(batch.length>=300||Date.now()-last>60)flush();}});' +
-    'flush();self.postMessage({type:"done",ok:r.ok,error:r.error,line:r.line,needInput:!!r.needInput,ms:performance.now()-t0});};';
+    'var r=prismRun({fs:vfs,http:xhr,source:d.source,files:d.files,stdin:d.stdin,eof:d.eof,live:d.live,stamps:d.stamps,eofAt:d.eofAt,until:d.until,skip:d.skip,seed:d.seed,flush:flush,onSleep:function(ms){self.postMessage({type:"sleep",ms:ms});},print:function(s){batch.push(s);if(batch.length>=300||Date.now()-last>60)flush();}});' +
+    'flush();self.postMessage({type:"done",ok:r.ok,error:r.error,line:r.line,needInput:!!r.needInput,wake:r.wake,ms:performance.now()-t0});};';
   var workerUrl = null;
   function getUrl() { if (!workerUrl) workerUrl = URL.createObjectURL(new Blob([ENGINE + GLUE], { type: 'text/javascript' })); return workerUrl; }
 
   function finish(kind, msg, ms, line) {
-    clearTimeout(timer); timer = null; inrow.hidden = true;
+    clearTimeout(timer); timer = null; inrow.hidden = true; if (session) clearTimeout(session.wakeTimer);
     runBtn.disabled = false; stopBtn.hidden = true;
     if (kind === 'ok') setStatus(tr('done') + (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + tr('ms'), 'ok');
     else if (kind === 'err') { setStatus(tr('error'), 'bad'); showError(msg, line); }
@@ -6441,23 +6493,32 @@ const EXAMPLES = { ru: EX_RU, en: EX_EN };
   function echo(text) {
     var s = document.createElement('span'); s.className = 'echo'; s.textContent = text + '\n'; out.appendChild(s); out.scrollTop = out.scrollHeight;
   }
-  function awaitInput() {
+  /* программа ждёт ввод; если при этом живы задачи с time.wait, хост сам запустит следующий проход, когда им придёт время */
+  function awaitInput(wake) {
     killWorker(); clearTimeout(timer); timer = null;
+    var s = session; clearTimeout(s.wakeTimer);
     runBtn.disabled = false; stopBtn.hidden = false; setStatus(tr('waiting'));
-    inrow.hidden = false; live.value = ''; try { live.focus(); } catch (e) {}
+    if (!s.started || inrow.hidden) { inrow.hidden = false; live.value = ''; try { live.focus(); } catch (e) {} }
+    s.started = true;
+    if (s.interactive && typeof wake === 'number' && isFinite(wake)) {
+      s.lastWake = wake;
+      var id = runId;
+      s.wakeTimer = setTimeout(function () { if (id === runId && session === s) step(); }, Math.max(0, wake - (performance.now() - s.t0)));
+    }
   }
   function run() {
     killWorker(); runId++;
     var inter = $('stdin').value === '';
-    session = { interactive: inter, pre: stdinLines(), inputs: [], eof: false, shown: 0, seed: (Math.random() * 1e9) | 0 };
+    session = { interactive: inter, pre: stdinLines(), inputs: [], stamps: [], eof: false, eofAt: null, shown: 0, seed: (Math.random() * 1e9) | 0, t0: performance.now(), lastWake: 0 };
     clearOut(false); renderGutter(); inrow.hidden = true;
     step();
   }
   /* один проход программы; после ввода строки программа перезапускается, уже показанный вывод пропускается */
   function step() {
-    var id = ++runId, s = session;
-    runBtn.disabled = true; stopBtn.hidden = false; inrow.hidden = true; setStatus(tr('running'));
+    killWorker(); var id = ++runId, s = session;
+    clearTimeout(session.wakeTimer); runBtn.disabled = true; stopBtn.hidden = false; if (!s.interactive || !s.started) inrow.hidden = true; setStatus(tr('running'));
     var payload = { source: state.files.main, files: state.files, stdin: s.interactive ? s.inputs : s.pre, eof: s.interactive ? s.eof : true, skip: s.shown, seed: s.seed };
+    if (s.interactive) { payload.live = true; payload.stamps = s.stamps; payload.eofAt = s.eofAt; payload.until = Math.max(performance.now() - s.t0, s.lastWake); }
     var w; try { w = new Worker(getUrl()); } catch (e) { w = null; }
     if (!w) { runInline(payload, id); return; }
     worker = w;
@@ -6465,7 +6526,7 @@ const EXAMPLES = { ru: EX_RU, en: EX_EN };
       if (id !== runId) return; var m = e.data;
       if (m.type === 'out') { s.shown += m.lines.length; appendLines(m.lines); }
       else if (m.type === 'sleep') { extra += m.ms; armTimer(); }
-      else if (m.type === 'done') { killWorker(); if (m.needInput) awaitInput(); else if (m.ok) finish('ok', '', m.ms); else finish('err', m.error, m.ms, m.line); }
+      else if (m.type === 'done') { killWorker(); if (m.needInput) awaitInput(m.wake); else if (m.ok) finish('ok', '', m.ms); else finish('err', m.error, m.ms, m.line); }
     };
     w.onerror = function (e) { if (id !== runId) return; killWorker(); finish('err', tr('internal') + (e.message || tr('crash')), 0, null); };
     var extra = 0, t0 = Date.now();
@@ -6483,15 +6544,15 @@ const EXAMPLES = { ru: EX_RU, en: EX_EN };
       payload.print = function (x) { batch.push(x); };
       var r = f(payload);
       s.shown += batch.length; appendLines(batch);
-      if (r.needInput) awaitInput(); else r.ok ? finish('ok', '', performance.now() - t0) : finish('err', r.error, 0, r.line);
+      if (r.needInput) awaitInput(r.wake); else r.ok ? finish('ok', '', performance.now() - t0) : finish('err', r.error, 0, r.line);
     } catch (e) { finish('err', tr('internal') + e.message, 0, null); }
   }
   inrow.addEventListener('submit', function (e) {
     e.preventDefault(); if (!session || inrow.hidden) return;
-    var text = live.value; session.inputs.push(text); echo('› ' + text); step();
+    var text = live.value; session.inputs.push(text); session.stamps.push(performance.now() - session.t0); live.value = ''; echo('› ' + text); step();
   });
   $('eof').addEventListener('click', function () {
-    if (!session || inrow.hidden) return; session.eof = true; echo('^D'); step();
+    if (!session || inrow.hidden) return; session.eof = true; session.eofAt = performance.now() - session.t0; echo('^D'); step();
   });
   live.addEventListener('keydown', function (e) {
     if (e.ctrlKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); $('eof').click(); }

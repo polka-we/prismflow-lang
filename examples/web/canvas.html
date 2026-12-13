@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мяч на Prism</title>
+<canvas id="c" width="320" height="200" style="border:1px solid #888;touch-action:none"></canvas>
+<p id="info">Тапни по полю — мяч прыгнет туда.</p>
+<script src="prism.js"></script>
+<script type="text/prism">
+c = query("#c")
+ctx = c.getContext("2d")
+x := 160.0
+y := 100.0
+vx := 3.0
+vy := 2.0
+
+c.on_click:: e ->
+    r = c.getBoundingClientRect()
+    x := e.x - r.left
+    y := e.y - r.top
+
+every(16):: _ ->
+    x += vx
+    y += vy
+    is x < 10 or x > 310 -> vx := -vx
+    is y < 10 or y > 190 -> vy := -vy
+    ctx.fillStyle := "#111"
+    ctx.fillRect(0, 0, 320, 200)
+    ctx.fillStyle := "orange"
+    ctx.beginPath()
+    ctx.arc(x, y, 10, 0, 6.2832)
+    ctx.fill()
+</script>
+</html>

@@ -16,7 +16,7 @@ function markHw(n) {
 }
 
 Object.assign(Interp.prototype, {
-  now() { return performance.now() + this.warp; },
+  now() { return this.opts.live ? this.vt : performance.now() + this.warp; },
   spawn(gen) { const t = new Task(gen); this.tasks.push(t); (this.allTasks || (this.allTasks = [])).push(t); this.resume(t); return t; },
   resume(t) {
     t.wake = undefined; t.waitFor = null; t.running = true;
@@ -49,6 +49,10 @@ Object.assign(Interp.prototype, {
     const d = w - this.now();
     if (d <= 0) return;
     const o = this.opts;
+    if (o.live) {   /* живой ввод: время виртуальное, настоящее ожидание делает хост; дальше `until` не идём */
+      if (w > o.until + 0.001) { this.vt = o.until; throw new NeedInput(w); }
+      this.vt = w; return;
+    }
     if (o.skip > 0 && this.lines <= o.skip) { this.warp += d; return; } // повторный проход после ввода: уже прошедшее ожидание не повторяем
     if (o.flush) o.flush();
     if (o.onSleep) o.onSleep(d);
@@ -61,6 +65,37 @@ Object.assign(Interp.prototype, {
     this.loop(() => m && m.done && m.error);
     if (m && m.error) throw m.error;
     for (const t of this.allTasks || []) if (t.error && !t.awaited) throw t.error;
+  },
+  /* живой режим (плейграунд): ждём строку ввода, пока идут фоновые задачи; stamps[i] — виртуальное время появления i-й строки */
+  liveMore() {
+    const o = this.opts;
+    if (this.stdinPos < this.stdin.length) {
+      const ts = o.stamps[this.stdinPos] || 0;
+      if (ts > this.vt) this.loop(() => false, ts);
+      return true;
+    }
+    if (o.eofAt !== null && o.eofAt !== undefined) { if (o.eofAt > this.vt) this.loop(() => false, o.eofAt); return false; }
+    this.loop(() => false, o.until + 0.001);   /* включительно: задачи, проснувшиеся ровно в until, тоже идут */
+    let w = Infinity;
+    for (const t of this.tasks) if (!t.done && t.wake !== undefined && t.wake < w) w = t.wake;
+    throw new NeedInput(w);
+  },
+  /* страница: неблокирующий шаг планировщика; следующий шаг ставим через setTimeout на ближайшее пробуждение */
+  pagePump() {
+    if (this._pumping) return; this._pumping = true;
+    try {
+      for (;;) {
+        this.tasks = this.tasks.filter(t => !t.done);
+        const rd = this.tasks.filter(t => this.ready(t));
+        if (!rd.length) break;
+        for (const t of rd) if (this.ready(t)) this.resume(t);
+      }
+      for (const t of this.allTasks || []) if (t.error && !t.awaited && !t.reported) { t.reported = true; if (this.opts.onError) this.opts.onError(t.error); }
+    } finally { this._pumping = false; }
+    let w = Infinity;
+    for (const t of this.tasks) if (!t.done && t.wake !== undefined && t.wake < w) w = t.wake;
+    clearTimeout(this._pt);
+    if (w !== Infinity) this._pt = setTimeout(() => this.pagePump(), Math.max(0, w - this.now()));
   },
   runFor(ms) { this.loop(() => false, this.now() + ms); },
   syncAwait(v, n) {
@@ -175,6 +210,7 @@ Object.assign(Interp.prototype, {
   *gForeach(n, env) {
     const raw = n.src.hw ? yield* this.gEv(n.src, env) : this.evRaw(n.src, env);
     const f = n.fn.hw ? yield* this.gEv(n.fn, env) : this.ev(n.fn, env);
+    if (raw instanceof Listenable) { raw.listen(x => { try { this.callFn(f, [x], false, n); } catch (e) { if (this.opts.onError) this.opts.onError(e); else throw e; } if (this.pagePump) this.pagePump(); }); return null; }
     const inline = f instanceof Closure && f.async && !f.clauses && !n.par;
     const call = function* (self, args) {
       try {
