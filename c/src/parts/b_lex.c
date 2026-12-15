@@ -282,7 +282,7 @@ static void bracket_pass(VM *vm, TokVec *tv) {
                 if (is_open(x)) d++; else if (is_close(x)) d--;
                 else if (d == 0 && !strcmp(x->o, ":") && !x->adj) {
                     Tok *nx = &o[k + 1];
-                    if (k + 1 == j || op_is(nx, ",") || nx->t == TK_NL) x->del = 1;
+                    if ((k + 1 == j || op_is(nx, ",") || nx->t == TK_NL) && !is_close(&o[k - 1])) x->del = 1;
                 }
             }
         }
@@ -446,6 +446,7 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         if (e > start) { lines[nl].s = start; lines[nl].e = e; nl++; }
     }
     int *stack = (int *)amalloc(vm, sizeof(int) * (size_t)(nl + 2)); int sp = 0;
+    int *clo = (int *)amalloc(vm, sizeof(int) * (size_t)(nl + 2));   /* 1: после закрывающей } нужна ) от test-блока */
     int lastline = 1;
     for (int li = 0; li < nl; li++) {
         int n0 = lines[li].e - lines[li].s;
@@ -454,7 +455,17 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         int n = n0;
         int indent = L[0].col, ln = L[0].line;
         while (sp > 0 && indent < stack[sp - 1]) {
-            sp--; Tok b = mk_tok(TK_OP, "}", ln); b.gen = 1; tv_push(vm, out, b); tv_push(vm, out, mk_tok(TK_NL, NULL, ln));
+            sp--; Tok b = mk_tok(TK_OP, "}", ln); b.gen = 1; tv_push(vm, out, b); if (clo[sp]) { Tok c = mk_tok(TK_OP, ")", ln); c.gen = 1; tv_push(vm, out, c); } tv_push(vm, out, mk_tok(TK_NL, NULL, ln));
+        }
+        /* test "имя": тело  →  __test("имя", () -> тело): блок проверок, выполняется только под --test */
+        int tclose = 0;
+        if (n >= 3 && id_is(&L[0], "test") && L[1].t == TK_STR && op_is(&L[2], ":") && (n > 3 || (li + 1 < nl && in->v[lines[li + 1].s].col > indent))) {
+            Tok *M = (Tok *)amalloc(vm, sizeof(Tok) * (size_t)(n + 8)); int m = 0;
+            M[m++] = mk_id(vm, "__test", ln); M[m++] = mk_tok(TK_OP, "(", ln); M[m++] = L[1]; M[m++] = mk_tok(TK_OP, ",", ln);
+            M[m++] = mk_tok(TK_OP, "(", ln); M[m++] = mk_tok(TK_OP, ")", ln); M[m++] = mk_tok(TK_OP, "->", ln);
+            for (int k = 3; k < n; k++) M[m++] = L[k];
+            if (n > 3) M[m++] = mk_tok(TK_OP, ")", ln); else tclose = 1;
+            L = M; n = m;
         }
         /* xs::[par] a[,b] -> тело (в одну строку) */
         for (int k = 0; k < n; k++) {
@@ -479,13 +490,13 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         for (int k = 0; k < n - drop; k++) tv_push(vm, out, L[k]);
         if (open) {
             Tok b = mk_tok(TK_OP, "{", L[n - 1].line); b.gen = 1; tv_push(vm, out, b);
-            stack[sp++] = in->v[lines[li + 1].s].col;
+            clo[sp] = tclose; stack[sp++] = in->v[lines[li + 1].s].col;
         }
         tv_push(vm, out, mk_tok(TK_NL, NULL, L[n - 1].line));
         lastline = L[n - 1].line;
     }
     while (sp > 0) {
-        sp--; Tok b = mk_tok(TK_OP, "}", lastline); b.gen = 1; tv_push(vm, out, b); tv_push(vm, out, mk_tok(TK_NL, NULL, lastline));
+        sp--; Tok b = mk_tok(TK_OP, "}", lastline); b.gen = 1; tv_push(vm, out, b); if (clo[sp]) { Tok c = mk_tok(TK_OP, ")", lastline); c.gen = 1; tv_push(vm, out, c); } tv_push(vm, out, mk_tok(TK_NL, NULL, lastline));
     }
     tv_push(vm, out, mk_tok(TK_EOF, NULL, lastline));
 }
@@ -496,7 +507,13 @@ static void lambda_block_pass(VM *vm, TokVec *tv) {
     for (int i = 0; i < tv->n; i++) {
         Tok *t = &tv->v[i];
         if (is_open(t)) depth++; else if (is_close(t)) depth--;
-        if (!(depth > 0 && op_is(t, "->") && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
+        if (!(depth > 0 && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
+        if (!op_is(t, "->")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
+            if (!((op_is(t, "=") || op_is(t, ":")) && i >= 3 && op_is(&tv->v[i - 1], ")"))) continue;
+            int dd = 0, k0 = i - 1;
+            for (; k0 >= 0; k0--) { if (is_close(&tv->v[k0])) dd++; else if (is_open(&tv->v[k0])) { dd--; if (dd == 0) break; } }
+            if (k0 < 1 || tv->v[k0 - 1].t != TK_ID) continue;
+        }
         int b = i + 1; while (b < tv->n && tv->v[b].t == TK_NL) b++;
         if (b >= tv->n || tv->v[b].t == TK_EOF) continue;
         int bodyCol = tv->v[b].col, d = 0, e = -1;

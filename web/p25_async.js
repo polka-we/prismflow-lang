@@ -283,7 +283,7 @@ Object.assign(Interp.prototype, {
         if (a.length !== 1 || !isNum(a[0]) || Number(a[0]) < 0) throw new PrismError('time.wait(ms) takes one number >= 0');
         self.runFor(Number(a[0])); return null;
       }),
-      program: nat('program', () => self.now() - self.t0),
+      program: nat('program', () => self.now() - (self.opts.live ? 0 : self.t0)),
       time: nat('time', () => stamp(new Date(Date.now() + self.warp), false)),
       world: nat('world', () => stamp(new Date(Date.now() + self.warp), true)),
       now: nat('now', () => BigInt(Math.floor((Date.now() + self.warp) / 1000))),

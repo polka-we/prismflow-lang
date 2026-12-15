@@ -127,3 +127,42 @@ _perm_at xs i = permutations([...xs[0..i], ...xs[i + 1..len(xs)]]).map(p -> [xs[
 permutations xs =
     is len(xs) <= 1 -> [xs]
     else -> range(len(xs)).map(i -> _perm_at(xs, i)).flat().to_list()
+
+// ---- массивы: удобные имена и случайность ----
+drop xs n = xs.skip(n)
+drop_while xs f = xs.skip_while(f)
+sliding xs n = xs.window(n)
+flatten xs = xs.flat_map(x -> is type(x) == "array" -> flatten(x) else -> [x]).to_list()
+count_by xs f =
+    r := [:]
+    xs:: x ->
+        k = str(f(x))
+        r[k] := (is r.has(k) -> r[k] + 1 else -> 1)
+    r
+shuffle xs =
+    r := xs.copy()
+    range(len(r) - 1, 0, -1):: i ->
+        j = int(random() * (i + 1))
+        r[i], r[j] := r[j], r[i]
+    r
+sample(xs, n: none) =
+    is len(xs) == 0 -> error("sample: empty array")
+    is n == none -> xs[int(random() * len(xs))]
+    else -> shuffle(xs).take(n).to_list()
+
+// ---- тесты: test "имя": блок; запуск — prismflow --test file.pr ----
+_test_stats := [ok: 0, bad: 0]
+__test name f =
+    is system.testing ->
+        failed := none
+        f:().catch_error(e -> failed := e.message)
+        is failed == none ->
+            _test_stats.ok += 1
+            print(`ok    {name}`)
+        else ->
+            _test_stats.bad += 1
+            print(`FAIL  {name}: {failed}`)
+_test_report x =
+    total = _test_stats.ok + _test_stats.bad
+    print(`{total} tests: {_test_stats.ok} passed, {_test_stats.bad} failed`)
+    assert(_test_stats.bad == 0, `{_test_stats.bad} of {total} tests failed`)

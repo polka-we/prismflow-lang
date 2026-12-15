@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>draw.pr — рисование на Prism</title>
+<style>body{font:16px system-ui;text-align:center}canvas{border:1px solid #888}</style>
+<h2>Мячик</h2>
+<canvas id="c" width="320" height="200"></canvas>
+
+<script src="prism.js"></script>
+<script type="text/prism" src="draw.pr"></script>
+<script type="text/prism">
+ctx = query("#c").get_context("2d")
+x := 20
+y := 40
+dx := 3
+dy := 2
+every(20):: _ ->
+    x += dx
+    y += dy
+    is x < 12 or x > 308 -> dx := -dx
+    is y < 12 or y > 188 -> dy := -dy
+    ctx.wipe(320, 200, "#123")
+    ctx.line(0, 100, 320, 100, "#456")
+    ctx.disc(x, y, 12, "gold")
+    ctx.box(10, 10, 60, 6, "tomato")
+    ctx.label(`x={x} y={y}`, 80, 20, "white")
+</script>
+</html>

@@ -1,0 +1,12 @@
+add(a, b) = a + b
+test "add works":
+    assert_eq(add(1, 2), 3)
+    assert(add(2, 2) == 4, "two plus two")
+test "fails on purpose":
+    assert_eq(add(1, 1), 3)
+test "message":
+    assert(1 > 2, "one is not greater")
+test "one line": assert(true)
+test "runtime error":
+    x = 1 / 0
+print("done")

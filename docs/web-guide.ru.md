@@ -204,3 +204,19 @@ refresh()
 | `x.length` / `x.push` не работают | используй `x.len()` и `x += элемент` |
 
 Что читать дальше: [учебник](tutorial.ru.md) (все возможности языка), [плейграунд](https://polka-we.github.io/prismflow-lang/) и `examples/web/` в репозитории (`todo.html`, `canvas.html`).
+
+## Несколько блоков, внешний `.pr`, помощники
+
+Все блоки `<script type="text/prism">` страницы работают в общей области имён: поздний блок видит функции раннего. Код можно подключить через `src`:
+
+```html
+<script src="prism.js"></script>
+<script type="text/prism" src="draw.pr"></script>
+<script type="text/prism">
+ctx = query("#c").get_context("2d")
+ctx.wipe(320, 200, "#123")
+ctx.disc(100, 80, 12, "gold")
+</script>
+```
+
+`src=` работает по http/https (GitHub Pages подходит); с `file://` браузер запрещает загрузку — там вставляйте код прямо в страницу. Свои функции можно вызывать через точку у объектов страницы (`ctx.box(x, y, w, h, "red")` вызывает `box(ctx, x, y, w, h, "red")`). В `examples/web/draw.pr` есть `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` — готовая игра, где подпись обновляется через `score.changes::`.

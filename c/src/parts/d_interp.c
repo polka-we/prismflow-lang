@@ -402,7 +402,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
-enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_ARR = 100 };
+enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_ARR = 100 };
 static void srv_foreach(VM *vm, Value f, int line, int inl);
 static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line);
 static int srv_is_stream(Value v);
@@ -566,7 +566,7 @@ static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   
     Env *env = env_new(vm, f->env, 0);
     for (int i = 0; i < c->np; i++) {
         Pat *p = c->params[i]; Value a = i < nargs ? args[i] : ev(vm, c->defs[i], env);
-        if (p->k == P_ID) { Var *x = env_def(vm, env, p->name, a, 1); x->param = 1; x->frozen = 0; }
+        if (p->k == P_ID) { Var *x = env_def(vm, env, p->name, a, 1); x->param = 1; x->frozen = 0; x->w = 0; }
         else destructure(vm, p, a, env, 1, line);
     }
     Value result = run_clause(vm, c, env);
@@ -811,11 +811,18 @@ static Value compound(VM *vm, int op, Value cur, Value val, int line) {
 }
 
 static Value ev_assign_slow(VM *vm, Node *n, Env *env, Value val);
+static Value watch_store_var(VM *vm, Var *f, Value nv, int line);
+static Value watch_store_field(VM *vm, Obj *o, Str *k, Value nv, int line);
+static int watch_changes(VM *vm, Node *n, Env *env, Value *out);
+static int watch_guard(VM *vm, Node *n, Env *env, Value *out);
+static Value watch_register(VM *vm, Node *n, Value src, Value f);
+static int watch_source(Value v);
 static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *n, Env *env, Value val);
 static Value ev_assign(VM *vm, Node *n, Env *env) { Value v = evq(vm, n->b, env); if (__builtin_expect(vm->ctl, 0)) return V_none(); return ev_assign_core(vm, n, env, v); }
 static Value ev_assign_v(VM *vm, Node *n, Env *env, Value val) { return ev_assign_core(vm, n, env, val); }
 static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *n, Env *env, Value val) {
     Node *t = n->a;
+    if (__builtin_expect(g_watching, 0)) return ev_assign_slow(vm, n, env, val);
     if (t->type == N_IDENT && val.t == T_INT && n->op >= 1 && n->op <= 4) { /* x = v / x += v / x -= v / x *= v над целыми: без лишних проверок */
         int cr = 0; Var *f = env_find_cx(env, t, &cr);
         if (f && f->mut && !(cr & 1)) {
@@ -876,10 +883,11 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         int cr = 0; Var *f = env_find_cx(env, t, &cr);
         if (op == 1) {
             if (!f || (f >= vm->globals->vars && f < vm->globals->vars + vm->globals->n)) { env_def(vm, env, name, val, 1); return val; }   /* встроенные имена (sum, max, comb…) можно перекрыть своей переменной */
-            check_writable(vm, f, cr, name, line); if (vm->nmk && is_ptr_val(val)) esc_var(vm, cr >> 1); f->v = val; return val;
+            check_writable(vm, f, cr, name, line); if (vm->nmk && is_ptr_val(val)) esc_var(vm, cr >> 1); if (f->w) return watch_store_var(vm, f, val, line); f->v = val; return val;
         }
         if (!f) rt(vm, line, "undefined variable \"%s\"", name->s);
         if (f->v.t == T_ARR) check_content(vm, f, cr, name, line); else check_writable(vm, f, cr, name, line);
+        if (f->w) { Value nv = compound(vm, op, f->v, val, line); if (vm->nmk && is_ptr_val(nv)) esc_var(vm, cr >> 1); return watch_store_var(vm, f, nv, line); }
         f->v = compound(vm, op, f->v, val, line);
         if (vm->nmk && is_ptr_val(f->v)) esc_var(vm, cr >> 1);
         return f->v;
@@ -896,6 +904,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         int j = obj_find(cont.u.o, t->name);
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
+        if (cont.u.o->w) return watch_store_field(vm, cont.u.o, t->name, nv, line);
         obj_set(vm, cont.u.o, t->name, nv);
         return nv;
     }
@@ -915,6 +924,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
+        if (cont.u.o->w) return watch_store_field(vm, cont.u.o, k, nv, line);
         obj_set(vm, cont.u.o, k, nv);
         return nv;
     }
@@ -1176,6 +1186,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
         for (int i = 0; i < o->n; i++) { Value a[2]; a[0] = V_str(o->k[i]); a[1] = o->v[i]; vm->loopcall = !n->flag; Value rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); vm->loopcall = 0; drain_val(vm, rr, n->line); if (vm->ctl) { int c = vm->ctl; if (c == 3) break; vm->ctl = 0; if (c == 2) break; } }
         return V_none();
     }
+    if (src.t == T_STREAM && watch_source(src)) return watch_register(vm, n, src, f);
     if (srv_is_stream(src) && !n->op) {   /* поток запросов сервера: ошибка в обработчике — ответ 500, сервер живёт */
         int sinl = f.t == T_FN && !f.u.fn->multi && !f.u.fn->target && f.u.fn->cl[0].async && !n->flag;
         srv_foreach(vm, f, n->line, sinl); return V_none();
@@ -1242,7 +1253,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 Var *v0 = &env->vars[0];
                 if (env->n > 1 || env->vars != env->inl) { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; }
                 if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; }
-                v0 = &env->inl[0]; v0->name = pn; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0;
+                v0 = &env->inl[0]; v0->name = pn; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
                 env->n = 1; vm->inl = 0;
                 int mk = mk_push(vm);
                 env->iter = vm->iter;
@@ -1388,6 +1399,16 @@ static Value ev_ncall(VM *vm, Node *n, Env *env) {
     return call_named(vm, f, pos, npos, nn, nv, nnamed, n->line);
 }
 
+/* o.f(args), где f — пользовательская функция в поле объекта: внутри f доступно `this` (сам объект) */
+static Value bind_this(VM *vm, Value f, Value recv) {
+    Fn *fn = f.u.fn;
+    if (fn->target || fn->mname) return f;
+    Fn *f2 = (Fn *)amalloc(vm, sizeof(Fn)); *f2 = *fn;
+    Env *e2 = env_new(vm, fn->env, 0);
+    Var *x = &e2->inl[0]; x->name = S(vm, "this"); x->v = recv; x->mut = 1; x->param = 0; x->frozen = 0; x->w = 0;
+    e2->n = 1; f2->env = e2;
+    Value r = f; r.u.fn = f2; return r;
+}
 static Value ev_call(VM *vm, Node *n, Env *env) {
     if (n->pure == 1 && n->a->type == N_IDENT && n->n <= 6) {   /* быстрый путь: f(выражения) — простая функция из одной ветки без асинхронности */
         Var *b = env_find_c(env, n->a);
@@ -1407,7 +1428,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
                 }
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
                 Env *e2 = env_new(vm, fn->env, 0);
-                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; }
+                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
                 e2->n = np;
                 Value result = run_clause(vm, c, e2);
                 env_release(vm, e2);
@@ -1421,6 +1442,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
     args = na <= 8 ? stackargs : (Value *)amalloc(vm, sizeof(Value) * (size_t)na);
     if (n->a->type == N_MEMBER) {
         Node *m = n->a;
+        if (__builtin_expect(m->name->len == 5 && !memcmp(m->name->s, "guard", 5) && na == 1, 0)) { Value wv; if (watch_guard(vm, n, env, &wv)) return wv; }
         Value recv = m->a->type == N_CALL ? ev_call(vm, m->a, env) : ev(vm, m->a, env);
         if (m->flag && recv.t == T_NONE) return V_none();
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
@@ -1431,6 +1453,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
         vm->rtcol = -1;
         if (found) return r;
         f = get_member(vm, recv, m->name, m, env);
+        if (recv.t == T_OBJ && f.t == T_FN) f = bind_this(vm, f, recv);
     } else {
         f = ev(vm, n->a, env);
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
@@ -1531,6 +1554,7 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
     vm->rtcol = n->col; { Value ir = ev_index(vm, o, i, n->line); vm->rtcol = -1; return ir; }
 }
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
+    if (__builtin_expect(n->name->len == 7 && !memcmp(n->name->s, "changes", 7), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? o.u.o->v[j] : V_none(); }
     if (n->flag && o.t == T_NONE) return V_none();

@@ -1548,3 +1548,50 @@ query("#b").on_click::
 - `every(ms):: _ -> ...` is a timer stream; `time.wait` works without blocking the page.
 - `js` is the browser `window` (for example `js.Telegram.WebApp.ready()`).
 - Double-click use (`file://`): `python3 web/prism-pack.py page.html` makes one self-contained file. On a server (GitHub Pages) `<script type="text/prism" src="app.pr">` works as is.
+
+## Named function expressions and `this`
+
+`name(params) = body` is an expression: it defines `name` and returns the function, so it fits inside a call.
+
+```
+print([1, 2, 3].map(inc(x) = x + 1))   # [2, 3, 4]
+print([5].map(f(n) = is n <= 1 -> 1 else -> n * f(n - 1)))   # [120]
+```
+
+A function stored in an object field sees the object as `this` when called as `o.f()`:
+
+```
+c = [n: 0, add: k -> this.n += k]
+c.add(2)
+print(c.n)   # 2
+```
+
+`this` is not set for plain calls or UFCS (`add(c, 2)`).
+
+## Methods in objects, watching variables, tests
+
+Methods can be written next to the fields: `name(params): body`.
+
+```
+c = [n: 0, add(k): this.n += k, get(): this.n]
+```
+
+**Watching.** `x.changes` is a stream of the new values of `x` (or of a field: `p.hp.changes`). The handler runs right at the assignment, only when the value really changes.
+
+```
+x := 5
+x.changes wh <0:: x := 0          # x never stays negative
+x.changes.with_old():: new, old -> print(`{old} -> {new}`)
+x.changes.take(3):: v -> print(v) # stage take, skip, take_while, skip_while, window, enumerate, unique, sel, wh
+```
+
+`stop` inside the handler ends the watch. `x.guard(f)` passes each value assigned to `x` through `f` before storing it: `x.guard(max(_, 0))`; `x.guard(none)` removes it. In-place changes of arrays and objects (`a[i] := …`) are not tracked, and while anything is watched the JIT is off.
+
+**Tests.** `assert(cond, msg)` and `assert_eq(a, b)` raise an error when they fail. `test "name":` blocks are skipped in a normal run; `prismflow --test file.pr` runs them and prints a summary (exit code 1 on failures).
+
+```
+test "add":
+    assert_eq(add(1, 2), 3)
+```
+
+New array functions: `drop`, `drop_while`, `sliding`, `flatten`, `count_by`, `shuffle`, `sample`.

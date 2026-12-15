@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0 — 2026-12-14
+- Named function expressions: `name(params) = body` works anywhere an expression is allowed and returns the function (and defines `name` in the enclosing scope): `print([1,2,3].map(a(x) = x + 1))` → `[2, 3, 4]`. This gives lambdas recursion: `f(n) = is n <= 1 -> 1 else -> n * f(n-1)`. The body may be a block inside parentheses. Not hoisted; only the paren form.
+- `this` in object functions: a function stored in an object field and called as `o.f()` sees the object as `this` (also inside lambdas created in it). `this` is mutable: `this.n += 1` works even if the object was bound with `=`. Not set for plain calls, UFCS (`f(o)`) or `(o.f)()`.
+- Methods in object literals: `[n: 0, add(k): this.n += k, twice(k):⏎ block]` — `name(params): body` next to `key: value`.
+- Watching: `x.changes` is a stream of new values of a variable (or of an object field: `p.hp.changes`), delivered synchronously at assignment, only on real change; use it with `::` and the usual stages (`wh`, `sel`, `take`, `skip`, `take_while`, `skip_while`, `window`, `enumerate`, `unique`); `x.changes.with_old()` yields `[new, old]` (a two-parameter handler gets them as two arguments); `stop` ends the watch. `x.guard(f)` passes every value assigned to `x` through `f` before it is stored (`x.guard(max(_, 0))`, `x.guard(none)` removes it). Handlers may assign (recursion is limited like any recursion). Not tracked: in-place changes of arrays/objects (`a += 1` on an array, `a[i] := …`), loop variables. While something is watched, JIT and closed-form shortcuts are switched off.
+- `.wh(f)`, `.where(f)`, `.sel(f)`, `.select(f)` are accepted as method names too (same as the infix words).
+- New array functions (UFCS): `drop(n)`, `drop_while(f)`, `sliding(n)`, `flatten()` (any depth), `count_by(f)` (object of counts), `shuffle()`, `sample()` / `sample(n)`.
+- Tests: `assert(cond, msg)`, `assert_eq(a, b, msg)`; `test "name":` blocks (skipped in a normal run) and `prismflow --test file.pr` (also `node run.js --test file.pr`): prints ok/FAIL per test and a summary, exit code 1 on failures. `system.testing` is true in that mode.
+- HTML pages: all `<script type="text/prism">` blocks of a page now share one scope (a block can use functions defined by an earlier one, e.g. `src="draw.pr"`); user functions are callable on JS objects with dot syntax (`ctx.box(x, y, w, h, "red")`). New examples: `tetris.html`, `draw.pr` + `draw-demo.html` (`src=` needs http/https, not file://).
+- Fix: `time.program()` in the playground (live-input mode) started from a negative offset.
+- Tests: parity `fn_expr`, `this_obj`, `method_field`, `watch`, `array_extras`, `test_blocks`.
+
 ## 0.17.3 — 2026-12-14
 - Web pages: indexing browser objects works (`e.raw.touches[0]`, node lists: "cannot index js" is gone); touch events fill `e.x` / `e.y` from the first finger; new example `examples/web/snake.html` (keyboard + swipe).
 

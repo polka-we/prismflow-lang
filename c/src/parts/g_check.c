@@ -74,6 +74,7 @@ static void ck_clause(Chk *k, Clause *c, CScope *outer, int line);
 
 static void ck_ref(Chk *k, Str *nm, int line, CScope *s) {
     if (strchr(nm->s, '$')) return;
+    if (!strcmp(nm->s, "this")) return;   /* this — объект, у которого вызван метод-поле o.f() */
     CEnt *e = ck_find(s, nm, NULL);
     if (e) { e->used = 1; return; }
     if (ck_builtin(k, nm)) return;

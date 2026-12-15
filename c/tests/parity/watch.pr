@@ -1,0 +1,94 @@
+// x.changes / x.guard
+x := 5
+x.changes wh <0:: x := 0
+x := -3
+print(x)
+x := 7
+print(x)
+
+log := []
+y := 1
+y.changes.with_old():: new, old -> log += `{old}->{new}`
+y := 2
+y := 2
+y += 3
+print(log)
+
+n := 10
+n.guard(max(_, 0))
+n := -4
+print(n)
+n -= 100
+print(n)
+n.guard(none)
+n := -1
+print(n)
+
+p := [hp: 10]
+p.hp.changes:: v -> print(`hp = {v}`)
+p.hp -= 3
+p.hp := 1
+p["hp"] := 2
+
+c := 0
+c.changes.take(2):: v -> print(`c {v}`)
+for_ = range(1, 6)
+for_:: i -> c := i
+
+z := 0
+z.changes.skip(1).sel(*10):: v -> print(`z {v}`)
+z := 1
+z := 2
+z := 3
+
+w := 0
+w.changes.window(3):: a -> print(a)
+w := 1
+w := 2
+w := 3
+w := 4
+
+u := 0
+u.changes.unique():: v -> print(`u {v}`)
+u := 1
+u := 2
+u := 1
+u := 3
+
+e := 0
+e.changes.enumerate():: pr -> print(pr)
+e := 5
+e := 6
+
+s := 0
+s.changes:: v ->
+    print(`s {v}`)
+    is v >= 2 -> stop
+s := 1
+s := 2
+s := 3
+
+t := 0
+t.changes.take_while(<3):: v -> print(`t {v}`)
+t := 1
+t := 2
+t := 3
+t := 1
+
+// guard на поле и в функции
+cfg := [lvl: 1]
+cfg.lvl.guard(min(_, 3))
+cfg.lvl := 9
+print(cfg.lvl)
+
+sum_up(k) =
+    tot := 0
+    tot.changes:: v -> print(`tot {v}`)
+    range(k):: i -> tot += i
+    tot
+print(sum_up(4))
+
+big := 0
+big.changes:: v -> big := v + 0
+big := 1
+print(big)

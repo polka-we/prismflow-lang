@@ -54,12 +54,13 @@ typedef struct Value {
 } Value;
 
 struct Arr { int n, cap; Value *g; void *raw; int kind; };
-struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
+struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; int w; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
 struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: первая клауза + служебные клаузы параметров по умолчанию; вызов точного числа аргументов идёт как у одноклаузной */
     Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; Value *chand; /* chand: обработчик f.catch_error(h); target — исходная функция */ };
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
-typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
+typedef struct Var { Str *name; Value v; int mut, param, frozen, w; } Var;   /* w: номер цели слежения (x.changes / x.guard), 0 — нет */
+static int g_watching;   /* хоть раз вешали слежение: JIT и замкнутые формулы выключены, быстрые пути присваивания обходятся */
 struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
 #define ENV_BMBITS 4096
 #define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
@@ -71,6 +72,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
+    struct WTgt **wt; int nwt, cwt;   /* цели слежения */
     Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
     Block *blocks;
     size_t total, limit;
@@ -2001,7 +2003,7 @@ static void bracket_pass(VM *vm, TokVec *tv) {
                 if (is_open(x)) d++; else if (is_close(x)) d--;
                 else if (d == 0 && !strcmp(x->o, ":") && !x->adj) {
                     Tok *nx = &o[k + 1];
-                    if (k + 1 == j || op_is(nx, ",") || nx->t == TK_NL) x->del = 1;
+                    if ((k + 1 == j || op_is(nx, ",") || nx->t == TK_NL) && !is_close(&o[k - 1])) x->del = 1;
                 }
             }
         }
@@ -2165,6 +2167,7 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         if (e > start) { lines[nl].s = start; lines[nl].e = e; nl++; }
     }
     int *stack = (int *)amalloc(vm, sizeof(int) * (size_t)(nl + 2)); int sp = 0;
+    int *clo = (int *)amalloc(vm, sizeof(int) * (size_t)(nl + 2));   /* 1: после закрывающей } нужна ) от test-блока */
     int lastline = 1;
     for (int li = 0; li < nl; li++) {
         int n0 = lines[li].e - lines[li].s;
@@ -2173,7 +2176,17 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         int n = n0;
         int indent = L[0].col, ln = L[0].line;
         while (sp > 0 && indent < stack[sp - 1]) {
-            sp--; Tok b = mk_tok(TK_OP, "}", ln); b.gen = 1; tv_push(vm, out, b); tv_push(vm, out, mk_tok(TK_NL, NULL, ln));
+            sp--; Tok b = mk_tok(TK_OP, "}", ln); b.gen = 1; tv_push(vm, out, b); if (clo[sp]) { Tok c = mk_tok(TK_OP, ")", ln); c.gen = 1; tv_push(vm, out, c); } tv_push(vm, out, mk_tok(TK_NL, NULL, ln));
+        }
+        /* test "имя": тело  →  __test("имя", () -> тело): блок проверок, выполняется только под --test */
+        int tclose = 0;
+        if (n >= 3 && id_is(&L[0], "test") && L[1].t == TK_STR && op_is(&L[2], ":") && (n > 3 || (li + 1 < nl && in->v[lines[li + 1].s].col > indent))) {
+            Tok *M = (Tok *)amalloc(vm, sizeof(Tok) * (size_t)(n + 8)); int m = 0;
+            M[m++] = mk_id(vm, "__test", ln); M[m++] = mk_tok(TK_OP, "(", ln); M[m++] = L[1]; M[m++] = mk_tok(TK_OP, ",", ln);
+            M[m++] = mk_tok(TK_OP, "(", ln); M[m++] = mk_tok(TK_OP, ")", ln); M[m++] = mk_tok(TK_OP, "->", ln);
+            for (int k = 3; k < n; k++) M[m++] = L[k];
+            if (n > 3) M[m++] = mk_tok(TK_OP, ")", ln); else tclose = 1;
+            L = M; n = m;
         }
         /* xs::[par] a[,b] -> тело (в одну строку) */
         for (int k = 0; k < n; k++) {
@@ -2198,13 +2211,13 @@ static void layout_pass(VM *vm, TokVec *in, TokVec *out) {
         for (int k = 0; k < n - drop; k++) tv_push(vm, out, L[k]);
         if (open) {
             Tok b = mk_tok(TK_OP, "{", L[n - 1].line); b.gen = 1; tv_push(vm, out, b);
-            stack[sp++] = in->v[lines[li + 1].s].col;
+            clo[sp] = tclose; stack[sp++] = in->v[lines[li + 1].s].col;
         }
         tv_push(vm, out, mk_tok(TK_NL, NULL, L[n - 1].line));
         lastline = L[n - 1].line;
     }
     while (sp > 0) {
-        sp--; Tok b = mk_tok(TK_OP, "}", lastline); b.gen = 1; tv_push(vm, out, b); tv_push(vm, out, mk_tok(TK_NL, NULL, lastline));
+        sp--; Tok b = mk_tok(TK_OP, "}", lastline); b.gen = 1; tv_push(vm, out, b); if (clo[sp]) { Tok c = mk_tok(TK_OP, ")", lastline); c.gen = 1; tv_push(vm, out, c); } tv_push(vm, out, mk_tok(TK_NL, NULL, lastline));
     }
     tv_push(vm, out, mk_tok(TK_EOF, NULL, lastline));
 }
@@ -2215,7 +2228,13 @@ static void lambda_block_pass(VM *vm, TokVec *tv) {
     for (int i = 0; i < tv->n; i++) {
         Tok *t = &tv->v[i];
         if (is_open(t)) depth++; else if (is_close(t)) depth--;
-        if (!(depth > 0 && op_is(t, "->") && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
+        if (!(depth > 0 && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
+        if (!op_is(t, "->")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
+            if (!((op_is(t, "=") || op_is(t, ":")) && i >= 3 && op_is(&tv->v[i - 1], ")"))) continue;
+            int dd = 0, k0 = i - 1;
+            for (; k0 >= 0; k0--) { if (is_close(&tv->v[k0])) dd++; else if (is_open(&tv->v[k0])) { dd--; if (dd == 0) break; } }
+            if (k0 < 1 || tv->v[k0 - 1].t != TK_ID) continue;
+        }
         int b = i + 1; while (b < tv->n && tv->v[b].t == TK_NL) b++;
         if (b >= tv->n || tv->v[b].t == TK_EOF) continue;
         int bodyCol = tv->v[b].col, d = 0, e = -1;
@@ -2869,8 +2888,32 @@ static Node *parseStatement(Parser *p) {
 }
 
 /* ---------------------------------------------------------------- выражения */
+/* имя(параметры) = тело — именованная функция в позиции выражения: определяет имя и возвращает функцию */
+static int fnExprAhead(Parser *p) {
+    Tok *t = peek(p, 0);
+    if (t->t != TK_ID || !op_is(peek(p, 1), "(")) return 0;
+    int c = findClose(p, p->pos + 1);
+    if (c < 0) return 0;
+    int k = c + 1;
+    return k < p->n && op_is(&p->t[k], "=");
+}
+static Node *parseFnExpr(Parser *p) {
+    Tok *nm = next(p); next(p);
+    Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
+    c->params = parseParamList(p, ")", &c->np);
+    expectOp(p, "="); skipNl(p);
+    int tryb = p->ntry;
+    if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
+    else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    wrapTry(p, c, tryb);
+    Node *lam = mknode(p, N_LAMBDA, nm->line); lam->cl = c; lam->ncl = 1;
+    Node *id = mknode(p, N_IDENT, nm->line); id->name = nm->str;
+    Node *as = mknode(p, N_ASSIGN, nm->line); as->a = id; as->b = lam; as->op = 0;
+    return as;
+}
 static Node *parseExpr(Parser *p) {
     int line = peek(p, 0)->line;
+    if (fnExprAhead(p)) return parseFnExpr(p);
     Node *left = parseUnary(p);
     int ak = nlCount(p); Tok *at = peek(p, ak);
     if (((at->t == TK_OP && is_assign_op(at)) || (at->t == TK_COP && at->i)) && (left->type == N_IDENT || left->type == N_MEMBER || left->type == N_INDEX)) {
@@ -3274,7 +3317,19 @@ static Node *parsePrimary(Parser *p) {
                 } else {
                     if (k->t != TK_ID && k->t != TK_STR) pfail(p, NULL, "expected field name, got %s", desc(p, k));
                     pr->name = k->str; next(p);
-                    if (isOp(p, ":", 0)) { next(p); skipNl(p); pr->a = parseExpr(p); }
+                    if (k->t == TK_ID && isOp(p, "(", 0)) {
+                        next(p);
+                        Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
+                        c->params = parseParamList(p, ")", &c->np);
+                        expectOp(p, ":"); skipNl(p);
+                        int tryb = p->ntry;
+                        if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
+                        else { int sv2 = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv2; }
+                        wrapTry(p, c, tryb);
+                        Node *lam = mknode(p, N_LAMBDA, k->line); lam->cl = c; lam->ncl = 1;
+                        pr->a = lam;
+                    }
+                    else if (isOp(p, ":", 0)) { next(p); skipNl(p); pr->a = parseExpr(p); }
                     else if (k->t == TK_ID) { Node *id = mknode(p, N_IDENT, k->line); id->name = k->str; pr->a = id; }
                     else pfail(p, NULL, "expected \":\" after string key");
                 }
@@ -3895,7 +3950,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
-enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_ARR = 100 };
+enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_ARR = 100 };
 static void srv_foreach(VM *vm, Value f, int line, int inl);
 static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line);
 static int srv_is_stream(Value v);
@@ -4059,7 +4114,7 @@ static Value call_defaults(VM *vm, Fn *f, Value *args, int nargs, int line) {   
     Env *env = env_new(vm, f->env, 0);
     for (int i = 0; i < c->np; i++) {
         Pat *p = c->params[i]; Value a = i < nargs ? args[i] : ev(vm, c->defs[i], env);
-        if (p->k == P_ID) { Var *x = env_def(vm, env, p->name, a, 1); x->param = 1; x->frozen = 0; }
+        if (p->k == P_ID) { Var *x = env_def(vm, env, p->name, a, 1); x->param = 1; x->frozen = 0; x->w = 0; }
         else destructure(vm, p, a, env, 1, line);
     }
     Value result = run_clause(vm, c, env);
@@ -4304,11 +4359,18 @@ static Value compound(VM *vm, int op, Value cur, Value val, int line) {
 }
 
 static Value ev_assign_slow(VM *vm, Node *n, Env *env, Value val);
+static Value watch_store_var(VM *vm, Var *f, Value nv, int line);
+static Value watch_store_field(VM *vm, Obj *o, Str *k, Value nv, int line);
+static int watch_changes(VM *vm, Node *n, Env *env, Value *out);
+static int watch_guard(VM *vm, Node *n, Env *env, Value *out);
+static Value watch_register(VM *vm, Node *n, Value src, Value f);
+static int watch_source(Value v);
 static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *n, Env *env, Value val);
 static Value ev_assign(VM *vm, Node *n, Env *env) { Value v = evq(vm, n->b, env); if (__builtin_expect(vm->ctl, 0)) return V_none(); return ev_assign_core(vm, n, env, v); }
 static Value ev_assign_v(VM *vm, Node *n, Env *env, Value val) { return ev_assign_core(vm, n, env, val); }
 static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *n, Env *env, Value val) {
     Node *t = n->a;
+    if (__builtin_expect(g_watching, 0)) return ev_assign_slow(vm, n, env, val);
     if (t->type == N_IDENT && val.t == T_INT && n->op >= 1 && n->op <= 4) { /* x = v / x += v / x -= v / x *= v над целыми: без лишних проверок */
         int cr = 0; Var *f = env_find_cx(env, t, &cr);
         if (f && f->mut && !(cr & 1)) {
@@ -4369,10 +4431,11 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         int cr = 0; Var *f = env_find_cx(env, t, &cr);
         if (op == 1) {
             if (!f || (f >= vm->globals->vars && f < vm->globals->vars + vm->globals->n)) { env_def(vm, env, name, val, 1); return val; }   /* встроенные имена (sum, max, comb…) можно перекрыть своей переменной */
-            check_writable(vm, f, cr, name, line); if (vm->nmk && is_ptr_val(val)) esc_var(vm, cr >> 1); f->v = val; return val;
+            check_writable(vm, f, cr, name, line); if (vm->nmk && is_ptr_val(val)) esc_var(vm, cr >> 1); if (f->w) return watch_store_var(vm, f, val, line); f->v = val; return val;
         }
         if (!f) rt(vm, line, "undefined variable \"%s\"", name->s);
         if (f->v.t == T_ARR) check_content(vm, f, cr, name, line); else check_writable(vm, f, cr, name, line);
+        if (f->w) { Value nv = compound(vm, op, f->v, val, line); if (vm->nmk && is_ptr_val(nv)) esc_var(vm, cr >> 1); return watch_store_var(vm, f, nv, line); }
         f->v = compound(vm, op, f->v, val, line);
         if (vm->nmk && is_ptr_val(f->v)) esc_var(vm, cr >> 1);
         return f->v;
@@ -4389,6 +4452,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         int j = obj_find(cont.u.o, t->name);
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
+        if (cont.u.o->w) return watch_store_field(vm, cont.u.o, t->name, nv, line);
         obj_set(vm, cont.u.o, t->name, nv);
         return nv;
     }
@@ -4408,6 +4472,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         if (j >= 0) k = cont.u.o->k[j]; else { k = intern(vm, k->s, k->len); }   /* ключ уже есть — берём тот же Str, intern не нужен */
         Value cur = j >= 0 ? cont.u.o->v[j] : V_none();
         Value nv = op == 1 ? val : compound(vm, op, cur, val, line);
+        if (cont.u.o->w) return watch_store_field(vm, cont.u.o, k, nv, line);
         obj_set(vm, cont.u.o, k, nv);
         return nv;
     }
@@ -4669,6 +4734,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
         for (int i = 0; i < o->n; i++) { Value a[2]; a[0] = V_str(o->k[i]); a[1] = o->v[i]; vm->loopcall = !n->flag; Value rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); vm->loopcall = 0; drain_val(vm, rr, n->line); if (vm->ctl) { int c = vm->ctl; if (c == 3) break; vm->ctl = 0; if (c == 2) break; } }
         return V_none();
     }
+    if (src.t == T_STREAM && watch_source(src)) return watch_register(vm, n, src, f);
     if (srv_is_stream(src) && !n->op) {   /* поток запросов сервера: ошибка в обработчике — ответ 500, сервер живёт */
         int sinl = f.t == T_FN && !f.u.fn->multi && !f.u.fn->target && f.u.fn->cl[0].async && !n->flag;
         srv_foreach(vm, f, n->line, sinl); return V_none();
@@ -4735,7 +4801,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 Var *v0 = &env->vars[0];
                 if (env->n > 1 || env->vars != env->inl) { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; }
                 if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; }
-                v0 = &env->inl[0]; v0->name = pn; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0;
+                v0 = &env->inl[0]; v0->name = pn; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
                 env->n = 1; vm->inl = 0;
                 int mk = mk_push(vm);
                 env->iter = vm->iter;
@@ -4881,6 +4947,16 @@ static Value ev_ncall(VM *vm, Node *n, Env *env) {
     return call_named(vm, f, pos, npos, nn, nv, nnamed, n->line);
 }
 
+/* o.f(args), где f — пользовательская функция в поле объекта: внутри f доступно `this` (сам объект) */
+static Value bind_this(VM *vm, Value f, Value recv) {
+    Fn *fn = f.u.fn;
+    if (fn->target || fn->mname) return f;
+    Fn *f2 = (Fn *)amalloc(vm, sizeof(Fn)); *f2 = *fn;
+    Env *e2 = env_new(vm, fn->env, 0);
+    Var *x = &e2->inl[0]; x->name = S(vm, "this"); x->v = recv; x->mut = 1; x->param = 0; x->frozen = 0; x->w = 0;
+    e2->n = 1; f2->env = e2;
+    Value r = f; r.u.fn = f2; return r;
+}
 static Value ev_call(VM *vm, Node *n, Env *env) {
     if (n->pure == 1 && n->a->type == N_IDENT && n->n <= 6) {   /* быстрый путь: f(выражения) — простая функция из одной ветки без асинхронности */
         Var *b = env_find_c(env, n->a);
@@ -4900,7 +4976,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
                 }
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
                 Env *e2 = env_new(vm, fn->env, 0);
-                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; }
+                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
                 e2->n = np;
                 Value result = run_clause(vm, c, e2);
                 env_release(vm, e2);
@@ -4914,6 +4990,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
     args = na <= 8 ? stackargs : (Value *)amalloc(vm, sizeof(Value) * (size_t)na);
     if (n->a->type == N_MEMBER) {
         Node *m = n->a;
+        if (__builtin_expect(m->name->len == 5 && !memcmp(m->name->s, "guard", 5) && na == 1, 0)) { Value wv; if (watch_guard(vm, n, env, &wv)) return wv; }
         Value recv = m->a->type == N_CALL ? ev_call(vm, m->a, env) : ev(vm, m->a, env);
         if (m->flag && recv.t == T_NONE) return V_none();
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
@@ -4924,6 +5001,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
         vm->rtcol = -1;
         if (found) return r;
         f = get_member(vm, recv, m->name, m, env);
+        if (recv.t == T_OBJ && f.t == T_FN) f = bind_this(vm, f, recv);
     } else {
         f = ev(vm, n->a, env);
         for (int i = 0; i < na; i++) args[i] = evq(vm, n->list[i], env);
@@ -5024,6 +5102,7 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
     vm->rtcol = n->col; { Value ir = ev_index(vm, o, i, n->line); vm->rtcol = -1; return ir; }
 }
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
+    if (__builtin_expect(n->name->len == 7 && !memcmp(n->name->s, "changes", 7), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? o.u.o->v[j] : V_none(); }
     if (n->flag && o.t == T_NONE) return V_none();
@@ -9309,6 +9388,45 @@ static const char PRELUDE_SRC[] =
 "permutations xs =\n"
 "    is len(xs) <= 1 -> [xs]\n"
 "    else -> range(len(xs)).map(i -> _perm_at(xs, i)).flat().to_list()\n"
+"\n"
+"// ---- массивы: удобные имена и случайность ----\n"
+"drop xs n = xs.skip(n)\n"
+"drop_while xs f = xs.skip_while(f)\n"
+"sliding xs n = xs.window(n)\n"
+"flatten xs = xs.flat_map(x -> is type(x) == \"array\" -> flatten(x) else -> [x]).to_list()\n"
+"count_by xs f =\n"
+"    r := [:]\n"
+"    xs:: x ->\n"
+"        k = str(f(x))\n"
+"        r[k] := (is r.has(k) -> r[k] + 1 else -> 1)\n"
+"    r\n"
+"shuffle xs =\n"
+"    r := xs.copy()\n"
+"    range(len(r) - 1, 0, -1):: i ->\n"
+"        j = int(random() * (i + 1))\n"
+"        r[i], r[j] := r[j], r[i]\n"
+"    r\n"
+"sample(xs, n: none) =\n"
+"    is len(xs) == 0 -> error(\"sample: empty array\")\n"
+"    is n == none -> xs[int(random() * len(xs))]\n"
+"    else -> shuffle(xs).take(n).to_list()\n"
+"\n"
+"// ---- тесты: test \"имя\": блок; запуск — prismflow --test file.pr ----\n"
+"_test_stats := [ok: 0, bad: 0]\n"
+"__test name f =\n"
+"    is system.testing ->\n"
+"        failed := none\n"
+"        f:().catch_error(e -> failed := e.message)\n"
+"        is failed == none ->\n"
+"            _test_stats.ok += 1\n"
+"            print(`ok    {name}`)\n"
+"        else ->\n"
+"            _test_stats.bad += 1\n"
+"            print(`FAIL  {name}: {failed}`)\n"
+"_test_report x =\n"
+"    total = _test_stats.ok + _test_stats.bad\n"
+"    print(`{total} tests: {_test_stats.ok} passed, {_test_stats.bad} failed`)\n"
+"    assert(_test_stats.bad == 0, `{_test_stats.bad} of {total} tests failed`)\n"
 ;
 /* ===== e4_native ===== */
 /* ---------------------------------------------------------------- нативные модули (.so) через C ABI: include/prism_ext.h
@@ -9908,6 +10026,22 @@ static Value nat_ord(VM *vm, Value *a, int n) {
     if (n < 1 || a[0].t != T_STR || str_nchars(a[0].u.s) != 1) rt(vm, 0, "ord(c) requires a one-character string");
     int adv; return V_int((int64_t)u8_dec(a[0].u.s->s, &adv));
 }
+static Value nat_assert(VM *vm, Value *a, int n) {
+    if (n < 1 || n > 2) rt(vm, 0, "assert(cond, message): expected 1 or 2 arguments");
+    if (a[0].t != T_BOOL) rt(vm, 0, "assert(cond): cond must be bool, got %s", type_of(a[0]));
+    if (a[0].u.b) return V_none();
+    if (n == 2) { Str *m = to_str(vm, a[1], 1); rt(vm, 0, "assertion failed: %s", m->s); }
+    rt(vm, 0, "assertion failed");
+    return V_none();
+}
+static Value nat_assert_eq(VM *vm, Value *a, int n) {
+    if (n < 2 || n > 3) rt(vm, 0, "assert_eq(a, b, message): expected 2 or 3 arguments");
+    if (val_eq(a[0], a[1])) return V_none();
+    Str *l = to_str(vm, a[0], 0), *r = to_str(vm, a[1], 0);
+    if (n == 3) { Str *m = to_str(vm, a[2], 1); rt(vm, 0, "assertion failed: %s (left: %s, right: %s)", m->s, l->s, r->s); }
+    rt(vm, 0, "assertion failed: left: %s, right: %s", l->s, r->s);
+    return V_none();
+}
 static Value nat_chr(VM *vm, Value *a, int n) {
     if (n < 1 || a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 0x10FFFF || (a[0].u.i >= 0xD800 && a[0].u.i <= 0xDFFF)) rt(vm, 0, "chr(n) requires a valid code point");
     char buf[8]; int k = u8_enc((uint32_t)a[0].u.i, buf); return V_str(mkstr(vm, buf, k));
@@ -10063,7 +10197,7 @@ static void setup_globals(VM *vm) {
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -10089,6 +10223,7 @@ static void setup_globals(VM *vm) {
         obj_set(vm, so, S(vm, "os"), V_str(S(vm, "unknown")));
 #endif
         obj_set(vm, so, S(vm, "sandbox"), V_bool(vm->sandbox));
+        { const char *tm = getenv("PRISM_TEST"); obj_set(vm, so, S(vm, "testing"), V_bool(tm && *tm == '1')); }
         obj_set(vm, so, S(vm, "env"), V_nat(reg_nat(vm, "env", nat_sys_env)));
         env_def(vm, g, S(vm, "system"), V_obj(so), 0);
     }
@@ -10174,7 +10309,7 @@ static Value call1r(VM *vm, Iter *it, Value x) {
         Env *env = it->renv; it->renv = NULL;
         if (!env || env->captured || env->parent != it->fenv) env = env_new(vm, it->fenv, 0);
         else { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; env->n = 1; if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; } }
-        Var *v0 = &env->inl[0]; v0->name = c->params[0]->name; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0;
+        Var *v0 = &env->inl[0]; v0->name = c->params[0]->name; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
         env->n = 1;
         if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
         vm->inl = 0;
@@ -10227,6 +10362,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
     switch (d->kind) {
         case SK_RANGE: it->i = d->s; it->e = d->e; it->st = d->st; break;
         case SK_LINES: case SK_WORDS: case SK_INTS: case SK_SERVE: break;
+        case SK_WATCH: it->st = d->st; it->flag = 0; break;
         case SK_FROM: it->x = d->other; it->flag = 0; break;
         case SK_ZIP: it->up = iter_new(vm, d->up, line); it->o = iter_new(vm, d->other, line); break;
         case SK_EXPAND: case SK_EXPANDB: it->up = iter_new(vm, d->up, line); it->x = d->other; it->st = d->st; if (d->st) it->vis = obj_new(vm); break;
@@ -10285,6 +10421,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
             *out = V_int(it->i);
             if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
             return 1;
+        case SK_WATCH: if (it->flag) { it->flag = 0; *out = it->x; return 1; } return 0;   /* источник событий: значение подкладывает watch_fire */
         case SK_LINES: { Str *s; if (!read_line(vm, &s)) return 0; *out = V_str(s); return 1; }
         case SK_SERVE: { Value v; if (!srv_next(vm, &v)) return 0; *out = v; return 1; }
         case SK_WORDS: case SK_INTS:
@@ -10514,6 +10651,7 @@ static int jit_term_try(VM *vm, Value src, const char *m, Value *a, int n, Value
 static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, int *found) {
     const char *m = nm->s; *found = 1;
     Value x;
+    if (!strcmp(m, "wh") || !strcmp(m, "where")) m = "filter"; else if (!strcmp(m, "sel") || !strcmp(m, "select")) m = "map";   /* словесные формы и как методы: a.wh(>1) */
     { Value jr; if (closed_term_try(vm, src, m, a, n, &jr)) return jr; if (jit_term_try(vm, src, m, a, n, &jr)) return jr; }
     if (!strcmp(m, "map")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_MAP, a[0], 0, line); }
     if (!strcmp(m, "filter")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_FILTER, a[0], 0, line); }
@@ -10535,6 +10673,10 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     if (!strcmp(m, "flat_map")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_FLATMAP, a[0], 0, line); }
     if (!strcmp(m, "cycle")) return chain(vm, src, SK_CYCLE, V_none(), 0, line);
     if (!strcmp(m, "repeat")) return chain(vm, src, SK_REPEAT, V_none(), cnt_arg(vm, a, n, "repeat", line), line);
+    if (!strcmp(m, "with_old")) {
+        if (src.t != T_STREAM || src.u.sm->kind != SK_WATCH) rt(vm, line, ".with_old works directly on x.changes");
+        Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), line, 1, 0); v.u.sm->k = src.u.sm->k; v.u.sm->st = 1; return v;
+    }
     if (!strcmp(m, "take")) return chain(vm, src, SK_TAKE, V_none(), cnt_arg(vm, a, n, "take", line), line);
     if (!strcmp(m, "skip")) return chain(vm, src, SK_SKIP, V_none(), cnt_arg(vm, a, n, "skip", line), line);
     if (!strcmp(m, "take_while")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_TAKEW, a[0], 0, line); }
@@ -11253,6 +11395,118 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
         Value v = V_none(); v.t = T_FN; v.u.fn = b; return v;
     }
     rtc(vm, gc, line, "%s has no field .%s", type_of(o), name->s);
+    return V_none();
+}
+
+/* ---------------------------------------------------------------- слежение: x.changes / x.guard(f)
+   Цель — переменная (Var.w) или поле объекта (Obj.w). Присваивание идёт через watch_store_*: правило-охранник, запись, затем
+   синхронный вызов подписчиков. Подписчик — цепочка обычных стадий потока (wh, sel, take, skip, take_while, window, …) над источником SK_WATCH:
+   значение подкладывается в источник, цепочка тянется один раз. Если источник не прочитан (take исчерпан), подписка снимается. */
+typedef struct WReg { Iter *chain, *base; Value fn; int active; } WReg;
+struct WTgt { Obj *obj; Str *name; Value guard; WReg *regs; int nr, cr; };
+typedef struct WTgt WTgt;
+
+static int watch_new(VM *vm) {
+    if (vm->nwt == vm->cwt) { vm->cwt = vm->cwt ? vm->cwt * 2 : 8; vm->wt = (WTgt **)realloc(vm->wt, sizeof(WTgt *) * (size_t)vm->cwt); }
+    WTgt *t = (WTgt *)calloc(1, sizeof(WTgt)); t->guard = V_none();
+    vm->wt[vm->nwt] = t; g_watching = 1; vm->jit = 0;
+    return vm->nwt++;
+}
+static int watch_pure_path(Node *r) { while (r && r->type == N_MEMBER) r = r->a; return r && r->type == N_IDENT; }
+static int obj_has_field(Value v, const char *nm) { if (v.t != T_OBJ) return 0; for (int i = 0; i < v.u.o->n; i++) if (!strcmp(v.u.o->k[i]->s, nm)) return 1; return 0; }
+/* номер цели слежения для выражения r (x или a.b.c), либо -1: тогда это обычный вызов/поле с таким именем */
+static int watch_find(VM *vm, Node *r, Env *env, const char *what, int line) {
+    if (r->type == N_IDENT) {
+        int cr = 0; Var *f = env_find_cx(env, r, &cr);
+        if (!f || obj_has_field(f->v, what)) return -1;
+        if (!f->mut) rt(vm, line, "\"%s\" is a constant (declared with =): nothing to watch", r->name->s);
+        if (!f->w) { int i = watch_new(vm); f->w = i + 1; }
+        return f->w - 1;
+    }
+    if (r->type == N_MEMBER && watch_pure_path(r->a)) {
+        Value c = ev(vm, r->a, env);
+        if (c.t != T_OBJ) return -1;
+        int j = obj_find(c.u.o, r->name);
+        if (j >= 0 && obj_has_field(c.u.o->v[j], what)) return -1;
+        Str *key = j >= 0 ? c.u.o->k[j] : r->name;
+        for (int i = 0; i < vm->nwt; i++) if (vm->wt[i]->obj == c.u.o && !strcmp(vm->wt[i]->name->s, key->s)) return i;
+        int i = watch_new(vm); vm->wt[i]->obj = c.u.o; vm->wt[i]->name = key; c.u.o->w = 1;
+        return i;
+    }
+    return -1;
+}
+static int watch_changes(VM *vm, Node *n, Env *env, Value *out) {
+    int i = watch_find(vm, n->a, env, "changes", n->line);
+    if (i < 0) return 0;
+    Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), n->line, 1, 0); v.u.sm->k = i; *out = v; return 1;
+}
+static int watch_guard(VM *vm, Node *n, Env *env, Value *out) {
+    int i = watch_find(vm, n->a->a, env, "guard", n->line);
+    if (i < 0) return 0;
+    Value g = ev(vm, n->list[0], env);
+    if (g.t != T_NONE && !is_callable(g)) rtn(vm, n, "guard expects a function (or none to remove the guard), got %s", type_of(g));
+    vm->wt[i]->guard = g; esc_all(vm); *out = V_none(); return 1;
+}
+static int watch_source(Value v) {
+    while (v.t == T_STREAM) { if (v.u.sm->kind == SK_WATCH) return 1; v = v.u.sm->up; }
+    return 0;
+}
+static void watch_fire(VM *vm, WTgt *t, Value nv, Value old, int line) {
+    for (int i = 0; i < t->nr; i++) {
+        WReg *r = &t->regs[i]; if (!r->active) continue;
+        Value ev = nv;
+        if (r->base->st) { Arr *p = arr_new(vm, 2); arr_push(vm, p, nv); arr_push(vm, p, old); ev = V_arr(p); }
+        r->base->x = ev; r->base->flag = 1;
+        if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
+        Value x; int got = iter_next(vm, r->chain, &x);
+        int unread = r->base->flag; r->base->flag = 0;
+        if (got) {
+            if (r->base->st && x.t == T_ARR && r->fn.t == T_FN && r->fn.u.fn->ncl >= 1 && r->fn.u.fn->cl[0].np >= 2) {
+                Value two[2] = { arr_at(x.u.a, 0), arr_at(x.u.a, 1) }; call_fn(vm, r->fn, two, 2, 0, line, NULL);
+            } else call_fn(vm, r->fn, &x, 1, 0, line, NULL);
+            if (vm->ctl) { int c = vm->ctl; vm->ctl = 0; if (c == 2) r->active = 0; }
+        } else if (unread) r->active = 0;
+        vm->depth--;
+    }
+}
+static Value watch_apply_guard(VM *vm, WTgt *t, Value nv, int line) {
+    if (t->guard.t == T_NONE) return nv;
+    Value r = call_fn(vm, t->guard, &nv, 1, 0, line, NULL);
+    if (vm->nmk && is_ptr_val(r)) esc_all(vm);
+    return r;
+}
+static Value watch_store_var(VM *vm, Var *f, Value nv, int line) {
+    WTgt *t = vm->wt[f->w - 1];
+    nv = watch_apply_guard(vm, t, nv, line);
+    Value old = f->v; f->v = nv;
+    if (!val_eq(old, nv)) watch_fire(vm, t, nv, old, line);
+    return nv;
+}
+static Value watch_store_field(VM *vm, Obj *o, Str *k, Value nv, int line) {
+    WTgt *t = NULL;
+    for (int i = 0; i < vm->nwt; i++) if (vm->wt[i]->obj == o && !strcmp(vm->wt[i]->name->s, k->s)) { t = vm->wt[i]; break; }
+    if (!t) { obj_set(vm, o, k, nv); return nv; }
+    nv = watch_apply_guard(vm, t, nv, line);
+    int j = obj_find(o, k); Value old = j >= 0 ? o->v[j] : V_none();
+    if (vm->nmk && is_ptr_val(nv)) esc_container(vm, o);
+    obj_set(vm, o, k, nv);
+    if (!val_eq(old, nv)) watch_fire(vm, t, nv, old, line);
+    return nv;
+}
+static Value watch_register(VM *vm, Node *n, Value src, Value f) {
+    Iter *it = iter_new(vm, src, n->line), *base = it;
+    for (Iter *q = it; q; q = q->up) {
+        base = q;
+        switch (q->kind) {
+            case SK_SCAN: case SK_CHUNK: case SK_FLAT: case SK_FLATMAP: case SK_ZIP: case SK_CYCLE: case SK_REPEAT: case SK_EXPAND: case SK_EXPANDB:
+                rtn(vm, n, "this stage cannot be used on a change stream (supported: wh, sel, take, skip, take_while, skip_while, window, enumerate, unique, scan)");
+        }
+        if (q->kind == SK_WATCH) break;
+    }
+    WTgt *t = vm->wt[base->k];
+    if (t->nr == t->cr) { t->cr = t->cr ? t->cr * 2 : 4; t->regs = (WReg *)realloc(t->regs, sizeof(WReg) * (size_t)t->cr); }
+    WReg *r = &t->regs[t->nr++]; r->chain = it; r->base = base; r->fn = f; r->active = 1;
+    esc_all(vm);
     return V_none();
 }
 /* ===== e3_server ===== */
@@ -12296,6 +12550,7 @@ typedef struct CS { VM *vm; Env *env; Str *pn; CPoly P; int ok; Str *forbid[8]; 
 
 static int closed_on(void) {
     static int on = -1;
+    if (g_watching) return 0;
     if (on < 0) { const char *e = getenv("PRISM_CLOSED"); on = e ? atoi(e) != 0 : 1; }
     return on;
 }
@@ -12708,7 +12963,7 @@ static Value memo_plain(VM *vm, Clause *c, Fn *fn, Value *av, int np) {
     }
     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
     Env *e2 = env_new(vm, fn->env, 0);
-    for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; }
+    for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
     e2->n = np;
     Value result = run_clause(vm, c, e2);
     env_release(vm, e2); vm->depth--;
@@ -13468,6 +13723,7 @@ static void ck_clause(Chk *k, Clause *c, CScope *outer, int line);
 
 static void ck_ref(Chk *k, Str *nm, int line, CScope *s) {
     if (strchr(nm->s, '$')) return;
+    if (!strcmp(nm->s, "this")) return;   /* this — объект, у которого вызван метод-поле o.f() */
     CEnt *e = ck_find(s, nm, NULL);
     if (e) { e->used = 1; return; }
     if (ck_builtin(k, nm)) return;

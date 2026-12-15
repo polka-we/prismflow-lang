@@ -646,8 +646,29 @@ class Parser {
   }
 
   /* --- выражения --- */
+  /* имя(параметры) = тело — именованная функция в выражении: определяет имя и возвращает функцию */
+  fnExprAhead() {
+    const t = this.peek(), o = this.peek(1);
+    if (t.t !== 'id' || !(o && o.t === 'op' && o.v === '(')) return false;
+    const c = this.findClose(this.pos + 1);
+    if (c < 0) return false;
+    const a = this.toks[c + 1];
+    return !!a && a.t === 'op' && a.v === '=';
+  }
+  parseFnExpr() {
+    const nm = this.next(); this.next();
+    const params = this.parseParamList(')');
+    this.expectOp('='); this.skipNl();
+    const tryb = this.ntry || 0;
+    let body, isBlock = false;
+    if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
+    else body = this.withArrows(() => this.parseExpr());
+    ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
+    return { type: 'Assign', target: { type: 'Ident', name: nm.v, line: nm.line }, op: '=', value: { type: 'Lambda', params, body, isBlock, line: nm.line }, line: nm.line };
+  }
   parseExpr() {
     const line = this.peek().line;
+    if (this.fnExprAhead()) return this.parseFnExpr();
     let left = this.parseUnary();
     const ak = this.nlCount(), at = this.peek(ak);
     if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (left.type === 'Ident' || left.type === 'Member' || left.type === 'Index')) {
@@ -976,7 +997,18 @@ class Parser {
             }
             if (k.t === 'id' || k.t === 'str') { key = k.v; this.next(); } else this.fail('expected field name, got ' + this.desc(k));
             let value;
-            if (this.isOp(':')) { this.next(); this.skipNl(); value = this.parseExpr(); }
+            if (k.t === 'id' && this.isOp('(')) {
+              this.next();
+              const params = this.parseParamList(')');
+              this.expectOp(':'); this.skipNl();
+              const tryb = this.ntry || 0;
+              let body, isBlock = false;
+              if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
+              else body = this.withArrows(() => this.parseExpr());
+              ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
+              value = { type: 'Lambda', params, body, isBlock, line: k.line };
+            }
+            else if (this.isOp(':')) { this.next(); this.skipNl(); value = this.parseExpr(); }
             else if (k.t === 'id') value = { type: 'Ident', name: key, line: k.line };
             else this.fail('expected ":" after string key');
             a.push({ key, value });
@@ -1232,7 +1264,7 @@ function bracketPass(src) {
       for (let k = i + 1; k < j; k++) {
         const x = out[k]; if (x.t !== 'op') continue;
         if (OPEN.includes(x.v)) d++; else if (CLOSE.includes(x.v)) d--;
-        else if (d === 0 && x.v === ':' && !x.adj) { const nx = out[k + 1]; if (k + 1 === j || (nx.t === 'op' && nx.v === ',') || nx.t === 'nl') x.del = true; }
+        else if (d === 0 && x.v === ':' && !x.adj) { const nx = out[k + 1]; if ((k + 1 === j || (nx.t === 'op' && nx.v === ',') || nx.t === 'nl') && !(out[k - 1].t === 'op' && CLOSE.includes(out[k - 1].v))) x.del = true; }
       }
     }
   }
@@ -1348,7 +1380,7 @@ function layoutPass(src) {
   };
   for (let li = 0; li < lines.length; li++) {
     const L = lines[li].slice(), I = L[0].col, ln = L[0].line;
-    while (stack.length && I < stack[stack.length - 1].body) { stack.pop(); out.push(mk('op', '}', ln, { gen: true })); out.push(nl(ln)); }
+    while (stack.length && I < stack[stack.length - 1].body) { const sc = stack.pop(); out.push(mk('op', '}', ln, { gen: true })); if (sc.close) out.push(mk('op', ')', ln, { gen: true })); out.push(nl(ln)); }
     for (let k = 0; k < L.length; k++) { // xs::[par] a[,b] -> тело (в одну строку)
       if (!(L[k].t === 'op' && L[k].v === '::')) continue;
       let e = k + 1;
@@ -1356,6 +1388,12 @@ function layoutPass(src) {
       if (e > k + 1 && e < L.length && L[e].t === 'op' && L[e].v === '->' && (e - k > 2 || L[k + 1].v === 'par' || L[e - 1].t === 'id' && e - 1 > k + 1)) {
         L.splice(e, 1, mk('op', '{', ln, { gen: true })); L.push(mk('op', '}', ln, { gen: true })); break;
       }
+    }
+    let tclose = false;   /* test "имя": тело → __test("имя", () -> тело) */
+    if (L.length >= 3 && L[0].t === 'id' && L[0].v === 'test' && L[1].t === 'str' && L[2].t === 'op' && L[2].v === ':' && (L.length > 3 || (lines[li + 1] && lines[li + 1][0].col > I))) {
+      const M = [mk('id', '__test', ln), mk('op', '(', ln), L[1], mk('op', ',', ln), mk('op', '(', ln), mk('op', ')', ln), mk('op', '->', ln), ...L.slice(3)];
+      if (L.length > 3) M.push(mk('op', ')', ln)); else tclose = true;
+      L.length = 0; L.push(...M);
     }
     const last = L[L.length - 1], next = lines[li + 1];
     let open = false;
@@ -1366,11 +1404,11 @@ function layoutPass(src) {
       else if (isHeader(L)) { L.pop(); open = true; }
     }
     out.push(...L);
-    if (open) { out.push(mk('op', '{', last.line, { gen: true })); stack.push({ body: next[0].col }); }
+    if (open) { out.push(mk('op', '{', last.line, { gen: true })); stack.push({ body: next[0].col, close: tclose }); }
     out.push(nl(last.line));
   }
   const ln = out.length ? out[out.length - 1].line : 1;
-  while (stack.length) { stack.pop(); out.push(mk('op', '}', ln, { gen: true })); out.push(nl(ln)); }
+  while (stack.length) { const sc = stack.pop(); out.push(mk('op', '}', ln, { gen: true })); if (sc.close) out.push(mk('op', ')', ln, { gen: true })); out.push(nl(ln)); }
   out.push({ t: 'eof', line: ln });
   return out;
 }
@@ -1382,7 +1420,13 @@ function lambdaBlockPass(src) {
   for (let i = 0; i < a.length; i++) {
     const t = a[i];
     if (t.t === 'op') { if (OPEN.includes(t.v)) depth++; else if (CLOSE.includes(t.v)) depth--; }
-    if (!(depth > 0 && t.t === 'op' && t.v === '->' && a[i + 1] && a[i + 1].t === 'nl')) continue;
+    if (!(depth > 0 && t.t === 'op' && a[i + 1] && a[i + 1].t === 'nl')) continue;
+    if (t.v !== '->') {   /* имя(параметры) =⏎ — именованная функция в выражении */
+      if (!((t.v === '=' || t.v === ':') && i >= 3 && a[i - 1].t === 'op' && a[i - 1].v === ')')) continue;
+      let dd = 0, k0 = i - 1;
+      for (; k0 >= 0; k0--) { const x = a[k0]; if (x.t === 'op') { if (CLOSE.includes(x.v)) dd++; else if (OPEN.includes(x.v)) { dd--; if (dd === 0) break; } } }
+      if (k0 < 1 || a[k0 - 1].t !== 'id') continue;
+    }
     let b = i + 1; while (a[b] && a[b].t === 'nl') b++;
     if (!a[b] || a[b].t === 'eof' || a[b].col === undefined) continue;
     const bodyCol = a[b].col;
@@ -1518,6 +1562,8 @@ class VarMap {
   *entries() { for (let i = 0; i < this.n; i++) yield [this.k[i], this.v[i]]; }
   [Symbol.iterator]() { return this.entries(); }
 }
+/* поток изменений x.changes: набор стадий, которые применяются к каждому новому значению (см. Interp.watchFire) */
+class WatchStream { constructor(tgt, stages, withOld) { this.tgt = tgt; this.stages = stages; this.withOld = withOld; } }
 class Env {
   constructor(parent, par) { this.vars = new VarMap(); this.parent = parent || null; this.par = !!par; this.cap = false; }
   lookup(name) { for (let e = this; e; e = e.parent) { const b = e.vars.get(name); if (b !== undefined) return b; } return null; }
@@ -1588,7 +1634,7 @@ class Interp {
   parseSrc(src) { if (!this.docs) this.docs = new Map(); for (const d of docScan(src)) this.docs.set(d.name, d.text); const p = new Parser(this.lexSrc(src, true)).parseProgram(); p.hw = markHw(p); return normAst(p, new WeakMap()); }
   runMain(src) {
     const prog = this.parseSrc(src);
-    const env = new Env(this.globals);
+    const env = this.opts.page ? (this.pageEnv || (this.pageEnv = new Env(this.globals))) : new Env(this.globals); this.t0 = performance.now();   /* на странице все <script type="text/prism"> видят общие имена */
     if (prog.hw) this.main = this.spawn(this.gExec(prog, env)); else { try { this.exec(prog, env); if (this.last instanceof Stream) for (const _ of this.last); } catch (e) { if (!(e instanceof RetSig)) throw e; } }
     if (this.opts.page) { this.pagePump(); return; }   /* страница: задачи ведёт браузер (setTimeout), а не блокирующий цикл */
     this.drain();
@@ -1828,10 +1874,11 @@ class Interp {
       const f = this.findBinding(env, name);
       if (op === ':=') {
         if (!f || f.env === this.globals) { env.vars.set(name, { v: val, mut: true }); return val; }   /* встроенные имена можно перекрыть своей переменной */
-        this.checkWritable(f, name, n); f.b.v = val; return val;
+        this.checkWritable(f, name, n); if (f.b.w) return this.watchStoreVar(f.b, val, n); f.b.v = val; return val;
       }
       if (!f) throw this.err('undefined variable "' + name + '"', n);
       if (Array.isArray(f.b.v)) this.checkContent(f, name, n); else this.checkWritable(f, name, n);
+      if (f.b.w) return this.watchStoreVar(f.b, this.compound(op, f.b.v, val, n), n);
       f.b.v = this.compound(op, f.b.v, val, n);
       return f.b.v;
     }
@@ -1851,7 +1898,9 @@ class Interp {
     if (t.type === 'Member') {
       if (!isPlain(cont)) throw this.err('cannot assign a field of ' + typeOf(cont) + '', n);
       const cur = Object.prototype.hasOwnProperty.call(cont, t.name) ? cont[t.name] : null;
-      cont[t.name] = op === ':=' ? val : this.compound(op, cur, val, n);
+      const nv = op === ':=' ? val : this.compound(op, cur, val, n);
+      if (this.fieldW !== undefined && this.fieldW.has(cont)) return this.watchStoreField(cont, t.name, nv, n);
+      cont[t.name] = nv;
       return cont[t.name];
     }
     let idx = this.ev(t.index, env);
@@ -1865,7 +1914,9 @@ class Interp {
     if (isPlain(cont)) {
       const k = String(idx);
       const cur = Object.prototype.hasOwnProperty.call(cont, k) ? cont[k] : null;
-      cont[k] = op === ':=' ? val : this.compound(op, cur, val, n);
+      const nv = op === ':=' ? val : this.compound(op, cur, val, n);
+      if (this.fieldW !== undefined && this.fieldW.has(cont)) return this.watchStoreField(cont, k, nv, n);
+      cont[k] = nv;
       return cont[k];
     }
     throw this.err('cannot assign an element of ' + typeOf(cont), n);
@@ -1972,7 +2023,7 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
+      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
       case 'Slice': return this.evSlice(n, env);
       case 'Match': return this.evMatch(n, env);
@@ -2051,9 +2102,15 @@ class Interp {
   evCall(n, env) {
     let f;
     if (n.callee.type === 'Member') {
+      if (n.callee.name === 'guard' && n.args.length === 1) { const w = this.watchGuard(n, env); if (w !== undefined) return w; }
       const recv = this.evRaw(n.callee.obj, env);
       if (n.callee.opt && recv === null) return null;
       f = this.getMember(recv, n.callee.name, n.callee, env);
+      if (f instanceof Closure && isPlain(recv) && !Array.isArray(recv) && Object.prototype.hasOwnProperty.call(recv, n.callee.name)) {   /* o.f(): внутри функции-поля доступно this */
+        const f2 = Object.assign(Object.create(Object.getPrototypeOf(f)), f), e2 = new Env(f.env);
+        e2.vars.set('this', { v: recv, mut: true });
+        f2.env = e2; f = f2;
+      }
       if (recv instanceof PError && !(f instanceof Closure || f instanceof Native)) {
         if (recv.ex && Object.prototype.hasOwnProperty.call(recv.ex, n.callee.name)) throw this.err('"' + n.callee.name + '" is a field of the error, not a method: write e.' + n.callee.name + ' without ()', n);
         throw this.err('an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)', n);
@@ -2222,6 +2279,84 @@ class Interp {
     if (v instanceof Uint8Array) return Array.from(v, x => BigInt(x));
     throw this.err('cannot iterate over ' + typeOf(v), n);
   }
+  /* ---- слежение: x.changes / x.guard(f) ---- */
+  watchFind(r, env, what, n) {
+    const has = (v, k) => isPlain(v) && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, k);
+    if (r.type === 'Ident') {
+      const f = this.findBinding(env, r.name);
+      if (!f || has(f.b.v, what)) return undefined;
+      if (!f.b.mut) throw this.err('"' + r.name + '" is a constant (declared with =): nothing to watch', n);
+      return f.b.w || (f.b.w = { guard: null, regs: [] });
+    }
+    if (r.type === 'Member') {
+      let p = r.obj; while (p.type === 'Member') p = p.obj;
+      if (p.type !== 'Ident') return undefined;
+      const c = this.ev(r.obj, env);
+      if (!isPlain(c) || Array.isArray(c)) return undefined;
+      if (has(c, r.name) && has(c[r.name], what)) return undefined;
+      if (this.fieldW === undefined) this.fieldW = new WeakMap();
+      let m = this.fieldW.get(c); if (!m) this.fieldW.set(c, m = new Map());
+      let t = m.get(r.name); if (!t) m.set(r.name, t = { guard: null, regs: [] });
+      return t;
+    }
+    return undefined;
+  }
+  watchChanges(n, env) { const t = this.watchFind(n.obj, env, 'changes', n); return t === undefined ? undefined : new WatchStream(t, [], false); }
+  watchGuard(n, env) {
+    const t = this.watchFind(n.callee.obj, env, 'guard', n);
+    if (t === undefined) return undefined;
+    const g = this.ev(n.args[0], env);
+    if (g !== null && !(g instanceof Closure || g instanceof Native || g instanceof TypeDef)) throw this.err('guard expects a function (or none to remove the guard), got ' + typeOf(g), n);
+    t.guard = g; return null;
+  }
+  watchStoreVar(b, nv, n) {
+    const t = b.w;
+    if (t.guard !== null) nv = this.callFn(t.guard, [nv], false, n);
+    const old = b.v; b.v = nv;
+    if (!eq(old, nv)) this.watchFire(t, nv, old, n);
+    return nv;
+  }
+  watchStoreField(o, k, nv, n) {
+    const t = this.fieldW.get(o).get(k);
+    if (!t) { o[k] = nv; return nv; }
+    if (t.guard !== null) nv = this.callFn(t.guard, [nv], false, n);
+    const old = Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null;
+    o[k] = nv;
+    if (!eq(old, nv)) this.watchFire(t, nv, old, n);
+    return nv;
+  }
+  watchRegister(ws, f, n) {
+    ws.tgt.regs.push({ active: true, f, withOld: ws.withOld, stages: ws.stages.map(s => ({ k: s.k, g: s.g, n: s.n, i: 0, buf: [], seen: new Set(), done: false })) });
+    return null;
+  }
+  watchFire(t, nv, old, n) {
+    for (const reg of t.regs.slice()) {
+      if (!reg.active) continue;
+      let v = reg.withOld ? [nv, old] : nv, emit = true;
+      for (const st of reg.stages) {
+        try {
+          switch (st.k) {
+            case 'map': v = st.g(v); break;
+            case 'filter': if (!st.g(v)) emit = false; break;
+            case 'take': if (st.i >= st.n) { reg.active = false; emit = false; } else st.i++; break;
+            case 'skip': if (st.i < st.n) { st.i++; emit = false; } break;
+            case 'take_while': if (!st.g(v)) { reg.active = false; emit = false; } break;
+            case 'skip_while': if (!st.done) { if (st.g(v)) emit = false; else st.done = true; } break;
+            case 'window': st.buf.push(v); if (st.buf.length > st.n) st.buf.shift(); if (st.buf.length === st.n) v = st.buf.slice(); else emit = false; break;
+            case 'enumerate': v = [BigInt(st.i++), v]; break;
+            case 'unique': { const key = repr(v); if (st.seen.has(key)) emit = false; else st.seen.add(key); break; }
+          }
+        } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) reg.active = false; emit = false; } else throw e; }
+        if (!emit) break;
+      }
+      if (!emit) continue;
+      try {
+        const f = reg.f;
+        if (reg.withOld && f instanceof Closure && !f.clauses && f.params && f.params.length >= 2) this.callFn(f, [v[0], v[1]], false, n);
+        else { const rv = this.callFn(f, [v], false, n); if (rv instanceof Stream) for (const _ of rv); }
+      } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) reg.active = false; } else throw e; }
+    }
+  }
   evForeach(n, env) {
     const raw = this.evRaw(n.src, env);
     const f = this.ev(n.fn, env);
@@ -2230,6 +2365,7 @@ class Interp {
       try { this.loopcall = !n.par; const rv = this.callFn(f, args, n.par, n); if (rv instanceof Stream) for (const _ of rv); return false; }
       catch (e) { this.loopcall = false; if (e instanceof LoopCtl) { if (n.par) throw this.err('next/stop cannot be used in ::par', n); return e.ctl === 2; } throw e; }
     };
+    if (raw instanceof WatchStream) return this.watchRegister(raw, f, n);
     if (n.pairs) {
       if (isPlain(raw)) { for (const k of Object.keys(raw)) if (call([k, raw[k]])) break; return null; }
       let i = 0n; for (const x of this.iterOf(raw, n)) if (call([i++, x])) break;
@@ -2245,7 +2381,7 @@ class Interp {
       const drain = r => { const lv = r ? r.ret : this.last; if (lv instanceof Stream) for (const _ of lv); };
       const step = x => {
         if (env === null || env.cap) { env = new Env(f.env, par); env.vars.set(pn, { v: x, mut: true, param: true, frozenRef: false }); }
-        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; }
+        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; b.w = undefined; }
         try { if (blk) drain(this.exec(body, env)); else { const rv = this.ev(body, env); if (rv instanceof Stream) for (const _ of rv); } }
         catch (e) { if (e instanceof LoopCtl) { if (par) throw this.err('next/stop cannot be used in ::par', n); return e.ctl === 2; } throw e; }
         return false;
@@ -2667,7 +2803,7 @@ Object.assign(Interp.prototype, {
         if (a.length !== 1 || !isNum(a[0]) || Number(a[0]) < 0) throw new PrismError('time.wait(ms) takes one number >= 0');
         self.runFor(Number(a[0])); return null;
       }),
-      program: nat('program', () => self.now() - self.t0),
+      program: nat('program', () => self.now() - (self.opts.live ? 0 : self.t0)),
       time: nat('time', () => stamp(new Date(Date.now() + self.warp), false)),
       world: nat('world', () => stamp(new Date(Date.now() + self.warp), true)),
       now: nat('now', () => BigInt(Math.floor((Date.now() + self.warp) / 1000))),
@@ -3114,6 +3250,17 @@ Object.assign(Interp.prototype, {
       if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
       if (k <= (self.opts.skip || 0)) return null; // повторный запуск после ввода: уже показанное пропускаем
       self.opts.print(a.map(str).join(' ')); return null;
+    });
+    def('assert', a => {
+      if (a.length < 1 || a.length > 2) throw new PrismError('assert(cond, message): expected 1 or 2 arguments');
+      if (typeof a[0] !== 'boolean') throw new PrismError('assert(cond): cond must be bool, got ' + typeOf(a[0]));
+      if (a[0]) return null;
+      throw new PrismError(a.length === 2 ? 'assertion failed: ' + str(a[1]) : 'assertion failed');
+    });
+    def('assert_eq', a => {
+      if (a.length < 2 || a.length > 3) throw new PrismError('assert_eq(a, b, message): expected 2 or 3 arguments');
+      if (eq(a[0], a[1])) return null;
+      throw new PrismError('assertion failed: ' + (a.length === 3 ? str(a[2]) + ' (left: ' + repr(a[0]) + ', right: ' + repr(a[1]) + ')' : 'left: ' + repr(a[0]) + ', right: ' + repr(a[1])));
     });
     def('bytes', a => {
       if (a.length !== 1) throw new PrismError('bytes(x) takes one argument: a string (its UTF-8 bytes), an array of ints 0..255, a length, or bytes');
@@ -3647,7 +3794,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.17.3', engine: 'js', os: osn, sandbox: false,
+        version: '0.18.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -3661,7 +3808,7 @@ Object.assign(Interp.prototype, {
       return x => {
         if (busy) return this.callFn(f, [x], false, n);
         if (env === null || env.cap) { env = new Env(fenv, false); env.vars.set(pn, { v: x, mut: true, param: true, frozenRef: false }); }
-        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; }
+        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; b.w = undefined; }
         busy = true;
         try { return this.ev(body, env); } finally { busy = false; }
       };
@@ -3701,6 +3848,7 @@ Object.assign(Interp.prototype, {
     return nat(name, a => this.callFn(b.v, [o, ...a], false, n, [recvMut]));
   },
   getMember(o, name, n, env) {
+    if (o instanceof WatchStream) return this.watchMember(o, name, n);
     if ((name === 'rev' || name === 'cnt') && (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) && !env.lookup(name)) name = name === 'rev' ? 'reverse' : 'count';   /* короткие имена; функция пользователя главнее */
     if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) {
       const isF = x => x instanceof Closure || x instanceof Native || x instanceof TypeDef;
@@ -3840,7 +3988,7 @@ Object.assign(Interp.prototype, {
   },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
-    if (o instanceof HostObj) { const r = o.get(name, this, n); if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
+    if (o instanceof HostObj) { const r = o.get(name, this, n); if ((r === undefined || r === null) && env) { const b = env.lookup(name); if (b && b.v instanceof Closure) return this.ufcs(o, name, n, env); } if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
     if (o instanceof Uint8Array) return this.bytesMember(o, name, n, env);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
@@ -3897,6 +4045,23 @@ Object.assign(Interp.prototype, {
     }
     if (o[TYPE]) { const u = this.ufcs(o, name, n, env); if (u) return u; }
     return null;
+  },
+
+  /* стадии потока изменений: wh/where/filter, sel/select/map, take, skip, take_while, skip_while, window, enumerate, unique, with_old */
+  watchMember(ws, name, n) {
+    const add = (k, g, cn) => new WatchStream(ws.tgt, ws.stages.concat([{ k, g, n: cn }]), ws.withOld);
+    const cnt = a => { const k = ci(a[0]); if (typeof k !== 'bigint') throw this.err(name + '(n): n must be int, got ' + typeOf(k), n); return Number(k); };
+    switch (name) {
+      case 'map': case 'sel': case 'select': return nat(name, a => add('map', this.fn1(a[0], n)));
+      case 'filter': case 'wh': case 'where': return nat(name, a => add('filter', this.pred1(a[0], n)));
+      case 'take_while': return nat(name, a => add('take_while', this.pred1(a[0], n)));
+      case 'skip_while': return nat(name, a => add('skip_while', this.pred1(a[0], n)));
+      case 'take': case 'skip': return nat(name, a => add(name, null, cnt(a)));
+      case 'window': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('window(n): n must be >= 1', n); return add('window', null, k); });
+      case 'enumerate': case 'unique': return nat(name, () => add(name, null, 0));
+      case 'with_old': return nat(name, () => { if (ws.stages.length) throw this.err('.with_old works directly on x.changes', n); return new WatchStream(ws.tgt, [], true); });
+    }
+    throw this.err('this stage cannot be used on a change stream (supported: wh, sel, take, skip, take_while, skip_while, window, enumerate, unique, with_old)', n);
   },
 
   /* методы, общие для массивов и потоков */
@@ -4180,7 +4345,7 @@ function prismRun(opts) {
     if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };
-const PRELUDE_SRC = "// Стандартная библиотека Prismflow, написанная на самом Prismflow:\n// один и тот же текст исполняют C-ядро и JS-песочница.\n// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).\n\n// ---- числа ----\nlcm a b = is a == 0 or b == 0 -> 0 else -> div(abs(a * b), gcd(a, b))\nfactorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\nprod xs = xs.reduce(1, (a, b) -> a * b)\ncomb n k =\n    is k < 0 or k > n -> 0\n    else -> div(factorial(n), factorial(k) * factorial(n - k))\nbit_count n =\n    bits := 0\n    m := n\n    range(64):: _i\n        is m <= 0 -> stop\n        bits := bits + m % 2\n        m := div(m, 2)\n    bits\nisqrt n =\n    is n < 0 -> error(\"isqrt: negative number\")\n    is n < 2 -> n\n    else ->\n        nr x = div(x + div(n, x), 2)\n        nr.from(n).until(x -> x * x <= n).last()\n\n// ---- потоки ----\nuntil s p =\n    done := false\n    chk x =\n        r = not done\n        done := p(x)\n        r\n    s.take_while(chk)\niterate f x = f.from(x)\nunfold f seed =\n    st := seed\n    step _k =\n        r = f(st)\n        is r == none -> none\n        else ->\n            st := r[1]\n            r[0]\n    step.from(0).skip(1).take_while(x -> x != none)\n\n// ---- поиск в отсортированном массиве ----\nbisect_left xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is xs[mid] < x -> lo := mid + 1\n        else -> hi := mid\n    lo\nbisect_right xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is x < xs[mid] -> hi := mid\n        else -> lo := mid + 1\n    lo\npartition_point xs p =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is p(xs[mid]) -> lo := mid + 1\n        else -> hi := mid\n    lo\n\n// ---- куча (минимальная; элементы сравниваются как числа, строки или массивы) ----\nheap_push h x =\n    h += x\n    i := len(h) - 1\n    range(64):: _k\n        is i <= 0 -> stop\n        par = div(i - 1, 2)\n        is h[i] < h[par] ->\n            h[i], h[par] := h[par], h[i]\n            i := par\n        else -> stop\n    none\nheap_peek h = is len(h) == 0 -> error(\"heap_peek: heap is empty\") else -> h[0]\nheap_pop h =\n    is len(h) == 0 -> error(\"heap_pop: heap is empty\")\n    else ->\n        top = h[0]\n        tail = h.pop()\n        is len(h) > 0 ->\n            h[0] := tail\n            i := 0\n            range(64):: _k\n                l = 2 * i + 1\n                is l >= len(h) -> stop\n                r = l + 1\n                c = is r < len(h) and h[r] < h[l] -> r else -> l\n                is h[c] < h[i] ->\n                    h[c], h[i] := h[i], h[c]\n                    i := c\n                else -> stop\n        top\n\n// ---- массивы ----\ntranspose m = is len(m) == 0 -> [] else -> range(len(m[0])).map(j -> m.map(r -> r[j]).to_list()).to_list()\nrotate xs k =\n    n = len(xs)\n    is n == 0 -> xs\n    else ->\n        s = k % n\n        [...xs[s..n], ...xs[0..s]]\n\n// ---- комбинаторика (результат — массив массивов) ----\nproduct xs ys = xs.map(x -> ys.map(y -> [x, y]).to_list()).flat().to_list()\ncombinations xs k =\n    is k == 0 -> [[]]\n    is len(xs) < k -> []\n    else ->\n        head = xs[0]\n        tl = xs[1..len(xs)]\n        with_head = combinations(tl, k - 1).map(c -> [head, ...c]).to_list()\n        [...with_head, ...combinations(tl, k)]\n_perm_at xs i = permutations([...xs[0..i], ...xs[i + 1..len(xs)]]).map(p -> [xs[i], ...p]).to_list()\npermutations xs =\n    is len(xs) <= 1 -> [xs]\n    else -> range(len(xs)).map(i -> _perm_at(xs, i)).flat().to_list()\n";
+const PRELUDE_SRC = "// Стандартная библиотека Prismflow, написанная на самом Prismflow:\n// один и тот же текст исполняют C-ядро и JS-песочница.\n// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).\n\n// ---- числа ----\nlcm a b = is a == 0 or b == 0 -> 0 else -> div(abs(a * b), gcd(a, b))\nfactorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\nprod xs = xs.reduce(1, (a, b) -> a * b)\ncomb n k =\n    is k < 0 or k > n -> 0\n    else -> div(factorial(n), factorial(k) * factorial(n - k))\nbit_count n =\n    bits := 0\n    m := n\n    range(64):: _i\n        is m <= 0 -> stop\n        bits := bits + m % 2\n        m := div(m, 2)\n    bits\nisqrt n =\n    is n < 0 -> error(\"isqrt: negative number\")\n    is n < 2 -> n\n    else ->\n        nr x = div(x + div(n, x), 2)\n        nr.from(n).until(x -> x * x <= n).last()\n\n// ---- потоки ----\nuntil s p =\n    done := false\n    chk x =\n        r = not done\n        done := p(x)\n        r\n    s.take_while(chk)\niterate f x = f.from(x)\nunfold f seed =\n    st := seed\n    step _k =\n        r = f(st)\n        is r == none -> none\n        else ->\n            st := r[1]\n            r[0]\n    step.from(0).skip(1).take_while(x -> x != none)\n\n// ---- поиск в отсортированном массиве ----\nbisect_left xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is xs[mid] < x -> lo := mid + 1\n        else -> hi := mid\n    lo\nbisect_right xs x =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is x < xs[mid] -> hi := mid\n        else -> lo := mid + 1\n    lo\npartition_point xs p =\n    lo := 0\n    hi := len(xs)\n    range(64):: _i\n        is lo >= hi -> stop\n        mid = div(lo + hi, 2)\n        is p(xs[mid]) -> lo := mid + 1\n        else -> hi := mid\n    lo\n\n// ---- куча (минимальная; элементы сравниваются как числа, строки или массивы) ----\nheap_push h x =\n    h += x\n    i := len(h) - 1\n    range(64):: _k\n        is i <= 0 -> stop\n        par = div(i - 1, 2)\n        is h[i] < h[par] ->\n            h[i], h[par] := h[par], h[i]\n            i := par\n        else -> stop\n    none\nheap_peek h = is len(h) == 0 -> error(\"heap_peek: heap is empty\") else -> h[0]\nheap_pop h =\n    is len(h) == 0 -> error(\"heap_pop: heap is empty\")\n    else ->\n        top = h[0]\n        tail = h.pop()\n        is len(h) > 0 ->\n            h[0] := tail\n            i := 0\n            range(64):: _k\n                l = 2 * i + 1\n                is l >= len(h) -> stop\n                r = l + 1\n                c = is r < len(h) and h[r] < h[l] -> r else -> l\n                is h[c] < h[i] ->\n                    h[c], h[i] := h[i], h[c]\n                    i := c\n                else -> stop\n        top\n\n// ---- массивы ----\ntranspose m = is len(m) == 0 -> [] else -> range(len(m[0])).map(j -> m.map(r -> r[j]).to_list()).to_list()\nrotate xs k =\n    n = len(xs)\n    is n == 0 -> xs\n    else ->\n        s = k % n\n        [...xs[s..n], ...xs[0..s]]\n\n// ---- комбинаторика (результат — массив массивов) ----\nproduct xs ys = xs.map(x -> ys.map(y -> [x, y]).to_list()).flat().to_list()\ncombinations xs k =\n    is k == 0 -> [[]]\n    is len(xs) < k -> []\n    else ->\n        head = xs[0]\n        tl = xs[1..len(xs)]\n        with_head = combinations(tl, k - 1).map(c -> [head, ...c]).to_list()\n        [...with_head, ...combinations(tl, k)]\n_perm_at xs i = permutations([...xs[0..i], ...xs[i + 1..len(xs)]]).map(p -> [xs[i], ...p]).to_list()\npermutations xs =\n    is len(xs) <= 1 -> [xs]\n    else -> range(len(xs)).map(i -> _perm_at(xs, i)).flat().to_list()\n\n// ---- массивы: удобные имена и случайность ----\ndrop xs n = xs.skip(n)\ndrop_while xs f = xs.skip_while(f)\nsliding xs n = xs.window(n)\nflatten xs = xs.flat_map(x -> is type(x) == \"array\" -> flatten(x) else -> [x]).to_list()\ncount_by xs f =\n    r := [:]\n    xs:: x ->\n        k = str(f(x))\n        r[k] := (is r.has(k) -> r[k] + 1 else -> 1)\n    r\nshuffle xs =\n    r := xs.copy()\n    range(len(r) - 1, 0, -1):: i ->\n        j = int(random() * (i + 1))\n        r[i], r[j] := r[j], r[i]\n    r\nsample(xs, n: none) =\n    is len(xs) == 0 -> error(\"sample: empty array\")\n    is n == none -> xs[int(random() * len(xs))]\n    else -> shuffle(xs).take(n).to_list()\n\n// ---- тесты: test \"имя\": блок; запуск — prismflow --test file.pr ----\n_test_stats := [ok: 0, bad: 0]\n__test name f =\n    is system.testing ->\n        failed := none\n        f:().catch_error(e -> failed := e.message)\n        is failed == none ->\n            _test_stats.ok += 1\n            print(`ok    {name}`)\n        else ->\n            _test_stats.bad += 1\n            print(`FAIL  {name}: {failed}`)\n_test_report x =\n    total = _test_stats.ok + _test_stats.bad\n    print(`{total} tests: {_test_stats.ok} passed, {_test_stats.bad} failed`)\n    assert(_test_stats.bad == 0, `{_test_stats.bad} of {total} tests failed`)\n";
 /* ===== Prism на веб-странице: <script type="text/prism"> ===== */
 /* Мост JS <-> Prism: любой JS-объект доступен как HostObj; элементы получают короткие имена (text, html, class, query, on_click…) */
 const PrismWeb = (() => {

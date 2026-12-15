@@ -12,6 +12,7 @@ typedef struct CS { VM *vm; Env *env; Str *pn; CPoly P; int ok; Str *forbid[8]; 
 
 static int closed_on(void) {
     static int on = -1;
+    if (g_watching) return 0;
     if (on < 0) { const char *e = getenv("PRISM_CLOSED"); on = e ? atoi(e) != 0 : 1; }
     return on;
 }
@@ -424,7 +425,7 @@ static Value memo_plain(VM *vm, Clause *c, Fn *fn, Value *av, int np) {
     }
     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
     Env *e2 = env_new(vm, fn->env, 0);
-    for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; }
+    for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
     e2->n = np;
     Value result = run_clause(vm, c, e2);
     env_release(vm, e2); vm->depth--;

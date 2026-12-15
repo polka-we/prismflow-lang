@@ -19,6 +19,17 @@ Object.assign(Interp.prototype, {
       if (k <= (self.opts.skip || 0)) return null; // повторный запуск после ввода: уже показанное пропускаем
       self.opts.print(a.map(str).join(' ')); return null;
     });
+    def('assert', a => {
+      if (a.length < 1 || a.length > 2) throw new PrismError('assert(cond, message): expected 1 or 2 arguments');
+      if (typeof a[0] !== 'boolean') throw new PrismError('assert(cond): cond must be bool, got ' + typeOf(a[0]));
+      if (a[0]) return null;
+      throw new PrismError(a.length === 2 ? 'assertion failed: ' + str(a[1]) : 'assertion failed');
+    });
+    def('assert_eq', a => {
+      if (a.length < 2 || a.length > 3) throw new PrismError('assert_eq(a, b, message): expected 2 or 3 arguments');
+      if (eq(a[0], a[1])) return null;
+      throw new PrismError('assertion failed: ' + (a.length === 3 ? str(a[2]) + ' (left: ' + repr(a[0]) + ', right: ' + repr(a[1]) + ')' : 'left: ' + repr(a[0]) + ', right: ' + repr(a[1])));
+    });
     def('bytes', a => {
       if (a.length !== 1) throw new PrismError('bytes(x) takes one argument: a string (its UTF-8 bytes), an array of ints 0..255, a length, or bytes');
       let v = a[0];
@@ -551,7 +562,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.17.3', engine: 'js', os: osn, sandbox: false,
+        version: '0.18.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -565,7 +576,7 @@ Object.assign(Interp.prototype, {
       return x => {
         if (busy) return this.callFn(f, [x], false, n);
         if (env === null || env.cap) { env = new Env(fenv, false); env.vars.set(pn, { v: x, mut: true, param: true, frozenRef: false }); }
-        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; }
+        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; b.w = undefined; }
         busy = true;
         try { return this.ev(body, env); } finally { busy = false; }
       };
@@ -605,6 +616,7 @@ Object.assign(Interp.prototype, {
     return nat(name, a => this.callFn(b.v, [o, ...a], false, n, [recvMut]));
   },
   getMember(o, name, n, env) {
+    if (o instanceof WatchStream) return this.watchMember(o, name, n);
     if ((name === 'rev' || name === 'cnt') && (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) && !env.lookup(name)) name = name === 'rev' ? 'reverse' : 'count';   /* короткие имена; функция пользователя главнее */
     if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) {
       const isF = x => x instanceof Closure || x instanceof Native || x instanceof TypeDef;
@@ -744,7 +756,7 @@ Object.assign(Interp.prototype, {
   },
   getMember0(o, name, n, env) {
     if (o === null) throw this.err('cannot access ".' + name + '" of none', n);
-    if (o instanceof HostObj) { const r = o.get(name, this, n); if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
+    if (o instanceof HostObj) { const r = o.get(name, this, n); if ((r === undefined || r === null) && env) { const b = env.lookup(name); if (b && b.v instanceof Closure) return this.ufcs(o, name, n, env); } if (r === undefined) throw this.err(o.kind + ' has no field .' + name, n); return r; }
     if (o instanceof Uint8Array) return this.bytesMember(o, name, n, env);
     if (o instanceof Closure || o instanceof Native) {
       if (name === 'from') return nat('from', a => this.fromStream(o, a.length ? a[0] : null));
@@ -801,6 +813,23 @@ Object.assign(Interp.prototype, {
     }
     if (o[TYPE]) { const u = this.ufcs(o, name, n, env); if (u) return u; }
     return null;
+  },
+
+  /* стадии потока изменений: wh/where/filter, sel/select/map, take, skip, take_while, skip_while, window, enumerate, unique, with_old */
+  watchMember(ws, name, n) {
+    const add = (k, g, cn) => new WatchStream(ws.tgt, ws.stages.concat([{ k, g, n: cn }]), ws.withOld);
+    const cnt = a => { const k = ci(a[0]); if (typeof k !== 'bigint') throw this.err(name + '(n): n must be int, got ' + typeOf(k), n); return Number(k); };
+    switch (name) {
+      case 'map': case 'sel': case 'select': return nat(name, a => add('map', this.fn1(a[0], n)));
+      case 'filter': case 'wh': case 'where': return nat(name, a => add('filter', this.pred1(a[0], n)));
+      case 'take_while': return nat(name, a => add('take_while', this.pred1(a[0], n)));
+      case 'skip_while': return nat(name, a => add('skip_while', this.pred1(a[0], n)));
+      case 'take': case 'skip': return nat(name, a => add(name, null, cnt(a)));
+      case 'window': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('window(n): n must be >= 1', n); return add('window', null, k); });
+      case 'enumerate': case 'unique': return nat(name, () => add(name, null, 0));
+      case 'with_old': return nat(name, () => { if (ws.stages.length) throw this.err('.with_old works directly on x.changes', n); return new WatchStream(ws.tgt, [], true); });
+    }
+    throw this.err('this stage cannot be used on a change stream (supported: wh, sel, take, skip, take_while, skip_while, window, enumerate, unique, with_old)', n);
   },
 
   /* методы, общие для массивов и потоков */

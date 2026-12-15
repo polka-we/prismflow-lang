@@ -1,0 +1,9 @@
+c = [n: 0, add(k): this.n += k, get(): this.n,
+  twice(k):
+    this.add(k)
+    this.add(k)
+    this.n]
+c.add(2)
+print(c.get())
+print(c.twice(5))
+print(c.n)

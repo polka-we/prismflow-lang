@@ -62,7 +62,7 @@ function bracketPass(src) {
       for (let k = i + 1; k < j; k++) {
         const x = out[k]; if (x.t !== 'op') continue;
         if (OPEN.includes(x.v)) d++; else if (CLOSE.includes(x.v)) d--;
-        else if (d === 0 && x.v === ':' && !x.adj) { const nx = out[k + 1]; if (k + 1 === j || (nx.t === 'op' && nx.v === ',') || nx.t === 'nl') x.del = true; }
+        else if (d === 0 && x.v === ':' && !x.adj) { const nx = out[k + 1]; if ((k + 1 === j || (nx.t === 'op' && nx.v === ',') || nx.t === 'nl') && !(out[k - 1].t === 'op' && CLOSE.includes(out[k - 1].v))) x.del = true; }
       }
     }
   }
@@ -178,7 +178,7 @@ function layoutPass(src) {
   };
   for (let li = 0; li < lines.length; li++) {
     const L = lines[li].slice(), I = L[0].col, ln = L[0].line;
-    while (stack.length && I < stack[stack.length - 1].body) { stack.pop(); out.push(mk('op', '}', ln, { gen: true })); out.push(nl(ln)); }
+    while (stack.length && I < stack[stack.length - 1].body) { const sc = stack.pop(); out.push(mk('op', '}', ln, { gen: true })); if (sc.close) out.push(mk('op', ')', ln, { gen: true })); out.push(nl(ln)); }
     for (let k = 0; k < L.length; k++) { // xs::[par] a[,b] -> тело (в одну строку)
       if (!(L[k].t === 'op' && L[k].v === '::')) continue;
       let e = k + 1;
@@ -186,6 +186,12 @@ function layoutPass(src) {
       if (e > k + 1 && e < L.length && L[e].t === 'op' && L[e].v === '->' && (e - k > 2 || L[k + 1].v === 'par' || L[e - 1].t === 'id' && e - 1 > k + 1)) {
         L.splice(e, 1, mk('op', '{', ln, { gen: true })); L.push(mk('op', '}', ln, { gen: true })); break;
       }
+    }
+    let tclose = false;   /* test "имя": тело → __test("имя", () -> тело) */
+    if (L.length >= 3 && L[0].t === 'id' && L[0].v === 'test' && L[1].t === 'str' && L[2].t === 'op' && L[2].v === ':' && (L.length > 3 || (lines[li + 1] && lines[li + 1][0].col > I))) {
+      const M = [mk('id', '__test', ln), mk('op', '(', ln), L[1], mk('op', ',', ln), mk('op', '(', ln), mk('op', ')', ln), mk('op', '->', ln), ...L.slice(3)];
+      if (L.length > 3) M.push(mk('op', ')', ln)); else tclose = true;
+      L.length = 0; L.push(...M);
     }
     const last = L[L.length - 1], next = lines[li + 1];
     let open = false;
@@ -196,11 +202,11 @@ function layoutPass(src) {
       else if (isHeader(L)) { L.pop(); open = true; }
     }
     out.push(...L);
-    if (open) { out.push(mk('op', '{', last.line, { gen: true })); stack.push({ body: next[0].col }); }
+    if (open) { out.push(mk('op', '{', last.line, { gen: true })); stack.push({ body: next[0].col, close: tclose }); }
     out.push(nl(last.line));
   }
   const ln = out.length ? out[out.length - 1].line : 1;
-  while (stack.length) { stack.pop(); out.push(mk('op', '}', ln, { gen: true })); out.push(nl(ln)); }
+  while (stack.length) { const sc = stack.pop(); out.push(mk('op', '}', ln, { gen: true })); if (sc.close) out.push(mk('op', ')', ln, { gen: true })); out.push(nl(ln)); }
   out.push({ t: 'eof', line: ln });
   return out;
 }
@@ -212,7 +218,13 @@ function lambdaBlockPass(src) {
   for (let i = 0; i < a.length; i++) {
     const t = a[i];
     if (t.t === 'op') { if (OPEN.includes(t.v)) depth++; else if (CLOSE.includes(t.v)) depth--; }
-    if (!(depth > 0 && t.t === 'op' && t.v === '->' && a[i + 1] && a[i + 1].t === 'nl')) continue;
+    if (!(depth > 0 && t.t === 'op' && a[i + 1] && a[i + 1].t === 'nl')) continue;
+    if (t.v !== '->') {   /* имя(параметры) =⏎ — именованная функция в выражении */
+      if (!((t.v === '=' || t.v === ':') && i >= 3 && a[i - 1].t === 'op' && a[i - 1].v === ')')) continue;
+      let dd = 0, k0 = i - 1;
+      for (; k0 >= 0; k0--) { const x = a[k0]; if (x.t === 'op') { if (CLOSE.includes(x.v)) dd++; else if (OPEN.includes(x.v)) { dd--; if (dd === 0) break; } } }
+      if (k0 < 1 || a[k0 - 1].t !== 'id') continue;
+    }
     let b = i + 1; while (a[b] && a[b].t === 'nl') b++;
     if (!a[b] || a[b].t === 'eof' || a[b].col === undefined) continue;
     const bodyCol = a[b].col;

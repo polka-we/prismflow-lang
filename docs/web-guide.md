@@ -205,3 +205,19 @@ refresh()
 | `x.length` / `x.push` fail | use `x.len()` and `x += item` |
 
 Where to read further: the [tutorial](tutorial.md) (all language features), the [playground](https://polka-we.github.io/prismflow-lang/), and `examples/web/` in the repository (`todo.html`, `canvas.html`).
+
+## Several script blocks, an external `.pr` file, helpers
+
+All `<script type="text/prism">` blocks of a page share one scope, so a later block can use functions from an earlier one. A block may load code with `src`:
+
+```html
+<script src="prism.js"></script>
+<script type="text/prism" src="draw.pr"></script>
+<script type="text/prism">
+ctx = query("#c").get_context("2d")
+ctx.wipe(320, 200, "#123")
+ctx.disc(100, 80, 12, "gold")
+</script>
+```
+
+`src=` needs http/https (GitHub Pages is fine); opened from `file://` the browser forbids it, so inline the code there. Your own functions can be called with dot syntax on page objects (`ctx.box(x, y, w, h, "red")` calls `box(ctx, x, y, w, h, "red")`). `examples/web/draw.pr` has `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` is a complete game that also uses `score.changes::` to keep the label up to date.

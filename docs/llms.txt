@@ -213,3 +213,10 @@ refresh()
 | `x.length` / `x.push` fail | use `x.len()` and `x += item` |
 
 Where to read further: the [tutorial](tutorial.md) (all language features), the [playground](https://polka-we.github.io/prismflow-lang/), and `examples/web/` in the repository (`todo.html`, `canvas.html`).
+
+## 0.18 additions
+- Named function expression: `f(n) = is n <= 1 -> 1 else -> n * f(n - 1)` is an expression (returns the function). Object methods: `[n: 0, add(k): this.n += k]`; `this` is the object inside `o.f()`.
+- Watching: `x.changes` / `p.hp.changes` (stream of new values, use with `::`; stages wh, sel, take, skip, take_while, skip_while, window, enumerate, unique; `.with_old()` gives `[new, old]`), `x.guard(f)` (value filter at assignment, `x.guard(none)` removes). `x` must be mutable (`:=`).
+- Tests: `assert(c, msg)`, `assert_eq(a, b)`, `test "name":` blocks, run with `prismflow --test file.pr`.
+- Arrays: drop, drop_while, sliding, flatten, count_by, shuffle, sample. Aliases: `.wh/.where/.sel/.select` as methods.
+- HTML: all text/prism blocks share one scope; `<script type="text/prism" src="x.pr">` needs http(s).

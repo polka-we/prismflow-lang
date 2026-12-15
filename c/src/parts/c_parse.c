@@ -609,8 +609,32 @@ static Node *parseStatement(Parser *p) {
 }
 
 /* ---------------------------------------------------------------- выражения */
+/* имя(параметры) = тело — именованная функция в позиции выражения: определяет имя и возвращает функцию */
+static int fnExprAhead(Parser *p) {
+    Tok *t = peek(p, 0);
+    if (t->t != TK_ID || !op_is(peek(p, 1), "(")) return 0;
+    int c = findClose(p, p->pos + 1);
+    if (c < 0) return 0;
+    int k = c + 1;
+    return k < p->n && op_is(&p->t[k], "=");
+}
+static Node *parseFnExpr(Parser *p) {
+    Tok *nm = next(p); next(p);
+    Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
+    c->params = parseParamList(p, ")", &c->np);
+    expectOp(p, "="); skipNl(p);
+    int tryb = p->ntry;
+    if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
+    else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    wrapTry(p, c, tryb);
+    Node *lam = mknode(p, N_LAMBDA, nm->line); lam->cl = c; lam->ncl = 1;
+    Node *id = mknode(p, N_IDENT, nm->line); id->name = nm->str;
+    Node *as = mknode(p, N_ASSIGN, nm->line); as->a = id; as->b = lam; as->op = 0;
+    return as;
+}
 static Node *parseExpr(Parser *p) {
     int line = peek(p, 0)->line;
+    if (fnExprAhead(p)) return parseFnExpr(p);
     Node *left = parseUnary(p);
     int ak = nlCount(p); Tok *at = peek(p, ak);
     if (((at->t == TK_OP && is_assign_op(at)) || (at->t == TK_COP && at->i)) && (left->type == N_IDENT || left->type == N_MEMBER || left->type == N_INDEX)) {
@@ -1014,7 +1038,19 @@ static Node *parsePrimary(Parser *p) {
                 } else {
                     if (k->t != TK_ID && k->t != TK_STR) pfail(p, NULL, "expected field name, got %s", desc(p, k));
                     pr->name = k->str; next(p);
-                    if (isOp(p, ":", 0)) { next(p); skipNl(p); pr->a = parseExpr(p); }
+                    if (k->t == TK_ID && isOp(p, "(", 0)) {
+                        next(p);
+                        Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
+                        c->params = parseParamList(p, ")", &c->np);
+                        expectOp(p, ":"); skipNl(p);
+                        int tryb = p->ntry;
+                        if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
+                        else { int sv2 = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv2; }
+                        wrapTry(p, c, tryb);
+                        Node *lam = mknode(p, N_LAMBDA, k->line); lam->cl = c; lam->ncl = 1;
+                        pr->a = lam;
+                    }
+                    else if (isOp(p, ":", 0)) { next(p); skipNl(p); pr->a = parseExpr(p); }
                     else if (k->t == TK_ID) { Node *id = mknode(p, N_IDENT, k->line); id->name = k->str; pr->a = id; }
                     else pfail(p, NULL, "expected \":\" after string key");
                 }

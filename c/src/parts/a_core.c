@@ -53,12 +53,13 @@ typedef struct Value {
 } Value;
 
 struct Arr { int n, cap; Value *g; void *raw; int kind; };
-struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
+struct Obj { int n, cap; Str **k; Value *v; TypeDef *type; int *h; int hcap; int dirty; int w; };   /* dirty: ключи-индексы добавлены не по порядку; obj_norm() наводит порядок перед перечислением */
 struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: первая клауза + служебные клаузы параметров по умолчанию; вызов точного числа аргументов идёт как у одноклаузной */
     Env *env; Str *name; int nb, bline; Value *bargs; Value *target; Str *mname; Value *chand; /* chand: обработчик f.catch_error(h); target — исходная функция */ };
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
-typedef struct Var { Str *name; Value v; int mut, param, frozen; } Var;
+typedef struct Var { Str *name; Value v; int mut, param, frozen, w; } Var;   /* w: номер цели слежения (x.changes / x.guard), 0 — нет */
+static int g_watching;   /* хоть раз вешали слежение: JIT и замкнутые формулы выключены, быстрые пути присваивания обходятся */
 struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
 #define ENV_BMBITS 4096
 #define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
@@ -70,6 +71,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
+    struct WTgt **wt; int nwt, cwt;   /* цели слежения */
     Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
     Block *blocks;
     size_t total, limit;

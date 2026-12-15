@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <sys/time.h>
 #include <sys/resource.h>
+static int g_test = 0;   /* --test: выполнить блоки test "имя": и вывести итог */
 static int g_sandbox = 0; static double g_time = 5; static long g_maxout = 1024;   /* --sandbox, --time SEC, --max-output KB */
 static long g_mem = 0;   /* --mem MB: лимит памяти (по умолчанию 256) */
 static int g_trace = 0, g_trace_all = 0; static const char *g_trace_only = NULL;
@@ -188,6 +189,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sandbox")) { g_sandbox = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--time") && i + 1 < argc) { g_time = atof(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
         else if (!strcmp(argv[i], "--max-output") && i + 1 < argc) { g_maxout = atol(argv[i + 1]); memmove(argv + i, argv + i + 2, sizeof(char *) * (size_t)(argc - i - 1)); argc -= 2; }
+        else if (!strcmp(argv[i], "--test")) { g_test = 1; setenv("PRISM_TEST", "1", 1); memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--no-jit")) { g_jit = 0; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--serve")) { g_serve = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
         else if (!strcmp(argv[i], "--http")) { g_http = 1; memmove(argv + i, argv + i + 1, sizeof(char *) * (size_t)(argc - i)); argc -= 1; }
@@ -217,7 +219,7 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) { printf("Prismflow %s\n", prism_version()); return 0; }
     if (argc >= 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --native DIR  allow native modules (DIR/name.so, see include/prism_ext.h; native code is not sandboxed);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --sandbox  run untrusted code: no files/http/server/native, no JIT; limits: --time SEC (default 5, exit 124), --max-output KB (default 1024, exit 125), --mem MB (default 64);  --doc FILE  print Markdown from /// comments;  --trace  print every user function call and return to stderr  (--trace-only f,g  only those;  --trace-all  lambdas too);  --profile  per-function call counts and time to stderr;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
+        printf("Prismflow %s\nUsage:\n  prismflow file.pr      run a file\n  prismflow -e \"code\"    run a string\n  prismflow              read the program from stdin (use a file for request.line())\n  flags (before the file): --files DIR  allow file.* inside DIR;  --http  allow http.* (needs curl);  --native DIR  allow native modules (DIR/name.so, see include/prism_ext.h; native code is not sandboxed);  --serve  allow http.listen / http.serve (a web server, 127.0.0.1 unless the program sets host);  --jit N  loop JIT: 0 off (default), 1 portable, 2 native machine code;  --no-jit;  --sandbox  run untrusted code: no files/http/server/native, no JIT; limits: --time SEC (default 5, exit 124), --max-output KB (default 1024, exit 125), --mem MB (default 64);  --test  run the test blocks (test \"name\":) of the file and print a summary;  --doc FILE  print Markdown from /// comments;  --trace  print every user function call and return to stderr  (--trace-only f,g  only those;  --trace-all  lambdas too);  --profile  per-function call counts and time to stderr;  --no-closed  (no closed-form shortcuts for sums, recurrences, memoization);  --mem MB  memory limit (default 256)\n", prism_version());
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "--doc")) {   /* --doc FILE: Markdown из комментариев /// */
@@ -232,6 +234,10 @@ int main(int argc, char **argv) {
         owned = read_all(f); fclose(f); src = owned;
     } else { owned = read_all(stdin); src = owned; }
     if (!src) { fprintf(stderr, "out of memory\n"); return 2; }
+    if (g_test) {   /* итог печатает _test_report из стандартной библиотеки; при провалах программа завершается ошибкой */
+        size_t l = strlen(src); char *t = (char *)malloc(l + 32); if (!t) return 2;
+        memcpy(t, src, l); strcpy(t + l, "\n_test_report(0)\n"); free(owned); owned = t; src = t;
+    }
     char *dir = NULL;
     if (argc >= 2 && strcmp(argv[1], "-e")) { const char *sl = strrchr(argv[1], '/'); if (sl) { size_t l = (size_t)(sl - argv[1]); dir = (char *)malloc(l + 2); memcpy(dir, argv[1], l ? l : 1); dir[l ? l : 1] = 0; if (!l) { dir[0] = '/'; dir[1] = 0; } } }
     Job job = { src, dir, 0, 0 };

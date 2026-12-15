@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тетрис на Prism</title>
+<style>
+body{font:16px system-ui;text-align:center}
+canvas{border:1px solid #888;touch-action:none;background:#111}
+button{font-size:26px;width:56px;height:48px;margin:2px}
+</style>
+<h2>Тетрис</h2>
+<canvas id="c" width="200" height="400"></canvas>
+<p id="info">Стрелки: влево/вправо, вверх — поворот, вниз — быстрее, пробел — сбросить</p>
+<div>
+  <button id="bl">◀</button><button id="br">⟳</button><button id="bd">▼</button><button id="bx">⤓</button><button id="bp">▶</button>
+</div>
+
+<script src="prism.js"></script>
+<script type="text/prism">
+W = 10
+H = 20
+S = 20
+SHAPES = [
+    [[0, 0], [1, 0], [2, 0], [3, 0]],
+    [[0, 0], [1, 0], [0, 1], [1, 1]],
+    [[0, 0], [1, 0], [2, 0], [1, 1]],
+    [[1, 0], [2, 0], [0, 1], [1, 1]],
+    [[0, 0], [1, 0], [1, 1], [2, 1]],
+    [[0, 0], [0, 1], [1, 1], [2, 1]],
+    [[2, 0], [0, 1], [1, 1], [2, 1]]]
+COLORS = ["cyan", "gold", "mediumpurple", "limegreen", "crimson", "royalblue", "orange"]
+ctx = query("#c").get_context("2d")
+info = query("#info")
+
+board := [[0] * W] * H
+kind := 0
+cur := SHAPES[0]
+px := 3
+py := 0
+score := 0
+lines := 0
+alive := true
+
+// чем больше очков, тем чаще шаг; подпись обновляется при каждом изменении счёта
+score.changes:: v -> info.text := `очки: {v}, линий: {lines}`
+
+cells(c, x, y) = c.map(p -> [p[0] + x, p[1] + y]).to_list()
+
+fits(c, x, y) = cells(c, x, y).all(p -> p[0] >= 0 and p[0] < W and p[1] < H and (p[1] < 0 or board[p[1]][p[0]] == 0))
+
+spawn() =
+    kind := int(random() * 7)
+    cur := SHAPES[kind]
+    px := 3
+    py := 0
+    is not fits(cur, px, py) ->
+        alive := false
+        info.text := `конец, очки: {score}. Enter — заново`
+
+restart() =
+    board := [[0] * W] * H
+    score := 0
+    lines := 0
+    alive := true
+    info.text := "очки: 0, линий: 0"
+    spawn()
+
+lock() =
+    cells(cur, px, py):: p -> board[p[1]][p[0]] := kind + 1
+    keep = board.filter(r -> r.any(v -> v == 0)).to_list()
+    cleared = H - len(keep)
+    board := [...[[0] * W] * cleared, ...keep]
+    lines += cleared
+    score += [0, 100, 300, 500, 800][cleared] + 4
+    spawn()
+
+move(dx) =
+    is alive and fits(cur, px + dx, py) -> px += dx
+
+drop() =
+    is alive ->
+        is fits(cur, px, py + 1) -> py += 1
+        else -> lock()
+
+hard_drop() =
+    is alive ->
+        range(H):: _ ->
+            is fits(cur, px, py + 1) -> py += 1
+        lock()
+
+rotate() =
+    is alive ->
+        r = cur.map(p -> [-p[1], p[0]]).to_list()
+        low = r.map(p -> p[1]).min()
+        left = r.map(p -> p[0]).min()
+        n = r.map(p -> [p[0] - left, p[1] - low]).to_list()
+        [0, -1, 1, -2, 2]:: k ->
+            is cur != n and fits(n, px + k, py) ->
+                cur := n.copy()
+                px += k
+                stop
+
+draw() =
+    ctx.fill_style := "#111"
+    ctx.fill_rect(0, 0, W * S, H * S)
+    range(H):: y ->
+        range(W):: x ->
+            v = board[y][x]
+            is v > 0 ->
+                ctx.fill_style := COLORS[v - 1]
+                ctx.fill_rect(x * S, y * S, S - 1, S - 1)
+    ctx.fill_style := is alive -> COLORS[kind] else -> "gray"
+    cells(cur, px, py):: p -> ctx.fill_rect(p[0] * S, p[1] * S, S - 1, S - 1)
+
+js.document.on_keydown:: e ->
+    k = e.key
+    is k == "ArrowLeft" -> move(-1)
+    is k == "ArrowRight" -> move(1)
+    is k == "ArrowUp" -> rotate()
+    is k == "ArrowDown" -> drop()
+    is k == " " -> hard_drop()
+    is k == "Enter" and not alive -> restart()
+    draw()
+
+query("#bl").on_click:: _ ->
+    move(-1)
+    draw()
+query("#bp").on_click:: _ ->
+    move(1)
+    draw()
+query("#br").on_click:: _ ->
+    rotate()
+    draw()
+query("#bd").on_click:: _ ->
+    drop()
+    draw()
+query("#bx").on_click:: _ ->
+    hard_drop()
+    draw()
+
+spawn()
+every(500):: _ ->
+    drop()
+    draw()
+</script>
+</html>

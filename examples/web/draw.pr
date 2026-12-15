@@ -1,0 +1,23 @@
+/// Маленькая библиотека рисования для <canvas>. Подключение:
+///   <script type="text/prism" src="draw.pr"></script>   (перед своим скриптом)
+/// Использование: ctx.wipe(w, h, "#111"); ctx.box(x, y, w, h, "red"); ctx.disc(x, y, r, "gold"); ctx.label("текст", x, y, "white")
+wipe ctx w h color =
+    ctx.fill_style := color
+    ctx.fill_rect(0, 0, w, h)
+box ctx x y w h color =
+    ctx.fill_style := color
+    ctx.fill_rect(x, y, w, h)
+disc ctx x y r color =
+    ctx.fill_style := color
+    ctx.begin_path()
+    ctx.arc(x, y, r, 0, 2 * pi)
+    ctx.fill()
+line ctx x1 y1 x2 y2 color =
+    ctx.stroke_style := color
+    ctx.begin_path()
+    ctx.move_to(x1, y1)
+    ctx.line_to(x2, y2)
+    ctx.stroke()
+label ctx text x y color =
+    ctx.fill_style := color
+    ctx.fill_text(text, x, y)

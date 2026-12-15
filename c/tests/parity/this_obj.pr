@@ -1,0 +1,17 @@
+counter = [n: 0, inc: () -> this.n += 1, get: () -> this.n, add: k -> this.n + k]
+counter.inc()
+counter.inc()
+print(counter.get(), counter.add(10))
+p = [name: "Аня", hi: () ->
+    `привет, {this.name}`]
+print(p.hi())
+q = [x: 3, scaled: () -> [1, 2, 3].map(v -> v * this.x)]
+print(q.scaled())
+acc = [total: 0, add: k ->
+    this.total += k
+    this]
+acc.add(2)
+acc.add(5)
+print(acc.total)
+twice(o) = o.get() * 2
+print(twice(counter))

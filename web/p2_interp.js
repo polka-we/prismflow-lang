@@ -104,6 +104,8 @@ class VarMap {
   *entries() { for (let i = 0; i < this.n; i++) yield [this.k[i], this.v[i]]; }
   [Symbol.iterator]() { return this.entries(); }
 }
+/* поток изменений x.changes: набор стадий, которые применяются к каждому новому значению (см. Interp.watchFire) */
+class WatchStream { constructor(tgt, stages, withOld) { this.tgt = tgt; this.stages = stages; this.withOld = withOld; } }
 class Env {
   constructor(parent, par) { this.vars = new VarMap(); this.parent = parent || null; this.par = !!par; this.cap = false; }
   lookup(name) { for (let e = this; e; e = e.parent) { const b = e.vars.get(name); if (b !== undefined) return b; } return null; }
@@ -174,7 +176,7 @@ class Interp {
   parseSrc(src) { if (!this.docs) this.docs = new Map(); for (const d of docScan(src)) this.docs.set(d.name, d.text); const p = new Parser(this.lexSrc(src, true)).parseProgram(); p.hw = markHw(p); return normAst(p, new WeakMap()); }
   runMain(src) {
     const prog = this.parseSrc(src);
-    const env = new Env(this.globals);
+    const env = this.opts.page ? (this.pageEnv || (this.pageEnv = new Env(this.globals))) : new Env(this.globals); this.t0 = performance.now();   /* на странице все <script type="text/prism"> видят общие имена */
     if (prog.hw) this.main = this.spawn(this.gExec(prog, env)); else { try { this.exec(prog, env); if (this.last instanceof Stream) for (const _ of this.last); } catch (e) { if (!(e instanceof RetSig)) throw e; } }
     if (this.opts.page) { this.pagePump(); return; }   /* страница: задачи ведёт браузер (setTimeout), а не блокирующий цикл */
     this.drain();
@@ -414,10 +416,11 @@ class Interp {
       const f = this.findBinding(env, name);
       if (op === ':=') {
         if (!f || f.env === this.globals) { env.vars.set(name, { v: val, mut: true }); return val; }   /* встроенные имена можно перекрыть своей переменной */
-        this.checkWritable(f, name, n); f.b.v = val; return val;
+        this.checkWritable(f, name, n); if (f.b.w) return this.watchStoreVar(f.b, val, n); f.b.v = val; return val;
       }
       if (!f) throw this.err('undefined variable "' + name + '"', n);
       if (Array.isArray(f.b.v)) this.checkContent(f, name, n); else this.checkWritable(f, name, n);
+      if (f.b.w) return this.watchStoreVar(f.b, this.compound(op, f.b.v, val, n), n);
       f.b.v = this.compound(op, f.b.v, val, n);
       return f.b.v;
     }
@@ -437,7 +440,9 @@ class Interp {
     if (t.type === 'Member') {
       if (!isPlain(cont)) throw this.err('cannot assign a field of ' + typeOf(cont) + '', n);
       const cur = Object.prototype.hasOwnProperty.call(cont, t.name) ? cont[t.name] : null;
-      cont[t.name] = op === ':=' ? val : this.compound(op, cur, val, n);
+      const nv = op === ':=' ? val : this.compound(op, cur, val, n);
+      if (this.fieldW !== undefined && this.fieldW.has(cont)) return this.watchStoreField(cont, t.name, nv, n);
+      cont[t.name] = nv;
       return cont[t.name];
     }
     let idx = this.ev(t.index, env);
@@ -451,7 +456,9 @@ class Interp {
     if (isPlain(cont)) {
       const k = String(idx);
       const cur = Object.prototype.hasOwnProperty.call(cont, k) ? cont[k] : null;
-      cont[k] = op === ':=' ? val : this.compound(op, cur, val, n);
+      const nv = op === ':=' ? val : this.compound(op, cur, val, n);
+      if (this.fieldW !== undefined && this.fieldW.has(cont)) return this.watchStoreField(cont, k, nv, n);
+      cont[k] = nv;
       return cont[k];
     }
     throw this.err('cannot assign an element of ' + typeOf(cont), n);
@@ -558,7 +565,7 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
+      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
       case 'Slice': return this.evSlice(n, env);
       case 'Match': return this.evMatch(n, env);
@@ -637,9 +644,15 @@ class Interp {
   evCall(n, env) {
     let f;
     if (n.callee.type === 'Member') {
+      if (n.callee.name === 'guard' && n.args.length === 1) { const w = this.watchGuard(n, env); if (w !== undefined) return w; }
       const recv = this.evRaw(n.callee.obj, env);
       if (n.callee.opt && recv === null) return null;
       f = this.getMember(recv, n.callee.name, n.callee, env);
+      if (f instanceof Closure && isPlain(recv) && !Array.isArray(recv) && Object.prototype.hasOwnProperty.call(recv, n.callee.name)) {   /* o.f(): внутри функции-поля доступно this */
+        const f2 = Object.assign(Object.create(Object.getPrototypeOf(f)), f), e2 = new Env(f.env);
+        e2.vars.set('this', { v: recv, mut: true });
+        f2.env = e2; f = f2;
+      }
       if (recv instanceof PError && !(f instanceof Closure || f instanceof Native)) {
         if (recv.ex && Object.prototype.hasOwnProperty.call(recv.ex, n.callee.name)) throw this.err('"' + n.callee.name + '" is a field of the error, not a method: write e.' + n.callee.name + ' without ()', n);
         throw this.err('an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)', n);
@@ -808,6 +821,84 @@ class Interp {
     if (v instanceof Uint8Array) return Array.from(v, x => BigInt(x));
     throw this.err('cannot iterate over ' + typeOf(v), n);
   }
+  /* ---- слежение: x.changes / x.guard(f) ---- */
+  watchFind(r, env, what, n) {
+    const has = (v, k) => isPlain(v) && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, k);
+    if (r.type === 'Ident') {
+      const f = this.findBinding(env, r.name);
+      if (!f || has(f.b.v, what)) return undefined;
+      if (!f.b.mut) throw this.err('"' + r.name + '" is a constant (declared with =): nothing to watch', n);
+      return f.b.w || (f.b.w = { guard: null, regs: [] });
+    }
+    if (r.type === 'Member') {
+      let p = r.obj; while (p.type === 'Member') p = p.obj;
+      if (p.type !== 'Ident') return undefined;
+      const c = this.ev(r.obj, env);
+      if (!isPlain(c) || Array.isArray(c)) return undefined;
+      if (has(c, r.name) && has(c[r.name], what)) return undefined;
+      if (this.fieldW === undefined) this.fieldW = new WeakMap();
+      let m = this.fieldW.get(c); if (!m) this.fieldW.set(c, m = new Map());
+      let t = m.get(r.name); if (!t) m.set(r.name, t = { guard: null, regs: [] });
+      return t;
+    }
+    return undefined;
+  }
+  watchChanges(n, env) { const t = this.watchFind(n.obj, env, 'changes', n); return t === undefined ? undefined : new WatchStream(t, [], false); }
+  watchGuard(n, env) {
+    const t = this.watchFind(n.callee.obj, env, 'guard', n);
+    if (t === undefined) return undefined;
+    const g = this.ev(n.args[0], env);
+    if (g !== null && !(g instanceof Closure || g instanceof Native || g instanceof TypeDef)) throw this.err('guard expects a function (or none to remove the guard), got ' + typeOf(g), n);
+    t.guard = g; return null;
+  }
+  watchStoreVar(b, nv, n) {
+    const t = b.w;
+    if (t.guard !== null) nv = this.callFn(t.guard, [nv], false, n);
+    const old = b.v; b.v = nv;
+    if (!eq(old, nv)) this.watchFire(t, nv, old, n);
+    return nv;
+  }
+  watchStoreField(o, k, nv, n) {
+    const t = this.fieldW.get(o).get(k);
+    if (!t) { o[k] = nv; return nv; }
+    if (t.guard !== null) nv = this.callFn(t.guard, [nv], false, n);
+    const old = Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null;
+    o[k] = nv;
+    if (!eq(old, nv)) this.watchFire(t, nv, old, n);
+    return nv;
+  }
+  watchRegister(ws, f, n) {
+    ws.tgt.regs.push({ active: true, f, withOld: ws.withOld, stages: ws.stages.map(s => ({ k: s.k, g: s.g, n: s.n, i: 0, buf: [], seen: new Set(), done: false })) });
+    return null;
+  }
+  watchFire(t, nv, old, n) {
+    for (const reg of t.regs.slice()) {
+      if (!reg.active) continue;
+      let v = reg.withOld ? [nv, old] : nv, emit = true;
+      for (const st of reg.stages) {
+        try {
+          switch (st.k) {
+            case 'map': v = st.g(v); break;
+            case 'filter': if (!st.g(v)) emit = false; break;
+            case 'take': if (st.i >= st.n) { reg.active = false; emit = false; } else st.i++; break;
+            case 'skip': if (st.i < st.n) { st.i++; emit = false; } break;
+            case 'take_while': if (!st.g(v)) { reg.active = false; emit = false; } break;
+            case 'skip_while': if (!st.done) { if (st.g(v)) emit = false; else st.done = true; } break;
+            case 'window': st.buf.push(v); if (st.buf.length > st.n) st.buf.shift(); if (st.buf.length === st.n) v = st.buf.slice(); else emit = false; break;
+            case 'enumerate': v = [BigInt(st.i++), v]; break;
+            case 'unique': { const key = repr(v); if (st.seen.has(key)) emit = false; else st.seen.add(key); break; }
+          }
+        } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) reg.active = false; emit = false; } else throw e; }
+        if (!emit) break;
+      }
+      if (!emit) continue;
+      try {
+        const f = reg.f;
+        if (reg.withOld && f instanceof Closure && !f.clauses && f.params && f.params.length >= 2) this.callFn(f, [v[0], v[1]], false, n);
+        else { const rv = this.callFn(f, [v], false, n); if (rv instanceof Stream) for (const _ of rv); }
+      } catch (e) { if (e instanceof LoopCtl) { if (e.ctl === 2) reg.active = false; } else throw e; }
+    }
+  }
   evForeach(n, env) {
     const raw = this.evRaw(n.src, env);
     const f = this.ev(n.fn, env);
@@ -816,6 +907,7 @@ class Interp {
       try { this.loopcall = !n.par; const rv = this.callFn(f, args, n.par, n); if (rv instanceof Stream) for (const _ of rv); return false; }
       catch (e) { this.loopcall = false; if (e instanceof LoopCtl) { if (n.par) throw this.err('next/stop cannot be used in ::par', n); return e.ctl === 2; } throw e; }
     };
+    if (raw instanceof WatchStream) return this.watchRegister(raw, f, n);
     if (n.pairs) {
       if (isPlain(raw)) { for (const k of Object.keys(raw)) if (call([k, raw[k]])) break; return null; }
       let i = 0n; for (const x of this.iterOf(raw, n)) if (call([i++, x])) break;
@@ -831,7 +923,7 @@ class Interp {
       const drain = r => { const lv = r ? r.ret : this.last; if (lv instanceof Stream) for (const _ of lv); };
       const step = x => {
         if (env === null || env.cap) { env = new Env(f.env, par); env.vars.set(pn, { v: x, mut: true, param: true, frozenRef: false }); }
-        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; }
+        else { const vm = env.vars; vm.clear(1); const b = vm.v[0]; b.v = x; b.mut = true; b.param = true; b.frozenRef = false; b.w = undefined; }
         try { if (blk) drain(this.exec(body, env)); else { const rv = this.ev(body, env); if (rv instanceof Stream) for (const _ of rv); } }
         catch (e) { if (e instanceof LoopCtl) { if (par) throw this.err('next/stop cannot be used in ::par', n); return e.ctl === 2; } throw e; }
         return false;

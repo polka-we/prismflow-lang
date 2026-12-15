@@ -546,8 +546,29 @@ class Parser {
   }
 
   /* --- выражения --- */
+  /* имя(параметры) = тело — именованная функция в выражении: определяет имя и возвращает функцию */
+  fnExprAhead() {
+    const t = this.peek(), o = this.peek(1);
+    if (t.t !== 'id' || !(o && o.t === 'op' && o.v === '(')) return false;
+    const c = this.findClose(this.pos + 1);
+    if (c < 0) return false;
+    const a = this.toks[c + 1];
+    return !!a && a.t === 'op' && a.v === '=';
+  }
+  parseFnExpr() {
+    const nm = this.next(); this.next();
+    const params = this.parseParamList(')');
+    this.expectOp('='); this.skipNl();
+    const tryb = this.ntry || 0;
+    let body, isBlock = false;
+    if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
+    else body = this.withArrows(() => this.parseExpr());
+    ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
+    return { type: 'Assign', target: { type: 'Ident', name: nm.v, line: nm.line }, op: '=', value: { type: 'Lambda', params, body, isBlock, line: nm.line }, line: nm.line };
+  }
   parseExpr() {
     const line = this.peek().line;
+    if (this.fnExprAhead()) return this.parseFnExpr();
     let left = this.parseUnary();
     const ak = this.nlCount(), at = this.peek(ak);
     if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (left.type === 'Ident' || left.type === 'Member' || left.type === 'Index')) {
@@ -876,7 +897,18 @@ class Parser {
             }
             if (k.t === 'id' || k.t === 'str') { key = k.v; this.next(); } else this.fail('expected field name, got ' + this.desc(k));
             let value;
-            if (this.isOp(':')) { this.next(); this.skipNl(); value = this.parseExpr(); }
+            if (k.t === 'id' && this.isOp('(')) {
+              this.next();
+              const params = this.parseParamList(')');
+              this.expectOp(':'); this.skipNl();
+              const tryb = this.ntry || 0;
+              let body, isBlock = false;
+              if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
+              else body = this.withArrows(() => this.parseExpr());
+              ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
+              value = { type: 'Lambda', params, body, isBlock, line: k.line };
+            }
+            else if (this.isOp(':')) { this.next(); this.skipNl(); value = this.parseExpr(); }
             else if (k.t === 'id') value = { type: 'Ident', name: key, line: k.line };
             else this.fail('expected ":" after string key');
             a.push({ key, value });
