@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.2 — 2026-12-15
+- Function headers: `when` condition over all parameters — `mx a b when a > b = a`, `nod a b when b == 0 = a`, `w(a, b) when a + b > 10 = …` (also with array/object patterns, `f [x, y] when x > y = …`). Clauses are tried in order; not combinable with default values.
+- Speed (C engine): faster method dispatch, `a += x` push without copying, string sort by 8-byte key prefix (~3.5x), `x in array` fast loops for int/string (~8x), cached variable lookup through nested loop scopes, cheaper `:=` declarations. Typical array benchmarks are now 0.1-1.5x of Node; BFS with a queue stays ~3x. Tip: in loops write `a += x` — `a := a + [x]` builds a new array each time and the old ones are not freed until the program ends.
+
 ## 0.18.0 — 2026-12-14
 - Named function expressions: `name(params) = body` works anywhere an expression is allowed and returns the function (and defines `name` in the enclosing scope): `print([1,2,3].map(a(x) = x + 1))` → `[2, 3, 4]`. This gives lambdas recursion: `f(n) = is n <= 1 -> 1 else -> n * f(n-1)`. The body may be a block inside parentheses. Not hoisted; only the paren form.
 - `this` in object functions: a function stored in an object field and called as `o.f()` sees the object as `this` (also inside lambdas created in it). `this` is mutable: `this.n += 1` works even if the object was bound with `=`. Not set for plain calls, UFCS (`f(o)`) or `(o.f)()`.

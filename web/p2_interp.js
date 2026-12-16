@@ -265,7 +265,7 @@ class Interp {
   }
   hasLit(p) {
     if (!p) return false;
-    if (p.k === 'lit' || p.k === 'cond' || p.k === 'typed') return true;
+    if (p.k === 'lit' || p.k === 'cond' || p.k === 'typed' || p.k === 'guard') return true;
     if (p.k === 'obj') return p.props.some(q => this.hasLit(q.pat));
     if (p.k === 'arr') return p.items.some(q => this.hasLit(q));
     return false;
@@ -362,6 +362,7 @@ class Interp {
         return ok && this.matchPat(p.pat, v, env, n);
       }
       case 'lit': return eq(this.ev(p.expr, env), v);
+      case 'guard': { if (!this.matchPat(p.pat, v, env, n)) return false; const r = this.ev(p.expr, env); if (typeof r !== 'boolean') throw this.err('"when" condition must be bool, got ' + typeOf(r), n); return r; }
       case 'cond': { const e2 = new Env(env); e2.vars.set('$subject', { v, mut: false }); const r = this.ev(p.expr, e2); if (typeof r !== 'boolean') throw this.err('pattern condition must be bool, got ' + typeOf(r), n); if (r && p.name) env.vars.set(p.name, { v, mut: false }); return r; }
       case 'obj':
         if (!isPlain(v)) return false;

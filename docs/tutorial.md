@@ -1385,6 +1385,21 @@ f <0 = _        // returns the argument when it is negative
 f n = 100
 ```
 
+A condition over several parameters goes after the parameter list with `when`; every parameter is visible in it, the clause is used only when it is `true`, and otherwise the next clause is tried:
+
+```
+nod a b when b == 0 = a
+nod a b = nod(b, a % b)
+
+mx a b when a > b = a
+mx a b = b
+
+w(a, b) when a + b > 10 = `big`      // paren form works too
+w(a, b) = `small`
+```
+
+`f n < 0 = …` (a condition on one parameter) stays as it is. If no clause matches, the call is an error.
+
 ## Practice
 
 Eight small complete programs. Each one has been checked in the playground and in the C version, and the result is given in the comments.
@@ -1595,3 +1610,7 @@ test "add":
 ```
 
 New array functions: `drop`, `drop_while`, `sliding`, `flatten`, `count_by`, `shuffle`, `sample`.
+
+### Performance tip: growing arrays
+
+In a loop, append with `a += x` (pushes in place). `a := a + [x]` creates a new array each iteration, and the old copies stay in memory until the program ends, so long loops can hit the memory limit.

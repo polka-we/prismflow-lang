@@ -2,7 +2,7 @@
 /* ---------------------------------------------------------------- AST */
 typedef struct Pat Pat;
 
-enum { P_ID, P_LIT, P_COND, P_OBJ, P_ARR, P_TYPED };
+enum { P_ID, P_LIT, P_COND, P_OBJ, P_ARR, P_TYPED, P_GUARD };   /* P_GUARD: sub — последний параметр, expr — условие `when …` над всеми параметрами */
 struct Pat {
     int k, line, n, anon;
     Str *name, *type, *rest;
@@ -34,7 +34,7 @@ enum {
 struct Node {
     int type, line, col, op, flag, n, fold, chops, cidx, pure;
     Value dv;   /* N_FLT: готовое десятичное значение (вне арены) */
-    Var *cv; Env *cte; unsigned cgen, cep; int ccr, chit, cfail;   /* кэш поиска имени (см. env_find_cxo) */
+    Var *cv; Env *cte; unsigned cgen, cep, hep; int ccr, chit, cfail;   /* кэш поиска имени (см. env_find_cxo) */
     Value (*fn)(VM *, struct Node *, Env *);   /* специализированный вычислитель узла (выбирается при первом выполнении) */
     Str *name;
     Value v;
@@ -300,7 +300,11 @@ static int headMode(Parser *p) { /* 0 - нет, 1 - paren, 2 - bare */
     Tok *n1 = peek(p, 1);
     if (op_is(n1, "(")) {
         int c = findClose(p, p->pos + 1);
-        if (c > 0 && c + 1 < p->n) { Tok *a = &p->t[c + 1]; return a->t == TK_OP && (!strcmp(a->o, "=") || !strcmp(a->o, "{")) ? 1 : 0; }
+        if (c > 0 && c + 1 < p->n) {
+            Tok *a = &p->t[c + 1];
+            if (kw_is(a, "when")) { int d = 0; for (int q = c + 2; q < p->n; q++) { Tok *x = &p->t[q]; if (x->t == TK_NL || x->t == TK_EOF) return 0; if (x->t != TK_OP) continue; int sg = x->o[1] == 0; if (sg && (x->o[0] == '(' || x->o[0] == '[' || (x->o[0] == '{' && !(d == 0 && x->gen)))) d++; else if (sg && (x->o[0] == ')' || x->o[0] == ']' || x->o[0] == '}')) d--; else if (d == 0 && sg && (x->o[0] == '=' || (x->o[0] == '{' && x->gen))) return 1; } return 0; }
+            return a->t == TK_OP && (!strcmp(a->o, "=") || !strcmp(a->o, "{")) ? 1 : 0;
+        }
         return 0;
     }
     if (n1->t == TK_OP && n1->o[0] == '{' && n1->o[1] == 0 && n1->gen) return 2;
@@ -327,6 +331,18 @@ static int headMode(Parser *p) { /* 0 - нет, 1 - paren, 2 - bare */
             else break;
         }
         Tok *a = peek(p, k);
+        if (kw_is(a, "when") && k > 1) {   /* имя a b when условие = … */
+            int d = 0;
+            for (int q = k + 1; ; q++) {
+                Tok *x = peek(p, q);
+                if (x->t == TK_NL || x->t == TK_EOF) return 0;
+                if (x->t != TK_OP) continue;
+                int sg = x->o[1] == 0;
+                if (sg && (x->o[0] == '(' || x->o[0] == '[' || (x->o[0] == '{' && !(d == 0 && x->gen)))) d++;
+                else if (sg && (x->o[0] == ')' || x->o[0] == ']' || x->o[0] == '}')) d--;
+                else if (d == 0 && sg && (x->o[0] == '=' || (x->o[0] == '{' && x->gen))) return 2;
+            }
+        }
         if (isImplicitOp(a) && peek(p, k - 1)->t == TK_ID) {   /* имя n<0 = … — параметр с условием */
             int d = 0;
             for (int q = k; ; q++) {
@@ -420,7 +436,15 @@ static Node *parseHead(Parser *p, int mode) {
             else if (!isOp(p, ")", 0)) pfail(p, NULL, "expected \",\" or \")\", got %s", desc(p, peek(p, 0)));
         }
         expectOp(p, ")");
-    } else while (!isOp(p, "=", 0) && !isOp(p, "{", 0)) { if (np >= 64) pfail(p, NULL, "too many parameters"); params[np++] = headParam(p, 0); }
+    } else while (!isOp(p, "=", 0) && !isOp(p, "{", 0) && !isKw(p, "when", 0)) { if (np >= 64) pfail(p, NULL, "too many parameters"); params[np++] = headParam(p, 0); }
+    if (isKw(p, "when", 0)) {   /* условие над всеми параметрами */
+        Tok *w = next(p);
+        if (np == 0) pfail(p, w, "\"when\" in a function header needs at least one parameter");
+        if (p->hdefn) pfail(p, w, "\"when\" in a function header cannot be combined with default values");
+        int sv = p->noArrow; p->noArrow = 1;
+        Pat *g = newPat(p, P_GUARD, w->line); g->sub = params[np - 1]; g->expr = parseBinary(p, 0);
+        p->noArrow = sv; params[np - 1] = g;
+    }
     return headTail(p, t->str, t->line, params, np, mode);
 }
 static Str *patName(Pat *x) { return x->k == P_ID ? x->name : (x->k == P_TYPED && x->sub && x->sub->k == P_ID) ? x->sub->name : NULL; }

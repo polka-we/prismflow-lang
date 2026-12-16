@@ -59,9 +59,13 @@ struct Fn { Clause *cl; int ncl; int multi; int onlysyn, dfirst;   /* onlysyn: �
 struct TypeDef { Str *name; int n; Str **fields; Node **defs; Env *env; };
 
 typedef struct Var { Str *name; Value v; int mut, param, frozen, w; } Var;   /* w: номер цели слежения (x.changes / x.guard), 0 — нет */
+#define MEQ(m, lit) ((m)[0] == (lit)[0] && !strcmp((m), (lit)))   /* имя метода: первая буква отсекает почти все сравнения */
 static int g_watching;   /* хоть раз вешали слежение: JIT и замкнутые формулы выключены, быстрые пути присваивания обходятся */
 struct Env { Env *parent; Var *vars; int n, cap; int par, captured, owner, iter; unsigned gen; unsigned char *bm; Var inl[6]; };   /* bm: битовая карта имён (только у глобального окружения, где сотни имён): промах поиска не сканирует */
 #define ENV_BMBITS 4096
+static unsigned char g_anymut[ENV_BMBITS / 8 + 1];   /* бит имени (по хэшу указателя): когда-либо определялась изменяемая переменная с таким именем; 0 — внешнюю изменяемую искать не надо */
+#define MARK_MUT(nm) __atomic_fetch_or(&g_anymut[ENV_BMH(nm) >> 3], (unsigned char)(1u << (ENV_BMH(nm) & 7)), __ATOMIC_RELAXED)
+#define MAYBE_MUT(nm) (g_anymut[ENV_BMH(nm) >> 3] & (1u << (ENV_BMH(nm) & 7)))
 #define ENV_BMH(nm) ((unsigned)((((uintptr_t)(nm)) >> 4) * 2654435761u >> 16) & (ENV_BMBITS - 1))
 
 typedef struct Block { struct Block *next; size_t cap, used; } Block;

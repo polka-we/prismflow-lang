@@ -37,6 +37,7 @@ __attribute__((noinline)) static Var *env_find_slow(Env *e0, Node *n, int *cross
         if (i >= 0) {
             if (h != hops && h < 32000 && i < 65535) __atomic_store_n(&n->cidx, ((h + 1) << 16) | i, __ATOMIC_RELAXED);
             if (crossed) *crossed = (cr || e->owner != own) | (e->iter << 1);
+            if (!g_par_active) n->hep = name->ep;   /* полный обход подтвердил: ближе имени нет — до следующего определения этого имени */
             if (!g_par_active && (n->chit || n->cfail < 8)) {   /* кэш, который ни разу не сработал (вызовы с новым окружением каждый раз), перестаём обновлять */
                 if (n->chit) n->chit = 0; else n->cfail++;
                 n->cv = &e->vars[i]; n->cte = e; n->ccr = cr; n->cep = name->ep; n->cgen = e0->gen;
@@ -67,7 +68,18 @@ static inline Var *env_find_cxo(Env *e, Node *n, int *crossed, int own) {
     }
     { int cv = __atomic_load_n(&n->cidx, __ATOMIC_RELAXED), cix = cv & 0xFFFF;   /* имя в самом окружении: типичный случай параметров */
       if ((cv >> 16) == 1 && cix < e->n && e->vars[cix].name == n->name) { if (crossed) *crossed = (e->owner != own) | (e->iter << 1); return &e->vars[cix]; }
-      if ((cv >> 16) == 2 && n->cfail >= 8) { Var *r = env_find_h2(e, n, crossed, own, cix); if (r) return r; } }
+      if ((cv >> 16) == 2 && n->cfail >= 8) { Var *r = env_find_h2(e, n, crossed, own, cix); if (r) return r; }
+      /* переменная внешней области, а окружения каждый раз новые (тело цикла): прыгаем сразу на сохранённую глубину.
+         Верно, пока имя нигде не определялось заново (эпоха не менялась): промежуточные окружения — те же лексические области. */
+      if ((cv >> 16) >= 2 && n->name->ep == n->hep && !g_par_active) {
+          Env *t = e; int cr = 0, hops = (cv >> 16) - 1;
+          for (int h = 0; h < hops && t; h++) { cr |= t->par; t = t->parent; }
+          if (t && cix < t->n && t->vars[cix].name == n->name) {
+#ifdef PRISM_LOOKUP_CHECK
+              { int d1; Var *chk = env_find_slow(e, n, &d1, own); if (chk != &t->vars[cix]) { fprintf(stderr, "hop-jump mismatch: %s\n", n->name->s); abort(); } }
+#endif
+              if (crossed) *crossed = (cr || t->owner != own) | (t->iter << 1); return &t->vars[cix]; }
+      } }
     return env_find_slow(e, n, crossed, own);
 }
 #define env_find_cx(e, n, c) env_find_cxo((e), (n), (c), vm->own)
@@ -89,7 +101,7 @@ static Var *env_def(VM *vm, Env *e, Str *name, Value v, int mut) {
         if (e->bm) { unsigned h = ENV_BMH(name); e->bm[h >> 3] |= (unsigned char)(1u << (h & 7)); }
     }
     memset(x, 0, sizeof *x);
-    x->name = name; x->v = v; x->mut = mut;
+    x->name = name; x->v = v; x->mut = mut; if (mut) MARK_MUT(name);
     return x;
 }
 
@@ -474,6 +486,12 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
             return ok && match_pat(vm, p->sub, v, env, line);
         }
         case P_LIT: return val_eq(ev(vm, p->expr, env), v);
+        case P_GUARD: {
+            if (!match_pat(vm, p->sub, v, env, line)) return 0;
+            Value r = ev(vm, p->expr, env);
+            if (r.t != T_BOOL) rt(vm, line, "\"when\" condition must be bool, got %s", type_of(r));
+            return r.u.b;
+        }
         case P_COND: {
             Env *e2 = env_new(vm, env, 0); env_def(vm, e2, S(vm, "$subject"), v, 0);
             Value r = ev(vm, p->expr, e2); env_release(vm, e2);
@@ -504,7 +522,7 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
 }
 static int has_lit(Pat *p) {
     if (!p) return 0;
-    if (p->k == P_LIT || p->k == P_COND || p->k == P_TYPED) return 1;
+    if (p->k == P_LIT || p->k == P_COND || p->k == P_TYPED || p->k == P_GUARD) return 1;
     if (p->k == P_OBJ || p->k == P_ARR) { for (int i = 0; i < p->n; i++) if (has_lit(p->items[i])) return 1; }
     return 0;
 }
@@ -672,7 +690,7 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
             int np = c->np;
             for (int i = 0; i < np; i++) {
                 Var *x = &env->inl[i]; Value a = i < nargs ? args[i] : V_none();
-                x->name = c->params[i]->name; x->v = a; x->mut = 1; x->param = 1;
+                x->name = c->params[i]->name; x->v = a; x->mut = 1; x->param = 1; MARK_MUT(x->name);
                 x->frozen = muts && i < nargs && muts[i] == 0 && is_container(a);
             }
             env->n = np;
@@ -707,7 +725,7 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
             int ok = 1;
             for (int i = 0; i < c->np; i++) if (!match_pat(vm, c->params[i], i < nargs ? args[i] : V_none(), env, line)) { ok = 0; break; }
             if (!ok) { env_release(vm, env); continue; }
-            for (int i = 0; i < env->n; i++) { env->vars[i].mut = 1; env->vars[i].param = 1; }
+            for (int i = 0; i < env->n; i++) { env->vars[i].mut = 1; env->vars[i].param = 1; MARK_MUT(env->vars[i].name); }
             if (muts) for (int i = 0; i < c->np && i < nargs; i++) {
                 Pat *p = c->params[i]; if (p->k == P_TYPED) p = p->sub;
                 if (p->k == P_ID && muts[i] == 0) { Var *x = env_own(env, p->name); if (x && is_container(x->v)) x->frozen = 1; }
@@ -844,6 +862,14 @@ static inline __attribute__((always_inline)) Value ev_assign_core(VM *vm, Node *
             }
         }
     }
+    if (t->type == N_IDENT && n->op == 2) {   /* arr += x для массива в изменяемой переменной: сразу в конец */
+        int cr = 0; Var *f = env_find_cx(env, t, &cr);
+        if (f && f->v.t == T_ARR && f->mut && !f->frozen && !(cr & 1) && !f->w) {
+            arr_push(vm, f->v.u.a, val);
+            if (vm->nmk) esc_var(vm, cr >> 1);
+            return f->v;
+        }
+    }
     if (t->type == N_INDEX && n->op == 1 && t->a->type == N_IDENT && (t->b->type == N_IDENT || t->b->type == N_INT)) { /* a[i] := v для массива в изменяемой переменной */
         int cr = 0; Var *f = env_find_cx(env, t->a, &cr);
         if (f && f->v.t == T_ARR && f->mut && !f->frozen && !(cr & 1)) {
@@ -876,7 +902,7 @@ __attribute__((noinline)) static Value ev_assign_slow(VM *vm, Node *n, Env *env,
         if (op == 0) {
             Var *own = env_own(env, name);
             if (own) rt(vm, line, own->mut ? "\"%s\" is already declared as mutable" : "\"%s\" is already declared as a constant", name->s);
-            Var *outer = env_find(env, name, NULL);
+            Var *outer = MAYBE_MUT(name) ? env_find(env, name, NULL) : NULL;
             if (outer && outer->mut) rt(vm, line, "\"%s\" is a mutable variable of an outer scope", name->s);
             env_def(vm, env, name, val, 0); return val;
         }
@@ -1057,7 +1083,17 @@ static Value ev_slice(VM *vm, Node *n, Env *env) {
     return V_arr(r);
 }
 static int ev_in(VM *vm, Value a, Value b, int line) {
-    if (b.t == T_ARR) { for (int i = 0; i < b.u.a->n; i++) if (val_eq(arr_at(b.u.a, i), a)) return 1; return 0; }
+    if (b.t == T_ARR) {
+        Arr *r = b.u.a; int cnt = r->n;
+        if (a.t == T_INT && r->kind == AK_INT) { const int64_t *q = (const int64_t *)r->raw; int64_t x = a.u.i; for (int i = 0; i < cnt; i++) if (q[i] == x) return 1; return 0; }
+        if (!r->kind) {   /* обычный массив: целые и строки сравниваем сразу, остальное — общим сравнением */
+            const Value *g = r->g;
+            if (a.t == T_INT) { int64_t x = a.u.i; for (int i = 0; i < cnt; i++) { if (g[i].t == T_INT ? g[i].u.i == x : val_eq(g[i], a)) return 1; } return 0; }
+            if (a.t == T_STR) { const Str *x = a.u.s; for (int i = 0; i < cnt; i++) { if (g[i].t == T_STR ? (g[i].u.s == x || (g[i].u.s->len == x->len && !memcmp(g[i].u.s->s, x->s, (size_t)x->len))) : val_eq(g[i], a)) return 1; } return 0; }
+        }
+        for (int i = 0; i < cnt; i++) if (val_eq(arr_at(r, i), a)) return 1;
+        return 0;
+    }
     if (b.t == T_STR) {
         if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
@@ -1253,7 +1289,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 Var *v0 = &env->vars[0];
                 if (env->n > 1 || env->vars != env->inl) { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; }
                 if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; }
-                v0 = &env->inl[0]; v0->name = pn; v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
+                v0 = &env->inl[0]; v0->name = pn; MARK_MUT(pn); v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
                 env->n = 1; vm->inl = 0;
                 int mk = mk_push(vm);
                 env->iter = vm->iter;
@@ -1405,7 +1441,7 @@ static Value bind_this(VM *vm, Value f, Value recv) {
     if (fn->target || fn->mname) return f;
     Fn *f2 = (Fn *)amalloc(vm, sizeof(Fn)); *f2 = *fn;
     Env *e2 = env_new(vm, fn->env, 0);
-    Var *x = &e2->inl[0]; x->name = S(vm, "this"); x->v = recv; x->mut = 1; x->param = 0; x->frozen = 0; x->w = 0;
+    Var *x = &e2->inl[0]; x->name = S(vm, "this"); MARK_MUT(x->name); x->v = recv; x->mut = 1; x->param = 0; x->frozen = 0; x->w = 0;
     e2->n = 1; f2->env = e2;
     Value r = f; r.u.fn = f2; return r;
 }
@@ -1428,7 +1464,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
                 }
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
                 Env *e2 = env_new(vm, fn->env, 0);
-                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
+                for (int i = 0; i < np; i++) { Var *x = &e2->inl[i]; x->name = c->params[i]->name; MARK_MUT(x->name); x->v = av[i]; x->mut = 1; x->param = 1; x->frozen = 0; x->w = 0; }
                 e2->n = np;
                 Value result = run_clause(vm, c, e2);
                 env_release(vm, e2);

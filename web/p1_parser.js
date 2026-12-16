@@ -226,6 +226,7 @@ class Parser {
   next() { return this.toks[this.pos++]; }
   isOp(v, k) { const t = this.peek(k); return t.t === 'op' && t.v === v; }
   isKw(v, k) { const t = this.peek(k); return t.t === 'kw' && t.v === v; }
+  isKwTok(t, v) { return !!t && t.t === 'kw' && t.v === v; }
   skipNl() { while (this.peek().t === 'nl') this.pos++; }
   nlCount() { let k = 0; while (this.peek(k).t === 'nl') k++; return k; }
   desc(t) { return t.t === 'cop' ? '"' + t.v + (t.comp ? '=' : '') + '"' : t.t === 'eof' ? 'end of file' : t.t === 'nl' ? 'end of line' : '"' + (t.t === 'str' ? '"' + t.v + '"' : t.v) + '"'; }
@@ -348,6 +349,18 @@ class Parser {
     const n1 = this.peek(1);
     if (n1.t === 'op' && n1.v === '(') {
       const c = this.findClose(this.pos + 1), a = this.toks[c + 1];
+      if (c > 0 && a && this.isKwTok(a, 'when')) {
+        let d = 0;
+        for (let q = c + 2; q < this.toks.length; q++) {
+          const x = this.toks[q];
+          if (x.t === 'nl' || x.t === 'eof') return null;
+          if (x.t !== 'op') continue;
+          if (x.v === '(' || x.v === '[' || (x.v === '{' && !(d === 0 && x.gen))) d++;
+          else if (x.v === ')' || x.v === ']' || x.v === '}') d--;
+          else if (d === 0 && (x.v === '=' || (x.v === '{' && x.gen))) return 'paren';
+        }
+        return null;
+      }
       return c > 0 && a && a.t === 'op' && (a.v === '=' || a.v === '{') ? 'paren' : null;
     }
     if (n1.t === 'op' && n1.v === '{' && n1.gen) return 'bare';
@@ -373,6 +386,17 @@ class Parser {
         else break;
       }
       const a = this.peek(k);
+      if (this.isKwTok(a, 'when') && k > 1) {   /* имя a b when условие = … */
+        let d = 0;
+        for (let q = k + 1; ; q++) {
+          const x = this.peek(q);
+          if (x.t === 'nl' || x.t === 'eof') return null;
+          if (x.t !== 'op') continue;
+          if (x.v === '(' || x.v === '[' || (x.v === '{' && !(d === 0 && x.gen))) d++;
+          else if (x.v === ')' || x.v === ']' || x.v === '}') d--;
+          else if (d === 0 && (x.v === '=' || (x.v === '{' && x.gen))) return 'bare';
+        }
+      }
       if (a.t === 'op' && IMPLICIT_OPS.has(a.v) && this.peek(k - 1).t === 'id') {   /* имя n<0 = … — параметр с условием */
         let d = 0;
         for (let q = k; ; q++) {
@@ -423,7 +447,14 @@ class Parser {
         if (this.isOp(',')) { this.next(); this.skipNl(); } else if (!this.isOp(')')) this.fail('expected "," or ")", got ' + this.desc(this.peek()));
       }
       this.expectOp(')');
-    } else while (!this.isOp('=') && !this.isOp('{')) params.push(this.headParam(false));
+    } else while (!this.isOp('=') && !this.isOp('{') && !this.isKw('when')) params.push(this.headParam(false));
+    if (this.isKw('when')) {   /* условие над всеми параметрами */
+      const w = this.next();
+      if (!params.length) this.fail('"when" in a function header needs at least one parameter');
+      if (this.hdefs) this.fail('"when" in a function header cannot be combined with default values');
+      const s = this.noArrow; this.noArrow = true;
+      try { params[params.length - 1] = { k: 'guard', pat: params[params.length - 1], expr: this.parseBinary(0), line: w.line }; } finally { this.noArrow = s; }
+    }
     return this.headTail(t.v, t.line, params, mode);
   }
   /* crange(b) -> range(1, b + 1), crange(a, b) -> range(a, b + 1); если программа сама объявляет crange — вызовы не трогаем */
