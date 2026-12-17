@@ -1,0 +1,30 @@
+<!doctype html><html><body>
+<script src="prism.js"></script>
+<script type="text/prism">
+f = _ + 1
+add a b = a + b
+counter := 0
+limit = 10
+pts = [[x: 1, y: 2]]
+bump() =
+    counter += 1
+    counter
+</script>
+<script>
+
+prism.onready(function () {
+  var L = [];
+  L.push(prism.f(2));
+  L.push(prism.add(1.5, 2));
+  L.push(prism.bump()); L.push(prism.bump()); L.push(prism.counter);
+  prism.counter = 40; L.push(prism.bump());
+  try { prism.limit = 3; } catch (e) { L.push('err:' + e.message.slice(0, 30)); }
+  L.push(JSON.stringify(prism.pts));
+  prism.newvar = [1, 2, 3]; prism.run('print(newvar.sum())'); L.push(prism.newvar.length);
+  L.push(prism.len([1, 2, 3]));
+  L.push('limit' in prism, Object.keys(prism).indexOf('counter') >= 0, typeof prismflow.f);
+  try { prism.add(1); } catch (e) { L.push('callerr'); }
+  L.push(JSON.stringify(Object.keys(prism).slice(0, 8)));
+  console.log(L.join(' | '));
+});
+</script></body></html>

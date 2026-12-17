@@ -664,7 +664,7 @@ static int jc_native(JC *c, Node *n, int nat) {
         int guard = jc_guard(c, n->a->name, NULL, nat); (void)guard; if (!c->ok) return 0;
         return jc_random(c);
     }
-    if (!(isabs && n->n == 1) && !((ismin || ismax) && n->n == 2)) { jc_fail(c, "unsupported builtin call"); return 0; }
+    if (!(isabs && n->n == 1) && !((ismin || ismax) && n->n == 2)) { static char why[96]; snprintf(why, sizeof why, "unsupported builtin call: %s", nm); jc_fail(c, why); return 0; }
     int a = jc_expr(c, n->list[0]); if (!c->ok) return 0;
     int b = n->n == 2 ? jc_expr(c, n->list[1]) : 0; if (!c->ok) return 0;
     int ty = c->sty[a];

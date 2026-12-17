@@ -1523,6 +1523,9 @@ static void no_method(VM *vm, int line, const char *what, const char *name, cons
     rt(vm, line, "%s has no method .%s", what, name);
 }
 static const char *const METHOD_ALIAS[][2] = {{"rev", "reverse"}, {"cnt", "count"}, {"rem", "remove"}, {"rem_val", "remove_value"}, {"ins", "insert"}, {"idx", "index_of"}, {"last_idx", "last_index_of"}, {"has", "contains"}, {"starts", "starts_with"}, {"ends", "ends_with"}, {"repl", "replace"}, {"cap", "capitalize"}, {"padl", "pad_left"}, {"padr", "pad_right"}, {"enum", "enumerate"}, {"group", "group_by"}, {"fmap", "flat_map"}, {"uniq", "unique"}, {"cat", "concat"}, {"list", "to_list"}, {"obj", "to_obj"}};   /* короткие имена методов; функция пользователя с таким именем главнее */
+static unsigned short alias_lens[256];   /* для первой буквы — битовая маска длин коротких имён: большинство вызовов методов не доходит до сравнения строк */
+static int alias_lens_init(void) { for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) alias_lens[(unsigned char)METHOD_ALIAS[i][0][0]] |= (unsigned short)(1u << strlen(METHOD_ALIAS[i][0])); return 1; }
+static int alias_ready = 0;
 static int is_method_name(const char *m) {
     for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) if (!strcmp(m, METHOD_ALIAS[i][0])) return 1;   /* короткие формы: rev(xs), uniq(xs) */
     for (int i = 0; ARR_METHODS[i]; i++) if (!strcmp(m, ARR_METHODS[i])) return 1;
@@ -1595,9 +1598,10 @@ static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
 static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
     int f = 0; Value r;
     *found = 1;
+    if (__builtin_expect(!alias_ready, 0)) alias_ready = alias_lens_init();
     if (recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR || recv.t == T_OBJ) {
         const char *s = name->s;
-        for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) {
+        if (name->len <= 8 && (alias_lens[(unsigned char)s[0]] >> name->len & 1)) for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) {
             if (s[0] != METHOD_ALIAS[i][0][0] || strcmp(s, METHOD_ALIAS[i][0])) continue;
             if (recv.t == T_OBJ && strcmp(s, "rem")) break;                         /* у объектов только rem */
             if (recv.t == T_OBJ && obj_find(recv.u.o, name) >= 0) break;            /* поле с таким именем главнее */
@@ -1605,21 +1609,21 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             break;
         }
     }
-    if (recv.t == T_STR && n == 0 && (!strcmp(name->s, "min") || !strcmp(name->s, "max"))) {   /* символ с наименьшим / наибольшим кодом */
+    if (recv.t == T_STR && n == 0 && (MEQ(name->s, "min") || MEQ(name->s, "max"))) {   /* символ с наименьшим / наибольшим кодом */
         Value cs = call_method(vm, recv, S(vm, "chars"), a, 0, callee, env, line, found); return call_method(vm, cs, name, a, 0, callee, env, line, found);
     }
     if ((recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR) && n >= 1) {
         const char *nm = name->s;
-        if (is_callable(a[0]) && n == 1 && (!strcmp(nm, "min") || !strcmp(nm, "max"))) name = S(vm, nm[1] == 'i' ? "min_by" : "max_by");   /* max(f) — по ключу */
-        else if (is_callable(a[0]) && n == 1 && (!strcmp(nm, "sum") || !strcmp(nm, "avg"))) { Value m = call_method(vm, recv, S(vm, "map"), a, 1, callee, env, line, found); return call_method(vm, m, name, a, 0, callee, env, line, found); }
-        else if (recv.t == T_STR && is_callable(a[0]) && n == 1 && !strcmp(nm, "count")) { Value cs = call_method(vm, recv, S(vm, "chars"), a, 0, callee, env, line, found); return call_method(vm, cs, name, a, 1, callee, env, line, found); }
-        else if (!strcmp(nm, "sort") && a[n - 1].t == T_NAT && !strcmp(nat_name(a[n - 1].u.nat), "desc")) {   /* sort(desc), sort(f, desc): по убыванию, равные остаются в исходном порядке */
+        if (is_callable(a[0]) && n == 1 && (MEQ(nm, "min") || MEQ(nm, "max"))) name = S(vm, nm[1] == 'i' ? "min_by" : "max_by");   /* max(f) — по ключу */
+        else if (is_callable(a[0]) && n == 1 && (MEQ(nm, "sum") || MEQ(nm, "avg"))) { Value m = call_method(vm, recv, S(vm, "map"), a, 1, callee, env, line, found); return call_method(vm, m, name, a, 0, callee, env, line, found); }
+        else if (recv.t == T_STR && is_callable(a[0]) && n == 1 && MEQ(nm, "count")) { Value cs = call_method(vm, recv, S(vm, "chars"), a, 0, callee, env, line, found); return call_method(vm, cs, name, a, 1, callee, env, line, found); }
+        else if (MEQ(nm, "sort") && a[n - 1].t == T_NAT && !strcmp(nat_name(a[n - 1].u.nat), "desc")) {   /* sort(desc), sort(f, desc): по убыванию, равные остаются в исходном порядке */
             Value rv = call_method(vm, recv, S(vm, "reverse"), a, 0, callee, env, line, found);
             Value sr = call_method(vm, rv, name, a, n - 1, callee, env, line, found);
             return call_method(vm, sr, S(vm, "reverse"), a, 0, callee, env, line, found);
         }
     }
-    if ((recv.t == T_ARR || recv.t == T_STREAM) && !strcmp(name->s, "to_obj")) {   /* [[k, v], …] → объект */
+    if ((recv.t == T_ARR || recv.t == T_STREAM) && MEQ(name->s, "to_obj")) {   /* [[k, v], …] → объект */
         Obj *o = obj_new(vm); Iter *it = iter_new(vm, recv, line); Value x;
         while (iter_next(vm, it, &x)) {
             if (x.t != T_ARR || x.u.a->n != 2) rt(vm, line, "to_obj expects pairs [key, value], got %s", type_of(x));
@@ -1641,7 +1645,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                 Value cs; iter_of(vm, recv, &cs, line);
                 r = iter_method(vm, cs, name, a, n, line, &f);
                 if (f) {
-                    if (!strcmp(name->s, "filter") || !strcmp(name->s, "take_while") || !strcmp(name->s, "skip_while")) {
+                    if (MEQ(name->s, "filter") || MEQ(name->s, "take_while") || MEQ(name->s, "skip_while")) {
                         Value sep = V_str(S(vm, "")); int f2 = 0;
                         return arr_only_method(vm, stream_to_arr(vm, r), S(vm, "join"), &sep, 1, callee, env, line, &f2, 1);
                     }
@@ -1655,7 +1659,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             no_method(vm, line, "bytes", name->s, BYTES_METHODS, env); break;
         case T_INT: case T_FLT: case T_DEC:
-            if (!strcmp(name->s, "fixed")) {   /* x.fixed(k): ровно k знаков после точки */
+            if (MEQ(name->s, "fixed")) {   /* x.fixed(k): ровно k знаков после точки */
                 if (n != 1) rt(vm, line, "fixed(k) takes one argument");
                 coerce_int(&a[0]); if (a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 40) rt(vm, line, "fixed(k): k must be an int from 0 to 40");
                 int k = (int)a[0].u.i; char buf[512];
@@ -1666,17 +1670,17 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                   snprintf(buf, sizeof buf, "%.*f", k, x); }
                 return V_str(S(vm, buf));
             }
-            if (!strcmp(name->s, "to_string")) { if (n > 0 && recv.t == T_INT) return to_str_base(vm, recv, a[0], line); return V_str(to_str(vm, recv, 1)); }
-            if (!strcmp(name->s, "to_int")) return recv.t == T_INT ? recv : recv.t == T_DEC ? dec_to_int(vm, recv, 2) : to_int_checked(vm, trunc(recv.u.f));
-            if (!strcmp(name->s, "to_float")) { if (vm->prec > 0) { Value d = to_dec(vm, recv); if (d.t == T_DEC) return d; } return V_flt(as_f(recv)); }
+            if (MEQ(name->s, "to_string")) { if (n > 0 && recv.t == T_INT) return to_str_base(vm, recv, a[0], line); return V_str(to_str(vm, recv, 1)); }
+            if (MEQ(name->s, "to_int")) return recv.t == T_INT ? recv : recv.t == T_DEC ? dec_to_int(vm, recv, 2) : to_int_checked(vm, trunc(recv.u.f));
+            if (MEQ(name->s, "to_float")) { if (vm->prec > 0) { Value d = to_dec(vm, recv); if (d.t == T_DEC) return d; } return V_flt(as_f(recv)); }
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             no_method(vm, line, "number", name->s, NUM_METHODS, env); break;
         case T_BOOL:
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
             { static const char *const none_l[] = { NULL }; no_method(vm, line, "bool", name->s, none_l, env); } break;
         case T_ERR:
-            if (!strcmp(name->s, "message")) return V_str(recv.u.s);
-            if (!strcmp(name->s, "catch_error")) {   /* значение-ошибка: h(e); так работает и f(x).catch_error(h), если f вернула error */
+            if (MEQ(name->s, "message")) return V_str(recv.u.s);
+            if (MEQ(name->s, "catch_error")) {   /* значение-ошибка: h(e); так работает и f(x).catch_error(h), если f вернула error */
                 if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function");
                 return call_fn(vm, a[0], &recv, 1, 0, line, NULL);
             }
@@ -1702,8 +1706,8 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             *found = 0; return V_none();
         case T_TYPE: rt(vm, line, "type %s has no member .%s", recv.u.td->name->s, name->s); break;
         default:
-            if (!strcmp(name->s, "catch_error")) return fn_catch_error(vm, recv, a, n, line);
-            if (!strcmp(name->s, "from")) {
+            if (MEQ(name->s, "catch_error")) return fn_catch_error(vm, recv, a, n, line);
+            if (MEQ(name->s, "from")) {
                 Value st = mk_stream(vm, SK_FROM, V_none(), recv, line, 1, 0);
                 st.u.sm->other = n ? a[0] : V_none(); return st;
             }

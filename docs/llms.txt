@@ -220,3 +220,6 @@ Where to read further: the [tutorial](tutorial.md) (all language features), the 
 - Tests: `assert(c, msg)`, `assert_eq(a, b)`, `test "name":` blocks, run with `prismflow --test file.pr`.
 - Arrays: drop, drop_while, sliding, flatten, count_by, shuffle, sample. Aliases: `.wh/.where/.sel/.select` as methods.
 - HTML: all text/prism blocks share one scope; `<script type="text/prism" src="x.pr">` needs http(s).
+
+## 0.19 addition: JavaScript → Prismflow
+On a page, ordinary JavaScript can call what Prismflow scripts declared: `prism.f(2)` (also `prismflow.f`), `prism.counter = 5` (only for `:=` names), `prism.run("print(1)")`, `prism.onready(cb)` (Prismflow starts after the DOM is parsed). Numbers/strings convert both ways, arrays/objects are copied. Not available in the playground (it runs in a worker).

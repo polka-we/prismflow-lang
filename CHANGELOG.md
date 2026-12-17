@@ -1,15 +1,15 @@
 # Changelog
 
-## 0.18.4 — 2026-12-17
+## 0.19.0 — 2026-12-17
+The 0.18.x work and the JavaScript bridge, released together.
+- **JavaScript → Prismflow:** on a page, ordinary JavaScript can use what Prismflow scripts declared: `prism.f(2)` (also `prismflow.f(2)`), `prism.counter = 5` (for `:=` names; a new name creates a variable), `prism.run(code)`, `prism.onready(cb)`. Numbers/strings convert both ways; arrays/objects are copied. See the web guide. Example: `examples/web/from-js.html`.
 - Short method names: `rem` (remove, also `o.rem(key)`), `rem_val`, `ins`, `idx`, `last_idx`, `has` (contains), `starts`, `ends`, `repl`, `cap`, `padl`, `padr`, `enum`, `group`, `fmap`, `uniq`, `cat`, `list`, `obj` (plus the earlier `rev`, `cnt`). A function of your own with the same name takes priority. The short forms also work as plain functions, like the full names (`rev(xs)`, `uniq(xs)`, `list(x)`). JS playground: `.wh(...)` / `.sel(...)` now work as methods on arrays and streams (as in the C engine).
 
-## 0.18.3 — 2026-12-17
 - `a.remove_value(x)` removes the first element equal to `x` (returns `true`/`false`); `o.remove(key)` deletes an object key and returns its value (`none` if absent). Both need a mutable variable, like `.pop`.
 - `gcd(…)` and `lcm(…)` take any number of ints or one array of ints (`lcm` is now built in).
 
-## 0.18.2 — 2026-12-15
 - Function headers: `when` condition over all parameters — `mx a b when a > b = a`, `nod a b when b == 0 = a`, `w(a, b) when a + b > 10 = …` (also with array/object patterns, `f [x, y] when x > y = …`). Clauses are tried in order; not combinable with default values.
-- Speed (C engine): faster method dispatch, `a += x` push without copying, string sort by 8-byte key prefix (~3.5x), `x in array` fast loops for int/string (~8x), cached variable lookup through nested loop scopes, cheaper `:=` declarations. Typical array benchmarks are now 0.1-1.5x of Node; BFS with a queue stays ~3x. Tip: in loops write `a += x` — `a := a + [x]` builds a new array each time and the old ones are not freed until the program ends.
+- Speed (C engine): faster method dispatch, `a += x` push without copying, string sort by 8-byte key prefix (~3.5x), `x in array` fast loops for int/string (~8x), cached variable lookup through nested loop scopes, cheaper `:=` declarations. Typical array benchmarks are now 0.1-2x of Node; BFS with a queue stays ~3x (the interpreter overhead is spread evenly, there is no single hot spot; JIT does not compile loops that push arrays). Tip: in loops write `a += x` — `a := a + [x]` builds a new array each time and the old ones are not freed until the program ends.
 
 ## 0.18.0 — 2026-12-14
 - Named function expressions: `name(params) = body` works anywhere an expression is allowed and returns the function (and defines `name` in the enclosing scope): `print([1,2,3].map(a(x) = x + 1))` → `[2, 3, 4]`. This gives lambdas recursion: `f(n) = is n <= 1 -> 1 else -> n * f(n-1)`. The body may be a block inside parentheses. Not hoisted; only the paren form.

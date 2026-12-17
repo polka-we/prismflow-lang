@@ -67,7 +67,7 @@ const PrismWeb = (() => {
       return new HostObj('style', (name) => { const v = st[name.replace(/_/g, '-')] !== undefined ? st[name.replace(/_/g, '-')] : st[name]; return v === undefined ? null : fromJs(v); },
         (name, val) => { const k = name.replace(/_([a-z])/g, (m, c) => c.toUpperCase()); st[k] = String(toJs(val)); }, st);
     }
-    return { attach(interp, doc) {
+    return { toJs: v => toJs(v), fromJs: v => fromJs(v), attach(interp, doc) {
       it = interp; const g = interp.globals.vars; const def = (k, v) => g.set(k, { v, mut: false });
       const q = (root, sel) => { const e = root.querySelector(sel); return e ? wrap(e) : null; };
       def('query', nat('query', a => q(doc, String(a[0]))));
@@ -94,6 +94,14 @@ const PrismWeb = (() => {
       def('js', wrap(win));   /* window: js.Telegram.WebApp.ready(), js.console.log(x) … */
     } };
   }
+  /* window.prism / window.prismflow существуют сразу при загрузке prism.js (обычный <script> на странице идёт раньше старта Prism):
+     до старта у них есть только onready(cb), после старта они ведут в Prism-область страницы */
+  let live = null; const pending = [], pre = { onready: cb => { pending.push(cb); } };
+  const stub = new Proxy({}, {
+    get: (_, n) => Reflect.get(live || pre, n), set: (_, n, v) => Reflect.set(live || pre, n, v), has: (_, n) => Reflect.has(live || pre, n),
+    ownKeys: () => Reflect.ownKeys(live || pre), getOwnPropertyDescriptor: (_, n) => Reflect.getOwnPropertyDescriptor(live || pre, n),
+  });
+  function install(win) { if (!win.prism) win.prism = stub; win.prismflow = stub; }
   function start(opts) {
     opts = opts || {};
     const win = opts.window || window, doc = win.document;
@@ -107,13 +115,39 @@ const PrismWeb = (() => {
     };
     const it = new Interp({ print: s => { win.console.log(s); if (out) out.textContent += s + '\n'; }, stdin: [], page: true, onError: e => report(e), files: opts.files || {} });
     bridge.attach(it, doc);
+    /* prism.f(2), prism.x = 5 — обращение из обычного JS к тому, что объявлено в Prism-скриптах страницы */
+    it.pageEnv = it.pageEnv || new Env(it.globals);
+    const penv = it.pageEnv, readyCbs = pending; let isReady = false;
+    const callJs = (v, args) => { const r = it.callFn(v, args.map(a => bridge.fromJs(a)), false, null); it.pagePump(); return bridge.toJs(r); };
+    const api = new Proxy({}, {
+      get(_, name) {
+        if (typeof name !== 'string') return undefined;
+        const b = penv.lookup(name);
+        if (b) { const v = b.v; return (v instanceof Closure || v instanceof Native) ? (...args) => callJs(v, args) : bridge.toJs(v); }
+        if (name === 'run') return src => { const t0 = it.t0; try { it.runMain(String(src)); } finally { it.t0 = t0; } };
+        if (name === 'onready') return cb => { if (isReady) cb(); else readyCbs.push(cb); };
+        return undefined;
+      },
+      set(_, name, val) {
+        if (typeof name !== 'string') return false;
+        const b = penv.lookup(name);
+        if (b && !b.mut) throw new TypeError('prism.' + name + ' is declared with "=" (constant); declare it with ":=" to change it from JS');
+        if (b) b.v = bridge.fromJs(val); else penv.vars.set(name, { v: bridge.fromJs(val), mut: true });
+        return true;
+      },
+      has(_, name) { return typeof name === 'string' && !!penv.lookup(name); },
+      ownKeys() { return Array.from(penv.vars.keys ? penv.vars.keys() : []); },
+      getOwnPropertyDescriptor(_, name) { return penv.vars.get(name) ? { configurable: true, enumerable: true, writable: true } : undefined; },
+    });
+    live = api; install(win);
     let chain = Promise.resolve();
     const srcs = scripts.map(s => s.src ? fetch(s.src).then(r => { if (!r.ok) throw new Error(s.src + ': ' + r.status); return r.text(); }) : Promise.resolve(s.textContent));
-    return Promise.all(srcs).then(all => { for (const src of all) { try { it.runMain(src); } catch (e) { report(e, src); } } return it; }, e => { win.console.error(String(e)); });
+    return Promise.all(srcs).then(all => { for (const src of all) { try { it.runMain(src); } catch (e) { report(e, src); } } isReady = true; readyCbs.splice(0).forEach(cb => { try { cb(); } catch (e) { win.console.error(e); } }); try { win.dispatchEvent(new win.Event('prismready')); } catch (e) {} return it; }, e => { win.console.error(String(e)); });
   }
-  return { start };
+  return { start, install };
 })();
 if (typeof document !== 'undefined' && typeof module === 'undefined') {
+  PrismWeb.install(window);
   const go = () => { if (!document.querySelector('script[type="text/prism"]')) return; PrismWeb.start(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 }

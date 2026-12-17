@@ -193,6 +193,27 @@ refresh()
 </script>
 ```
 
+## Calling Prismflow from JavaScript: `prism.*`
+
+The reverse of `js.*`: in ordinary JavaScript on the same page, `prism` (also `prismflow`) gives access to what the Prismflow scripts declared:
+
+```html
+<script type="text/prism">
+f = _ + 1
+counter := 0
+</script>
+<script>
+  prism.onready(() => {            // Prismflow starts after the page is parsed
+    console.log(prism.f(2))        // 3
+    prism.counter = 40             // variables declared with := can be assigned
+    console.log(prism.counter)     // 40
+    prism.run('print(f(10))')      // run more Prismflow code in the same scope
+  })
+</script>
+```
+
+Rules: numbers and strings are converted both ways (a whole JS number becomes an `int`); arrays and objects are copied (changing the copy does not change the Prismflow value, assign it back instead); functions are called as `prism.f(args)`; `prism.x = v` for a name declared with `=` is an error, and for an unknown name it creates a new mutable variable. A runtime error inside a called function is thrown to the JavaScript caller. `Object.keys(prism)` lists the page's names. A name you declare yourself wins over `onready` / `run`. Inside the playground this is not available (the program runs in a separate worker); it works on pages that load `prism.js`.
+
 ## 8. Common mistakes
 
 | Symptom | Reason |
