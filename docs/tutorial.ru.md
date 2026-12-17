@@ -178,6 +178,24 @@ print(n + 9, n - 1, n)  // [2, 9] [] [2]: без := исходный масси�
 
 `a.remove_value(x)` убирает первый элемент, равный `x` (на месте), и возвращает `true`, либо `false`, если такого нет; `a.remove(i)` убирает по индексу. У объекта `o.remove(key)` удаляет ключ и возвращает его значение (`none`, если ключа не было). `gcd` и `lcm` принимают любое число целых или один массив целых: `gcd(12, 18, 30)` даёт `6`, `lcm(2, 3, 4)` даёт `12`.
 
+
+**Короткие имена методов.** У длинных методов есть короткие формы (функция пользователя с тем же именем главнее):
+
+| Коротко | Полностью | | Коротко | Полностью |
+|---|---|---|---|---|
+| `rev` | `reverse` | | `starts` | `starts_with` |
+| `cnt` | `count` | | `ends` | `ends_with` |
+| `rem` | `remove` (и для объектов: `o.rem(key)`) | | `repl` | `replace` |
+| `rem_val` | `remove_value` | | `cap` | `capitalize` |
+| `ins` | `insert` | | `padl` / `padr` | `pad_left` / `pad_right` |
+| `idx` | `index_of` | | `enum` | `enumerate` |
+| `last_idx` | `last_index_of` | | `group` | `group_by` |
+| `has` | `contains` (массивы и строки) | | `fmap` | `flat_map` |
+| `uniq` | `unique` | | `cat` | `concat` |
+| `list` | `to_list` | | `obj` | `to_obj` |
+
+Как и полные имена, короткие формы работают и как функции: `rev(xs)`, `uniq(xs)`, `list(x)`.
+
 ```
 st := [1, 2, 3, 4]
 top = st.pop()

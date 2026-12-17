@@ -1522,7 +1522,9 @@ static void no_method(VM *vm, int line, const char *what, const char *name, cons
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
+static const char *const METHOD_ALIAS[][2] = {{"rev", "reverse"}, {"cnt", "count"}, {"rem", "remove"}, {"rem_val", "remove_value"}, {"ins", "insert"}, {"idx", "index_of"}, {"last_idx", "last_index_of"}, {"has", "contains"}, {"starts", "starts_with"}, {"ends", "ends_with"}, {"repl", "replace"}, {"cap", "capitalize"}, {"padl", "pad_left"}, {"padr", "pad_right"}, {"enum", "enumerate"}, {"group", "group_by"}, {"fmap", "flat_map"}, {"uniq", "unique"}, {"cat", "concat"}, {"list", "to_list"}, {"obj", "to_obj"}};   /* короткие имена методов; функция пользователя с таким именем главнее */
 static int is_method_name(const char *m) {
+    for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) if (!strcmp(m, METHOD_ALIAS[i][0])) return 1;   /* короткие формы: rev(xs), uniq(xs) */
     for (int i = 0; ARR_METHODS[i]; i++) if (!strcmp(m, ARR_METHODS[i])) return 1;
     for (int i = 0; STR_METHODS[i]; i++) if (!strcmp(m, STR_METHODS[i])) return 1;
     for (int i = 0; NUM_METHODS[i]; i++) if (!strcmp(m, NUM_METHODS[i])) return 1;
@@ -1593,8 +1595,15 @@ static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
 static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
     int f = 0; Value r;
     *found = 1;
-    if ((recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR) && (!strcmp(name->s, "rev") || !strcmp(name->s, "cnt"))) {   /* короткие имена; функция пользователя с таким именем главнее */
-        int cr = 0; if (!env_find_o(env, name, &cr, vm->own)) name = S(vm, name->s[0] == 'r' ? "reverse" : "count");
+    if (recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR || recv.t == T_OBJ) {
+        const char *s = name->s;
+        for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) {
+            if (s[0] != METHOD_ALIAS[i][0][0] || strcmp(s, METHOD_ALIAS[i][0])) continue;
+            if (recv.t == T_OBJ && strcmp(s, "rem")) break;                         /* у объектов только rem */
+            if (recv.t == T_OBJ && obj_find(recv.u.o, name) >= 0) break;            /* поле с таким именем главнее */
+            int cr = 0; if (!env_find_o(env, name, &cr, vm->own)) name = S(vm, METHOD_ALIAS[i][1]);
+            break;
+        }
     }
     if (recv.t == T_STR && n == 0 && (!strcmp(name->s, "min") || !strcmp(name->s, "max"))) {   /* символ с наименьшим / наибольшим кодом */
         Value cs = call_method(vm, recv, S(vm, "chars"), a, 0, callee, env, line, found); return call_method(vm, cs, name, a, 0, callee, env, line, found);

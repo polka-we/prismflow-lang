@@ -1,0 +1,20 @@
+a := [3, 1, 2, 1]
+print(a.has(2), a.idx(1))
+print(a.rem_val(1))
+print(json_str(a))
+print(a.rem(0))
+a.ins(0, 9)
+print(json_str(a))
+print(a.rev(), a.cnt(_ == 1), [1, 2, 2, 3].uniq(), [[1], [2]].cat([[3]]))
+print(["a", "b"].enum().list(), [1, 2, 3].group(_ % 2).keys())
+print([1, 2].fmap(x -> [x, x]).to_list())
+s := "hello world"
+print(s.starts("he"), s.ends("ld"), s.repl("o", "0"), s.cap(), s.idx("w"), s.last_idx("o"), s.has("lo w"))
+print("7".padl(3, "0"), "7".padr(3, "-"), s.rev(), s.rem(0))
+o := [x: 1, y: 2]
+print(o.rem("x"), o.keys())
+o2 := [rem: 5]
+print(o2.rem)
+print([["a", 1], ["b", 2]].obj().keys())
+rev xs = `mine`
+print([1, 2].rev())

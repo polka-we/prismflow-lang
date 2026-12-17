@@ -1,0 +1,3 @@
+print(list(range(3)), list("abc"), list([1, 2]))
+print(range(4).wh(_ % 2 == 0).list())
+print(list(range(5).sel(_ * 2)).len())

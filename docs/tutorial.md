@@ -176,6 +176,24 @@ print(n + 9, n - 1, n)  // [2, 9] [] [2]: without := the original array does not
 
 `a.remove_value(x)` removes the first element equal to `x` (in place) and returns `true`, or `false` if there is none; `a.remove(i)` removes by index. On an object, `o.remove(key)` deletes the key and returns its value (`none` if the key was not there). `gcd` and `lcm` take any number of ints, or one array of ints: `gcd(12, 18, 30)` is `6`, `lcm(2, 3, 4)` is `12`.
 
+
+**Short method names.** Long method names have short forms (a function of your own with the same name takes priority):
+
+| Short | Full | | Short | Full |
+|---|---|---|---|---|
+| `rev` | `reverse` | | `starts` | `starts_with` |
+| `cnt` | `count` | | `ends` | `ends_with` |
+| `rem` | `remove` (also for objects: `o.rem(key)`) | | `repl` | `replace` |
+| `rem_val` | `remove_value` | | `cap` | `capitalize` |
+| `ins` | `insert` | | `padl` / `padr` | `pad_left` / `pad_right` |
+| `idx` | `index_of` | | `enum` | `enumerate` |
+| `last_idx` | `last_index_of` | | `group` | `group_by` |
+| `has` | `contains` (arrays and strings) | | `fmap` | `flat_map` |
+| `uniq` | `unique` | | `cat` | `concat` |
+| `list` | `to_list` | | `obj` | `to_obj` |
+
+Like the full names, the short forms also work as functions: `rev(xs)`, `uniq(xs)`, `list(x)`.
+
 ```
 st := [1, 2, 3, 4]
 top = st.pop()

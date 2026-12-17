@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.4 — 2026-12-17
+- Short method names: `rem` (remove, also `o.rem(key)`), `rem_val`, `ins`, `idx`, `last_idx`, `has` (contains), `starts`, `ends`, `repl`, `cap`, `padl`, `padr`, `enum`, `group`, `fmap`, `uniq`, `cat`, `list`, `obj` (plus the earlier `rev`, `cnt`). A function of your own with the same name takes priority. The short forms also work as plain functions, like the full names (`rev(xs)`, `uniq(xs)`, `list(x)`). JS playground: `.wh(...)` / `.sel(...)` now work as methods on arrays and streams (as in the C engine).
+
 ## 0.18.3 — 2026-12-17
 - `a.remove_value(x)` removes the first element equal to `x` (returns `true`/`false`); `o.remove(key)` deletes an object key and returns its value (`none` if absent). Both need a mutable variable, like `.pop`.
 - `gcd(…)` and `lcm(…)` take any number of ints or one array of ints (`lcm` is now built in).

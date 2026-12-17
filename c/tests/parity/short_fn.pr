@@ -1,0 +1,5 @@
+print(rev([1, 2, 3]), uniq([1, 1, 2]), cat([[1], [2]], [[3]]))
+print(idx([5, 6, 7], 7), has([1, 2], 2))
+print(cap("abc"), starts("hello", "he"), repl("a-b", "-", "+"), padl("7", 3, "0"))
+print(list(range(3)), enum(["a", "b"]).list(), group([1, 2, 3], _ % 2).keys())
+print([3, 1, 2].rev(), "abc".rev(), cnt([1, 2, 2], _ == 2))

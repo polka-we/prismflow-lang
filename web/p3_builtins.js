@@ -2,10 +2,11 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
+const METHOD_ALIAS = { wh: 'filter', where: 'filter', sel: 'map', select: 'map', rev: 'reverse', cnt: 'count', rem: 'remove', rem_val: 'remove_value', ins: 'insert', idx: 'index_of', last_idx: 'last_index_of', has: 'contains', starts: 'starts_with', ends: 'ends_with', repl: 'replace', cap: 'capitalize', padl: 'pad_left', padr: 'pad_right', enum: 'enumerate', group: 'group_by', fmap: 'flat_map', uniq: 'unique', cat: 'concat', list: 'to_list', obj: 'to_obj' };
 const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
-const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
+const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS, ...Object.keys(METHOD_ALIAS).filter(k => !['wh', 'where', 'sel', 'select'].includes(k))]);
 const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'remove_value', 'insert']);
 const LAZY = new Set(['map', 'filter', 'take', 'skip', 'take_while', 'skip_while', 'zip', 'flat', 'enumerate']);
 
@@ -565,7 +566,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.18.3', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.18.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -620,7 +621,10 @@ Object.assign(Interp.prototype, {
   },
   getMember(o, name, n, env) {
     if (o instanceof WatchStream) return this.watchMember(o, name, n);
-    if ((name === 'rev' || name === 'cnt') && (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) && !env.lookup(name)) name = name === 'rev' ? 'reverse' : 'count';   /* короткие имена; функция пользователя главнее */
+    if (Object.prototype.hasOwnProperty.call(METHOD_ALIAS, name) && !env.lookup(name)) {   // короткие имена методов; функция пользователя главнее
+      if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) name = METHOD_ALIAS[name];
+      else if (name === 'rem' && o && typeof o === 'object' && !(o instanceof PError) && !Object.prototype.hasOwnProperty.call(o, name)) name = 'remove';
+    }
     if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) {
       const isF = x => x instanceof Closure || x instanceof Native || x instanceof TypeDef;
       const sub = (v, nm, a) => this.getMember(v, nm, n, env).fn(a);
