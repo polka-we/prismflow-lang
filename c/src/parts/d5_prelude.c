@@ -5,7 +5,6 @@ static const char PRELUDE_SRC[] =
 "// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).\n"
 "\n"
 "// ---- числа ----\n"
-"lcm a b = is a == 0 or b == 0 -> 0 else -> div(abs(a * b), gcd(a, b))\n"
 "factorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\n"
 "prod xs = xs.reduce(1, (a, b) -> a * b)\n"
 "comb n k =\n"

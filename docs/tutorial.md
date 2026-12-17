@@ -174,6 +174,8 @@ print(n + 9, n - 1, n)  // [2, 9] [] [2]: without := the original array does not
 
 `.pop()` removes the last element of a mutable array and returns it. `.pop(i)` removes the element at index `i`. On an empty array, or with a bad index, it is a runtime error (`RuntimeError`), not an `error` value. Reading `a[i]` out of range gives `none` instead.
 
+`a.remove_value(x)` removes the first element equal to `x` (in place) and returns `true`, or `false` if there is none; `a.remove(i)` removes by index. On an object, `o.remove(key)` deletes the key and returns its value (`none` if the key was not there). `gcd` and `lcm` take any number of ints, or one array of ints: `gcd(12, 18, 30)` is `6`, `lcm(2, 3, 4)` is `12`.
+
 ```
 st := [1, 2, 3, 4]
 top = st.pop()

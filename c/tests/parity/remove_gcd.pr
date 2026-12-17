@@ -1,0 +1,12 @@
+print(gcd(12, 18, 27), gcd(0, 5), gcd(-4), gcd([12, 18, 30]), gcd(2**70, 2**65 * 3, 2**80))
+print(lcm(4, 6), lcm(2, 3, 4, 5), lcm(0, 5), lcm([3, 4]), lcm(-4, 6), lcm(2**40, 3**30, 5))
+a := [1, 2, 3, 2]
+print(a.remove_value(2), a, a.remove_value(9), a)
+o := [x: 1, y: 2, z: 3]
+print(o.remove("y"), o, o.remove("q"), o.keys())
+o["w"] := 5
+print(o.has("y"), o)
+big := [:]
+range(40):: big[`k{_}`] := _
+big.remove("k7")
+print(big.len(), big.has("k7"), big.has("k8"), big["k39"])

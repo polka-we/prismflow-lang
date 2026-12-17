@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.3 — 2026-12-17
+- `a.remove_value(x)` removes the first element equal to `x` (returns `true`/`false`); `o.remove(key)` deletes an object key and returns its value (`none` if absent). Both need a mutable variable, like `.pop`.
+- `gcd(…)` and `lcm(…)` take any number of ints or one array of ints (`lcm` is now built in).
+
 ## 0.18.2 — 2026-12-15
 - Function headers: `when` condition over all parameters — `mx a b when a > b = a`, `nod a b when b == 0 = a`, `w(a, b) when a + b > 10 = …` (also with array/object patterns, `f [x, y] when x > y = …`). Clauses are tried in order; not combinable with default values.
 - Speed (C engine): faster method dispatch, `a += x` push without copying, string sort by 8-byte key prefix (~3.5x), `x in array` fast loops for int/string (~8x), cached variable lookup through nested loop scopes, cheaper `:=` declarations. Typical array benchmarks are now 0.1-1.5x of Node; BFS with a queue stays ~3x. Tip: in loops write `a += x` — `a := a + [x]` builds a new array each time and the old ones are not freed until the program ends.

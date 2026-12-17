@@ -9328,7 +9328,6 @@ static const char PRELUDE_SRC[] =
 "// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).\n"
 "\n"
 "// ---- числа ----\n"
-"lcm a b = is a == 0 or b == 0 -> 0 else -> div(abs(a * b), gcd(a, b))\n"
 "factorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\n"
 "prod xs = xs.reduce(1, (a, b) -> a * b)\n"
 "comb n k =\n"
@@ -10071,12 +10070,35 @@ static Value nat_pow(VM *vm, Value *a, int n) {
     return V_int((int64_t)(((r % mm) + mm) % mm));
 }
 static int sgn_neg(VM *vm, Value v) { return v.t == T_BIG ? big_cmp(vm, v, V_int(0)) < 0 : v.u.i < 0; }
-static Value nat_gcd(VM *vm, Value *a, int n) {
-    if (n != 2 || !is_intv(a[0]) || !is_intv(a[1])) rt(vm, 0, "gcd(a, b) requires two ints");
-    Value x = a[0], y = a[1];
+static Value gcd2(VM *vm, Value x, Value y) {
     if (sgn_neg(vm, x)) x = arith(vm, OP_MUL, x, V_int(-1), 0);
     if (sgn_neg(vm, y)) y = arith(vm, OP_MUL, y, V_int(-1), 0);
     while (!val_eq(y, V_int(0))) { Value t = arith(vm, OP_MOD, x, y, 0); x = y; y = t; }
+    return x;
+}
+/* gcd/lcm: любое число аргументов (>= 1) или один массив целых */
+static Value *gl_args(VM *vm, Value *a, int *n, const char *nm) {
+    if (*n == 1 && a[0].t == T_ARR) { Arr *r = a[0].u.a; *n = r->n; a = (Value *)amalloc(vm, sizeof(Value) * (size_t)(r->n ? r->n : 1)); for (int i = 0; i < r->n; i++) a[i] = arr_at(r, i); }
+    if (*n < 1) rt(vm, 0, "%s needs at least one int", nm);
+    for (int i = 0; i < *n; i++) if (!is_intv(a[i])) rt(vm, 0, "%s requires ints", nm);
+    return a;
+}
+static Value nat_gcd(VM *vm, Value *a, int n) {
+    a = gl_args(vm, a, &n, "gcd");
+    Value x = gcd2(vm, a[0], V_int(0));
+    for (int i = 1; i < n; i++) x = gcd2(vm, x, a[i]);
+    return x;
+}
+static Value nat_lcm(VM *vm, Value *a, int n) {
+    a = gl_args(vm, a, &n, "lcm");
+    Value x = a[0]; if (sgn_neg(vm, x)) x = arith(vm, OP_MUL, x, V_int(-1), 0);
+    for (int i = 1; i < n; i++) {
+        Value y = a[i]; if (sgn_neg(vm, y)) y = arith(vm, OP_MUL, y, V_int(-1), 0);
+        if (val_eq(x, V_int(0)) || val_eq(y, V_int(0))) { x = V_int(0); continue; }
+        Value g = gcd2(vm, x, y), p[2] = { x, g };
+        Value q = nat_div(vm, p, 2);
+        x = arith(vm, OP_MUL, q, y, 0);
+    }
     return x;
 }
 static Value nat_divmod(VM *vm, Value *a, int n) {
@@ -10261,7 +10283,7 @@ static void setup_globals(VM *vm) {
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -10863,6 +10885,13 @@ static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *c
         if (i < 0 || i >= N) rt(vm, line, "index %lld out of range for array of length %d", (long long)a[0].u.i, N);
         Value x = v[i]; memmove(v + i, v + i + 1, sizeof(Value) * (size_t)(N - i - 1)); arr->n--; return x;
     }
+    if (MEQ(m, "remove_value")) {   /* первое вхождение значения; true — удалено, false — такого нет */
+        if (fromStream) rt(vm, line, ".remove_value requires an array stored in a variable");
+        require_mutable(vm, callee ? callee->a : NULL, env, line);
+        need_args(vm, n, 1, m, line);
+        for (int i = 0; i < N; i++) if (val_eq(v[i], a[0])) { memmove(v + i, v + i + 1, sizeof(Value) * (size_t)(N - i - 1)); arr->n--; return V_bool(1); }
+        return V_bool(0);
+    }
     if (MEQ(m, "remove") || MEQ(m, "insert")) {
         if (fromStream) rt(vm, line, ".%s requires an array stored in a variable", m);
         require_mutable(vm, callee ? callee->a : NULL, env, line);
@@ -11434,6 +11463,19 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             rt(vm, line, "an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)"); break;
         case T_OBJ:
             if (obj_find(recv.u.o, name) >= 0) { *found = 0; return V_none(); }
+            if (MEQ(name->s, "remove")) {   /* o.remove(key): убирает ключ, возвращает его значение (none, если ключа не было) */
+                require_mutable(vm, callee ? callee->a : NULL, env, line);
+                need_args(vm, n, 1, "remove", line);
+                Obj *o = recv.u.o; obj_norm(o);
+                int i = obj_find(o, key_str(vm, a[0]));
+                if (i < 0) return V_none();
+                Value old = o->v[i];
+                memmove(o->k + i, o->k + i + 1, sizeof(Str *) * (size_t)(o->n - i - 1));
+                memmove(o->v + i, o->v + i + 1, sizeof(Value) * (size_t)(o->n - i - 1));
+                o->n--;
+                if (o->h) { if (o->n >= 16) obj_rehash(vm, o); else o->h = NULL; }
+                return old;
+            }
             r = obj_method(vm, recv.u.o, name, a, n, &f); if (f) return r;
             if (recv.u.o->type) { r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r; }
             *found = 0; return V_none();

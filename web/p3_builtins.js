@@ -2,11 +2,11 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
-const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'reverse'];
+const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS]);
-const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'insert']);
+const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'remove_value', 'insert']);
 const LAZY = new Set(['map', 'filter', 'take', 'skip', 'take_while', 'skip_while', 'zip', 'flat', 'enumerate']);
 
 Object.assign(Interp.prototype, {
@@ -138,12 +138,15 @@ Object.assign(Interp.prototype, {
       }
       return self.arith('**', a[0], a[1], null);
     });
-    def('gcd', a => {
-      if (a.length !== 2 || !a.every(x => typeof x === 'bigint')) throw new PrismError('gcd(a, b) requires two ints');
-      let [x, y] = a; if (x < 0n) x = -x; if (y < 0n) y = -y;
-      while (y !== 0n) [x, y] = [y, x % y];
-      return x;
-    });
+    const glArgs = (a, nm) => {
+      if (a.length === 1 && Array.isArray(a[0])) a = a[0];
+      if (a.length < 1) throw new PrismError(nm + ' needs at least one int');
+      if (!a.every(x => typeof x === 'bigint')) throw new PrismError(nm + ' requires ints');
+      return a.map(x => x < 0n ? -x : x);
+    };
+    const gcd2 = (x, y) => { while (y !== 0n) [x, y] = [y, x % y]; return x; };
+    def('gcd', a => glArgs(a, 'gcd').reduce(gcd2));
+    def('lcm', a => glArgs(a, 'lcm').reduce((x, y) => (x === 0n || y === 0n) ? 0n : x / gcd2(x, y) * y));
     def('divmod', a => {
       if (a.length !== 2 || !a.every(x => typeof x === 'bigint')) throw new PrismError('divmod(a, b) requires two ints');
       const [x, y] = a; if (y === 0n) return new PError('division by zero');
@@ -562,7 +565,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.18.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.18.3', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -807,6 +810,13 @@ Object.assign(Interp.prototype, {
         return out;
       });
       case 'has': return nat(name, a => Object.prototype.hasOwnProperty.call(o, String(a[0])));
+      case 'remove': return nat(name, a => {   // убирает ключ, возвращает его значение (none, если ключа не было)
+        this.requireMutable(n.obj, env, n);
+        if (a.length !== 1) throw this.err('.remove needs 1 argument', n);
+        const k = String(a[0]);
+        if (!Object.prototype.hasOwnProperty.call(o, k)) return null;
+        const v = o[k]; delete o[k]; return v;
+      });
       case 'copy': return nat(name, () => tagLike(o, Object.assign({}, o)));
       case 'dcopy': return nat(name, () => deepCopy(o));
       case 'len': return nat(name, () => BigInt(Object.keys(o).length));
@@ -947,6 +957,15 @@ Object.assign(Interp.prototype, {
           const i = Number(a[0]) < 0 ? arr.length + Number(a[0]) : Number(a[0]);
           if (i < 0 || i >= arr.length) throw this.err('index ' + a[0] + ' out of range for array of length ' + arr.length, n);
           return arr.splice(i, 1)[0];
+        });
+      case 'remove_value':
+        if (fromStream) throw this.err('.remove_value requires an array stored in a variable', n);
+        return nat(name, a => {
+          this.requireMutable(n.obj, env, n);
+          if (a.length !== 1) throw this.err('.remove_value needs 1 argument', n);
+          const i = arr.findIndex(x => eq(x, a[0]));
+          if (i < 0) return false;
+          arr.splice(i, 1); return true;
         });
       case 'remove': case 'insert':
         if (fromStream) throw this.err('.' + name + ' requires an array stored in a variable', n);
