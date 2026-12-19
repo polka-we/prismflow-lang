@@ -64,16 +64,78 @@ static Big *mag_sub(VM *vm, const Big *a, const Big *b) { /* |a| >= |b| */
     }
     big_trim(r); return r;
 }
+/* умножение: школьное на малых размерах, Карацуба на больших; временные буферы — malloc (не арена) */
+#define KARA_TH 40
+static void mag_school(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {   /* r длиной na+nb, предыдущее содержимое не важно */
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    /* по столбцам: до 16 произведений (<1e18) копятся в uint64 без деления, перенос — раз в 16 слагаемых */
+    uint64_t hi = 0;
+    for (int k = 0; k < na + nb - 1; k++) {
+        int i0 = k >= nb ? k - nb + 1 : 0, i1 = k < na ? k : na - 1;
+        uint64_t acc = hi; hi = 0;
+        int i = i0;
+        while (i <= i1) {
+            int e = i + 16 <= i1 + 1 ? i + 16 : i1 + 1;
+            for (; i < e; i++) acc += (uint64_t)a[i] * b[k - i];
+            uint64_t q = acc / BIG_BASE; hi += q; acc -= q * BIG_BASE;
+        }
+        r[k] = (uint32_t)acc;
+        /* hi — перенос в следующий столбец (может быть > BASE), следующий acc начнётся с него */
+    }
+    r[na + nb - 1] = (uint32_t)hi;   /* hi < BASE в конце */
+}
+static int kvadd(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {   /* r длиной max+1 */
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    uint32_t c = 0; int i = 0;
+    for (; i < nb; i++) { uint32_t x = a[i] + b[i] + c; c = x >= BIG_BASE; r[i] = x - (c ? BIG_BASE : 0); }
+    for (; i < na; i++) { uint32_t x = a[i] + c; c = x >= BIG_BASE; r[i] = x - (c ? BIG_BASE : 0); }
+    r[na] = c; return na + 1;
+}
+static void vsub_inplace(uint32_t *r, int nr, const uint32_t *x, int nx) {   /* r -= x, r >= x */
+    uint32_t br = 0; int i = 0;
+    for (; i < nx; i++) { uint32_t t = r[i] - x[i] - br; br = t >> 31; r[i] = t + (br ? BIG_BASE : 0); }
+    for (; br && i < nr; i++) { uint32_t t = r[i] - br; br = t >> 31; r[i] = t + (br ? BIG_BASE : 0); }
+}
+static void vadd_inplace(uint32_t *r, int nr, const uint32_t *x, int nx) {   /* r += x, результат помещается в nr */
+    uint32_t c = 0; int i = 0;
+    for (; i < nx; i++) { uint32_t t = r[i] + x[i] + c; c = t >= BIG_BASE; r[i] = t - (c ? BIG_BASE : 0); }
+    for (; c && i < nr; i++) { uint32_t t = r[i] + c; c = t >= BIG_BASE; r[i] = t - (c ? BIG_BASE : 0); }
+}
+static void kmul_rec(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {
+    memset(r, 0, sizeof(uint32_t) * (size_t)(na + nb));
+    while (na > 0 && !a[na - 1]) na--;
+    while (nb > 0 && !b[nb - 1]) nb--;
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    if (nb == 0) return;
+    if (nb < KARA_TH) { mag_school(r, a, na, b, nb); return; }
+    if (na >= 2 * nb) {
+        uint32_t *t = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(2 * nb + 1));
+        for (int off = 0; off < na; off += nb) {
+            int len = na - off < nb ? na - off : nb;
+            kmul_rec(t, a + off, len, b, nb);
+            vadd_inplace(r + off, na + nb - off, t, len + nb);
+        }
+        free(t); return;
+    }
+    int m = nb / 2, na1 = na - m, nb1 = nb - m;
+    kmul_rec(r, a, m, b, m);
+    kmul_rec(r + 2 * m, a + m, na1, b + m, nb1);
+    int la = (m > na1 ? m : na1) + 1, lb = (m > nb1 ? m : nb1) + 1;
+    uint32_t *sa = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(la + lb + la + lb + 2));
+    uint32_t *sb = sa + la, *z1 = sb + lb;
+    kvadd(sa, a, m, a + m, na1); kvadd(sb, b, m, b + m, nb1);
+    kmul_rec(z1, sa, la, sb, lb);
+    vsub_inplace(z1, la + lb, r, 2 * m);
+    vsub_inplace(z1, la + lb, r + 2 * m, na1 + nb1);
+    int zl = la + lb; while (zl > 0 && !z1[zl - 1]) zl--;
+    vadd_inplace(r + m, na + nb - m, z1, zl);
+    free(sa);
+}
 static Big *mag_mul(VM *vm, const Big *a, const Big *b) {
     if (!a->n || !b->n) return big_alloc(vm, 0);
     Big *r = big_alloc(vm, a->n + b->n);
-    for (int i = 0; i < a->n; i++) {
-        uint64_t c = 0;
-        for (int j = 0; j < b->n || c; j++) {
-            uint64_t cur = r->d[i + j] + c + (j < b->n ? (uint64_t)a->d[i] * b->d[j] : 0);
-            r->d[i + j] = (uint32_t)(cur % BIG_BASE); c = cur / BIG_BASE;
-        }
-    }
+    if (a->n < KARA_TH || b->n < KARA_TH) mag_school(r->d, a->d, a->n, b->d, b->n);
+    else kmul_rec(r->d, a->d, a->n, b->d, b->n);
     big_trim(r); return r;
 }
 static Big *mag_mul_small(VM *vm, const Big *a, uint32_t k) {
@@ -87,24 +149,47 @@ static Big *mag_mul_small(VM *vm, const Big *a, uint32_t k) {
 /* деление модулей: q = |a| / |b|, r = |a| % |b| (b != 0) */
 static void mag_divmod(VM *vm, const Big *a, const Big *b, Big **q, Big **r) {
     if (mag_cmp(a, b) < 0) { *q = big_alloc(vm, 0); Big *c = big_alloc(vm, a->n); memcpy(c->d, a->d, sizeof(uint32_t) * (size_t)a->n); big_trim(c); *r = c; return; }
-    Big *Q = big_alloc(vm, a->n);
-    Big *R = big_alloc(vm, 0);
-    for (int i = a->n - 1; i >= 0; i--) {
-        /* R = R * BASE + a[i] */
-        Big *t = big_alloc(vm, R->n + 1);
-        for (int k = 0; k < R->n; k++) t->d[k + 1] = R->d[k];
-        t->d[0] = a->d[i]; big_trim(t); R = t;
-        uint32_t lo = 0, hi = BIG_BASE - 1;
-        if (mag_cmp(R, b) < 0) hi = 0;
-        while (lo < hi) {
-            uint32_t mid = lo + (hi - lo + 1) / 2;
-            Big *pr = mag_mul_small(vm, b, mid);
-            if (mag_cmp(pr, R) <= 0) lo = mid; else hi = mid - 1;
-        }
-        Q->d[i] = lo;
-        if (lo) R = mag_sub(vm, R, mag_mul_small(vm, b, lo));
+    int n = b->n;
+    if (n == 1) {
+        Big *Q = big_alloc(vm, a->n); uint64_t rem = 0, bd = b->d[0];
+        for (int i = a->n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + a->d[i]; Q->d[i] = (uint32_t)(cur / bd); rem = cur % bd; }
+        big_trim(Q); Big *R = big_alloc(vm, 1); R->d[0] = (uint32_t)rem; big_trim(R); *q = Q; *r = R; return;
     }
-    big_trim(Q); *q = Q; *r = R;
+    /* алгоритм D Кнута по основанию 1e9 */
+    int m = a->n - n;
+    uint32_t *u = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(a->n + 1 + n));
+    uint32_t *v = u + a->n + 1;
+    uint64_t d = BIG_BASE / ((uint64_t)b->d[n - 1] + 1), c = 0;
+    for (int i = 0; i < n; i++) { uint64_t t = (uint64_t)b->d[i] * d + c; c = t / BIG_BASE; v[i] = (uint32_t)(t - c * BIG_BASE); }
+    c = 0;
+    for (int i = 0; i < a->n; i++) { uint64_t t = (uint64_t)a->d[i] * d + c; c = t / BIG_BASE; u[i] = (uint32_t)(t - c * BIG_BASE); }
+    u[a->n] = (uint32_t)c;
+    Big *Q = big_alloc(vm, m + 1);
+    for (int j = m; j >= 0; j--) {
+        uint64_t num = (uint64_t)u[j + n] * BIG_BASE + u[j + n - 1];
+        uint64_t qh = num / v[n - 1], rh = num % v[n - 1];
+        while (qh >= BIG_BASE || qh * v[n - 2] > rh * BIG_BASE + u[j + n - 2]) { qh--; rh += v[n - 1]; if (rh >= BIG_BASE) break; }
+        int64_t borrow = 0; uint64_t carry = 0;
+        for (int i = 0; i < n; i++) {
+            uint64_t p = qh * v[i] + carry; carry = p / BIG_BASE;
+            int64_t t = (int64_t)u[i + j] - (int64_t)(p - carry * BIG_BASE) - borrow;
+            if (t < 0) { t += BIG_BASE; borrow = 1; } else borrow = 0;
+            u[i + j] = (uint32_t)t;
+        }
+        int64_t t = (int64_t)u[j + n] - (int64_t)carry - borrow;
+        if (t < 0) { t += BIG_BASE; borrow = 1; } else borrow = 0;
+        u[j + n] = (uint32_t)t;
+        if (borrow) {
+            qh--; uint32_t cc = 0;
+            for (int i = 0; i < n; i++) { uint32_t sm = u[i + j] + v[i] + cc; if (sm >= BIG_BASE) { sm -= BIG_BASE; cc = 1; } else cc = 0; u[i + j] = sm; }
+            u[j + n] = (u[j + n] + cc) % BIG_BASE;
+        }
+        Q->d[j] = (uint32_t)qh;
+    }
+    Big *R = big_alloc(vm, n); uint64_t rem = 0;
+    for (int i = n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + u[i]; R->d[i] = (uint32_t)(cur / d); rem = cur % d; }
+    free(u);
+    big_trim(Q); big_trim(R); *q = Q; *r = R;
 }
 
 static Big *big_neg(VM *vm, const Big *a) { Big *r = big_alloc(vm, a->n); memcpy(r->d, a->d, sizeof(uint32_t) * (size_t)a->n); r->sign = a->n ? -a->sign : 1; return r; }

@@ -871,9 +871,9 @@ static Value nat_dispatch(VM *vm, Value *a, int n) {   /* req.dispatch(routes): 
 /* ---- одновременная обработка: async-обработчик запускается как задача, ответ уходит, когда задача завершится ---- */
 static void srv_finish(VM *vm, Srv *s, SPend *p, int serve) {
     Task *t = p->t; SConn *c = conn_by_id(s, p->id, 2);
-    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
-    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error while answering (line %d): %s\n", vm->errline, vm->err); if (c && c->st == 2) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
     if (t->hasErr) {
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", t->errline, t->errmsg);
@@ -904,10 +904,10 @@ static void srv_pend_add(Srv *s, Task *t, int id) {
 static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   /* 1 — обработчик отработал, 0 — ошибка (500 уже учтён) */
     Srv *s = (Srv *)vm->srv;
     jmp_buf jb, *saved = vm->jbp;
-    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
     if (setjmp(jb)) {
-        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
         vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
         if (s && s->cur >= 0 && s->c[s->cur].st == 2 && !s->replied && s->debug) {
@@ -934,9 +934,9 @@ static int srv_conc_ok(Value f) { return f.t == T_FN && !f.u.fn->target && !f.u.
 static void srv_call_conc(VM *vm, Value f, Value x, int line, int serve) {
     Srv *s = (Srv *)vm->srv; int id = -1;
     if (x.t == T_OBJ) { int k = obj_find(x.u.o, S(vm, "id")); if (k >= 0 && x.u.o->v[k].t == T_INT) id = (int)x.u.o->v[k].u.i; }
-    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
-    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
         SConn *c = conn_by_id(s, id, 2); if (c) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
     Value arg[1]; arg[0] = x; vm->loopcall = !serve;

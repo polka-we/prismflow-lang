@@ -218,8 +218,9 @@ function lambdaBlockPass(src) {
   for (let i = 0; i < a.length; i++) {
     const t = a[i];
     if (t.t === 'op') { if (OPEN.includes(t.v)) depth++; else if (CLOSE.includes(t.v)) depth--; }
-    if (!(depth > 0 && t.t === 'op' && a[i + 1] && a[i + 1].t === 'nl')) continue;
-    if (t.v !== '->') {   /* имя(параметры) =⏎ — именованная функция в выражении */
+    const isMatch = t.t === 'kw' && t.v === 'match';   /* (x match⏎    is …⏎) */
+    if (!(depth > 0 && (t.t === 'op' || isMatch) && a[i + 1] && a[i + 1].t === 'nl')) continue;
+    if (!isMatch && t.v !== '->') {   /* имя(параметры) =⏎ — именованная функция в выражении */
       if (!((t.v === '=' || t.v === ':') && i >= 3 && a[i - 1].t === 'op' && a[i - 1].v === ')')) continue;
       let dd = 0, k0 = i - 1;
       for (; k0 >= 0; k0--) { const x = a[k0]; if (x.t === 'op') { if (CLOSE.includes(x.v)) dd++; else if (OPEN.includes(x.v)) { dd--; if (dd === 0) break; } } }

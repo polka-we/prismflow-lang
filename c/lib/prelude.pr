@@ -4,7 +4,6 @@
 
 // ---- числа ----
 list x = x.to_list()
-factorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)
 prod xs = xs.reduce(1, (a, b) -> a * b)
 comb n k =
     is k < 0 or k > n -> 0

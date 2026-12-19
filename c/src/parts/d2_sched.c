@@ -71,7 +71,7 @@ static void *task_main(void *arg) {
 /* запустить/продолжить задачу и ждать, пока она не приостановится или не закончится */
 static void task_resume(VM *vm, Task *t) {
     Co me; co_init(&me);
-    Task *prev = vm->curtask; jmp_buf *sj = vm->jbp; int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline;
+    Task *prev = vm->curtask; jmp_buf *sj = vm->jbp; int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline, sf = vm->fn_iter;
     t->hasWake = 0; t->waitFor = NULL; t->running = 1; t->resumer = &me;
     vm->curtask = t;
     pthread_mutex_lock(&SCHED_MX);
@@ -84,19 +84,19 @@ static void task_resume(VM *vm, Task *t) {
     while (!me.go) pthread_cond_wait(&me.cv, &SCHED_MX);
     pthread_mutex_unlock(&SCHED_MX);
     pthread_cond_destroy(&me.cv);
-    vm->curtask = prev; vm->jbp = sj; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl;
+    vm->curtask = prev; vm->jbp = sj; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl; vm->fn_iter = sf;
     t->running = 0;
     if (vm->shutdown && vm->curtask) longjmp(vm->curtask->jb, 2);
 }
 /* вызывается в потоке задачи: отдать управление тому, кто её запустил */
 static void task_yield(VM *vm, Task *t) {
-    int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline;
+    int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline, sfi = vm->fn_iter, sit = vm->iter;
     pthread_mutex_lock(&SCHED_MX);
     t->co.go = 0;
     t->resumer->go = 1; pthread_cond_signal(&t->resumer->cv);
     while (!t->co.go) pthread_cond_wait(&t->co.cv, &SCHED_MX);
     pthread_mutex_unlock(&SCHED_MX);
-    vm->jbp = &t->jb; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl;
+    vm->jbp = &t->jb; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl; vm->fn_iter = (vm->iter == sit) ? sfi : 0;   /* контекст отметок тот же — порог прежний; иначе консервативно 0 */
     if (t->kill) longjmp(t->jb, 2);
 }
 #else
@@ -108,6 +108,13 @@ static void task_resume(VM *vm, Task *t) {
 static void task_yield(VM *vm, Task *t) { (void)vm; (void)t; }
 #endif
 
+/* цикл с await в теле можно откатывать по итерациям, только если кроме текущей задачи живых задач нет:
+   иначе другая задача, работающая во время ожидания, выделяла бы память внутри чужой итерации.
+   Новая задача при создании помечает все отметки как «утекшие» (spawn_task → esc_all), так что это безопасно */
+static int only_task(VM *vm) {
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (!t->done && t != vm->curtask) return 0; }
+    return 1;
+}
 static Task *task_new(VM *vm, Clause *c, Env *env, int line) {
     Task *t = (Task *)amalloc(vm, sizeof(Task));
     memset(t, 0, sizeof *t);

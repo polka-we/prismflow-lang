@@ -1,0 +1,57 @@
+// return внутри функций не должен мешать освобождать память итераций внешнего цикла
+tick x = x + 1
+cnt := 0
+gu s =
+    cnt := cnt + 1
+    is cnt % 2 == 0 -> return []
+    [1, 2, 3, 4, 5]
+confirm acc =
+    more = gu(0)
+    is more.len() == 0 -> return acc
+    confirm(acc.concat(more))
+last := 0
+tick.from(0):: i
+    r = confirm([])
+    last := r.len()
+    is i > 120000 -> stop
+print(last)
+
+// значения, созданные в итерациях ВНУТРИ функции, возвращаются корректно
+find_first xs =
+    xs:: x
+        t = [x, x * 2, `s{x}`]
+        is x == 3 -> return t
+    none
+keep := []
+range(2000):: i
+    keep += [find_first([1, 2, 3, 4])]
+    is i == 0 -> print(keep[0])
+print(keep.len(), keep[1999])
+
+nest n =
+    range(n):: a
+        range(n):: b
+            is a * b == 6 -> return [a, b, `p{a}{b}`]
+    none
+out := []
+range(1000):: k
+    out += nest(5)
+print(out.len(), out[999])
+
+mkobj i =
+    o = [id: i, tags: [`a{i}`, `b{i}`]]
+    return o
+store := [:]
+range(3000):: i
+    o = mkobj(i)
+    is i % 500 == 0 -> store[`k{i}`] := o
+print(store.keys().len(), store.k1500.tags)
+
+fib_pair n =
+    is n < 2 -> return [n, n]
+    p = fib_pair(n - 1)
+    [p[1], p[0] + p[1]]
+res := []
+range(500):: i
+    res += [fib_pair(30)]
+print(res[499])

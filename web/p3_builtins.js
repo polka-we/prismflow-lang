@@ -146,6 +146,14 @@ Object.assign(Interp.prototype, {
       return a.map(x => x < 0n ? -x : x);
     };
     const gcd2 = (x, y) => { while (y !== 0n) [x, y] = [y, x % y]; return x; };
+    def('factorial', a => {
+      if (a.length !== 1 || typeof a[0] !== 'bigint') throw new PrismError('factorial(n) requires an int');
+      const n = a[0];
+      if (n < 0n) return new PError('factorial of a negative number');
+      if (n > 40000000n) throw new PrismError('factorial: n too large');
+      const prod = (lo, hi) => { if (hi - lo < 8n) { let r = lo; for (let k = lo + 1n; k <= hi; k++) r *= k; return r; } const mid = (lo + hi) / 2n; return prod(lo, mid) * prod(mid + 1n, hi); };
+      return n < 2n ? 1n : prod(2n, n);
+    });
     def('gcd', a => glArgs(a, 'gcd').reduce(gcd2));
     def('lcm', a => glArgs(a, 'lcm').reduce((x, y) => (x === 0n || y === 0n) ? 0n : x / gcd2(x, y) * y));
     def('divmod', a => {
@@ -566,7 +574,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.19.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.19.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }

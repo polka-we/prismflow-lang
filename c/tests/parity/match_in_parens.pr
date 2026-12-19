@@ -1,0 +1,7 @@
+crange(15)::
+    ([_ % 5, _ % 3] match
+        is [0, 0] -> "FizzBuzz"
+        is [_, 0] -> "Fizz"
+        is  [0, _] -> "Buzz"
+        else -> _
+    ).print()

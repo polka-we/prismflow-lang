@@ -94,7 +94,7 @@ struct VM {
     PrismReadFn in; void *inud;
     Intern **tab; unsigned tabmask, tabn;   /* таблица интернирования растёт: цепочки короткие и при сотнях тысяч ключей */
     int wid, own, nthreads;
-    int iter, iter_seq, nmk, norewind, poison; Mark mk[8];
+    int iter, fn_iter, iter_seq, nmk, norewind, poison; Mark mk[8];
     struct { char *end, *lim; } sbuf[4]; int sbi;   /* буферы дозаписи строк: конец занятой части и предел */
     Value retval;
     uint64_t rng;

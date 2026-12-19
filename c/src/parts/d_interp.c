@@ -2,7 +2,8 @@
 /* ---------------------------------------------------------------- окружения */
 static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
-    if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
+    /* окружение из списка свободных годится, только если лежит в области текущей итерации: иначе рост его таблицы переменных (env_def) пометит итерацию как «утёкшую» */
+    if (vm->freeenv && (!vm->nmk || vm->freeenv->iter >= vm->iter)) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
     e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
     return e;
@@ -547,7 +548,9 @@ static Value mk_fn(VM *vm, Clause *cl, int ncl, Env *env, Str *name) {
 }
 static Value run_clause(VM *vm, Clause *c, Env *env) {
     int lc = vm->loopcall; vm->loopcall = 0;
+    int sfi = vm->fn_iter; if (!lc) vm->fn_iter = vm->iter;   /* итерации, открытые ВНУТРИ этой функции: только их return помечает «значение утекло» */
     Value r = c->isBlock ? exec_block(vm, c->body, c->nbody, env) : ev(vm, c->expr, env);
+    vm->fn_iter = sfi;
     if (__builtin_expect(vm->ctl == 3, 0) && !lc) { vm->ctl = 0; r = vm->retv; }   /* return из ветки: значение функции */
     else if (__builtin_expect(vm->ctl, 0) && !lc && vm->ctl != 3 && c->decl) {
         int cc = vm->ctl, ln = vm->ctlline; vm->ctl = 0;
@@ -962,7 +965,7 @@ static Value do_return(VM *vm, Node *s, Env *env) {
     Value v = s->a ? ev(vm, s->a, env) : V_none();
     if (vm->ctl) return V_none();
     vm->retv = v; vm->ctl = 3;
-    if (vm->nmk && is_ptr_val(v)) esc_var(vm, 0);
+    if (vm->nmk && is_ptr_val(v)) esc_var(vm, vm->fn_iter);
     return V_none();
 }
 static void drain_val(VM *vm, Value v, int line) {
@@ -1195,6 +1198,29 @@ __attribute__((noinline)) static void mk_pop_slow(VM *vm, int d) {
         memset(vm->sbuf, 0, sizeof vm->sbuf);   /* буфер дозаписи мог лежать в освобождённой области */
     }
 }
+/* значение функции, вычисленное под отметкой итерации: большое число переносится, остальное указатели — итерация считается утёкшей */
+static void mk_pop_keep(VM *vm, Value *keep) {
+    int d = vm->nmk - 1; Mark *m = &vm->mk[d];
+    if (is_ptr_val(*keep) && keep->t != T_BIG) m->esc = 1;
+    if (!m->esc && keep->t == T_BIG && in_region(vm, d, keep->u.big)) {
+        size_t sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(keep->u.big->n + 1); void *t = malloc(sz); memcpy(t, keep->u.big, sz);
+        mk_pop(vm);
+        void *nb = amalloc(vm, sz); memcpy(nb, t, sz); free(t); keep->u.big = (Big *)nb;
+        return;
+    }
+    mk_pop(vm);
+}
+/* свёртка под одной отметкой: после каждого шага значение переносится в начало области, мусор шага освобождается */
+static void mk_cycle(VM *vm, Value *keep) {
+    int d = vm->nmk - 1; Mark *m = &vm->mk[d];
+    if (is_ptr_val(*keep) && keep->t != T_BIG) m->esc = 1;
+    if (m->esc) return;
+    void *t = NULL; size_t sz = 0;
+    if (keep->t == T_BIG && in_region(vm, d, keep->u.big)) { sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(keep->u.big->n + 1); t = malloc(sz); memcpy(t, keep->u.big, sz); }
+    mk_pop(vm); mk_push(vm);
+    if (t) { void *nb = amalloc(vm, sz); memcpy(nb, t, sz); free(t); keep->u.big = (Big *)nb; }
+}
+static int only_task(VM *vm);   /* d2_sched.c */
 static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it);
 static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f);
 static int closed_loop_try(VM *vm, Clause *c, Env *fenv, Iter *it);
@@ -1278,24 +1304,27 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
             /* простое тело цикла: одно окружение на все итерации, пока в нём не создана замыкающая функция */
             if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
             Env *env = NULL; Str *pn = c->params[0]->name;
-            int isr = it->kind == SK_RANGE;
+            int isr = it->kind == SK_RANGE, rec = 0;   /* rec: окружение захвачено замыканием — новое создаём уже внутри отметки итерации, чтобы оно освобождалось вместе с ней */
             for (;;) {
                 if (isr) { /* диапазон: значения без вызова iter_next */
                     if (it->done || (it->st > 0 ? (it->hasE && it->i >= it->e) : (it->hasE && it->i <= it->e))) break;
                     x = V_int(it->i);
                     if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
                 } else if (!iter_next(vm, it, &x)) break;
+                int mk = 0, fresh = 0;
+                if (!env && rec) { mk = mk_push(vm); fresh = mk; }
                 if (!env) env = env_new(vm, f.u.fn->env, 0);
                 Var *v0 = &env->vars[0];
                 if (env->n > 1 || env->vars != env->inl) { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; }
                 if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; }
                 v0 = &env->inl[0]; v0->name = pn; MARK_MUT(pn); v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
                 env->n = 1; vm->inl = 0;
-                int mk = mk_push(vm);
+                if (!mk) mk = mk_push(vm);
                 env->iter = vm->iter;
                 vm->loopcall = 1; { Value rr = run_clause(vm, c, env); if (rr.t == T_STREAM) drain_val(vm, rr, n->line); } vm->loopcall = 0;
+                int cap = env->captured;
                 if (mk) mk_pop(vm);
-                if (env->captured) env = NULL;
+                if (cap || fresh) { env = NULL; rec = cap; }
                 if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
                 if (__builtin_expect(it->resume, 0)) {   /* JIT вышел из кода на одной итерации: она выполнена здесь, остаток снова пробуем в машинном коде */
                     it->resume = 0;
@@ -1310,7 +1339,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
     int inl = f.t == T_FN && !f.u.fn->multi && !f.u.fn->target && f.u.fn->cl[0].async && !n->flag; /* тело ::-цикла с ожиданием — часть цикла */
     while (iter_next(vm, it, &x)) {
         vm->inl = inl;
-        int mk = !inl && !n->flag && f.t == T_FN ? mk_push(vm) : 0;
+        int mk = (!inl || only_task(vm)) && !n->flag && f.t == T_FN ? mk_push(vm) : 0;
         vm->loopcall = !n->flag;
         Value rr;
         if (n->op) { Value a[2]; a[0] = V_int(idx++); a[1] = x; rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); }
@@ -1682,12 +1711,12 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         }
         case N_TRYSCOPE: {
             jmp_buf jb, *saved = vm->jbp;
-            int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+            int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
             int sloop = vm->loopcall, sinl = vm->inl, sts = vm->tryscope;
             vm->jbp = &jb; vm->tryscope = sts + 1;
             if (setjmp(jb)) {
                 vm->jbp = saved; vm->tryscope = sts;
-                vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+                vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
                 vm->loopcall = sloop; vm->inl = sinl;
                 if (vm->trythrow) { vm->trythrow = 0; vm->ctl = 0; return vm->tryv; }
                 longjmp(*vm->jbp, 1);   /* настоящая ошибка — дальше */

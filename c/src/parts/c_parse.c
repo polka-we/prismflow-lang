@@ -1184,7 +1184,11 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
 static Node *parseMatch(Parser *p, Node *subject) {
     Tok *mt = next(p);
     skipNl(p);
-    if (!isOp(p, "{", 0)) pfail(p, NULL, "match: expected indented branches (is ... / else ...), got %s", desc(p, peek(p, 0)));
+    if (!isOp(p, "{", 0)) {
+        Tok *pk = peek(p, 0);
+        if (pk->t == TK_KW && (kw_is(pk, "is") || kw_is(pk, "else"))) pfail(p, NULL, "match: the branches (is / else) must be indented deeper than the line with `match`");
+        pfail(p, NULL, "match: expected indented branches (is ... / else ...), got %s", desc(p, peek(p, 0)));
+    }
     next(p); skipNl(p);
     NV arms = { 0 }; int hasElse = 0;
     while (!isOp(p, "}", 0)) {

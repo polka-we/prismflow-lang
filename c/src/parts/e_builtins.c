@@ -295,6 +295,41 @@ static Value *gl_args(VM *vm, Value *a, int *n, const char *nm) {
     for (int i = 0; i < *n; i++) if (!is_intv(a[i])) rt(vm, 0, "%s requires ints", nm);
     return a;
 }
+/* factorial(n): листья — произведения подряд идущих чисел (< 1e18), дальше дерево произведений с умножением Карацубы */
+typedef struct { uint32_t *d; int n; } BigBuf;
+static Value nat_factorial(VM *vm, Value *a, int n) {
+    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "factorial(n) requires an int");
+    int64_t N = a[0].u.i;
+    if (N < 0) return V_err(vm, "factorial of a negative number");
+    if (N > 40000000) rt(vm, 0, "factorial: n too large");
+    if (N <= 20) { int64_t r = 1; for (int64_t k = 2; k <= N; k++) r *= k; return V_int(r); }
+    size_t cap = (size_t)N / 2 + 8, cnt = 0;
+    BigBuf *lv = (BigBuf *)malloc(sizeof(BigBuf) * cap);
+    int64_t k = 2;
+    while (k <= N) {
+        uint64_t p = (uint64_t)k++;
+        while (k <= N && p <= 1000000000000000000ull / (uint64_t)k) p *= (uint64_t)k++;
+        BigBuf b; b.d = (uint32_t *)malloc(sizeof(uint32_t) * 3); b.n = 0;
+        while (p) { b.d[b.n++] = (uint32_t)(p % BIG_BASE); p /= BIG_BASE; }
+        lv[cnt++] = b;
+    }
+    while (cnt > 1) {
+        size_t o = 0;
+        for (size_t i = 0; i + 1 < cnt; i += 2) {
+            BigBuf x = lv[i], y = lv[i + 1], r;
+            r.n = x.n + y.n; r.d = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(r.n + 1));
+            if (x.n < KARA_TH || y.n < KARA_TH) { memset(r.d, 0, sizeof(uint32_t) * (size_t)(r.n + 1)); mag_school(r.d, x.d, x.n, y.d, y.n); }
+            else kmul_rec(r.d, x.d, x.n, y.d, y.n);
+            while (r.n > 0 && !r.d[r.n - 1]) r.n--;
+            free(x.d); free(y.d); lv[o++] = r;
+        }
+        if (cnt & 1) lv[o++] = lv[cnt - 1];
+        cnt = o;
+    }
+    Big *res = big_alloc(vm, lv[0].n); memcpy(res->d, lv[0].d, sizeof(uint32_t) * (size_t)lv[0].n);
+    free(lv[0].d); free(lv);
+    return big_norm(res);
+}
 static Value nat_gcd(VM *vm, Value *a, int n) {
     a = gl_args(vm, a, &n, "gcd");
     Value x = gcd2(vm, a[0], V_int(0));
@@ -495,7 +530,7 @@ static void setup_globals(VM *vm) {
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"factorial", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -1048,10 +1083,13 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
         Value acc = V_none(), f; int started = 0;
         if (n >= 2) { acc = a[0]; f = a[1]; started = 1; } else f = a[0];
         ITER();
+        /* по массиву и диапазону память шагов освобождается (большие числа не копятся: factorial-свёртка) */
+        int mk = (it->kind == SK_RANGE || it->kind == SK_ARR) && only_task(vm) ? mk_push(vm) : 0;
         while (iter_next(vm, it, &x)) {
             if (!started) { acc = x; started = 1; }
-            else { Value args[2]; args[0] = acc; args[1] = x; acc = call_fn(vm, f, args, 2, 0, line, NULL); }
+            else { Value args[2]; args[0] = acc; args[1] = x; acc = call_fn(vm, f, args, 2, 0, line, NULL); if (mk) mk_cycle(vm, &acc); }
         }
+        if (mk) mk_pop_keep(vm, &acc);
         return started ? acc : V_none();
     }
     if (MEQ(m, "sort")) return sort_arr(vm, stream_to_arr(vm, src), n ? a[0] : V_none(), n > 0, line);
@@ -1559,11 +1597,11 @@ static Value err_from_vm(VM *vm) {   /* vm->err: "RuntimeError (line N): тек�
 /* 1 — вызов завершился (значение в *out), 0 — ошибка (значение-ошибка в *out) */
 static int prot_call(VM *vm, Value f, Value *args, int n, int line, Value *out) {
     jmp_buf jb, *saved = vm->jbp;
-    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     int sctl = vm->ctl, sloop = vm->loopcall, sinl = vm->inl;
     vm->jbp = &jb;
     if (setjmp(jb)) {
-        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
         vm->ctl = sctl; vm->loopcall = sloop; vm->inl = sinl;
         *out = err_from_vm(vm);
         return 0;

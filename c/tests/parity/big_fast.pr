@@ -1,0 +1,18 @@
+// большие числа: factorial, умножение (Карацуба), деление (алгоритм Кнута), свёртка без роста памяти
+print(factorial(0), factorial(1), factorial(20), factorial(21), factorial(25))
+f1000 = factorial(1000)
+print(str(f1000).len(), str(f1000).chars().map(c -> int(c)).sum())
+f = factorial(3000)
+g = factorial(2500)
+print(div(f, g) == range(2501, 3001).reduce(1, (a, b) -> a * b))
+print(f % g, f % (g + 1) < g + 1)
+q = div(f, f1000 + 7)
+r = f % (f1000 + 7)
+print(q * (f1000 + 7) + r == f, r < f1000 + 7)
+h = f * f
+print(div(h, f) == f, h % f, str(h).len())
+big = 10 ** 2000 + 12345
+print(div(big * big, big) == big, (big * big) % big, (big * big + 77) % big)
+print(str(range(1, 5001).reduce(1, (a, b) -> a * b)).len())
+print(comb(1000, 500) % 1000000007, comb(200, 100))
+print(factorial(-3).is_error ?? "err")

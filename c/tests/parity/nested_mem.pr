@@ -1,0 +1,11 @@
+range(200000):: i
+    [1,2]:: u
+        r = u
+print("ok")
+rep(t) = [ok: t, more: [1, 2, 3]]
+h = c -> c.reply("x")
+range(150000):: i
+    [1, 2]:: u
+        c = [kind: "text", reply: rep]
+        h(c)
+print("ok2")

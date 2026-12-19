@@ -508,7 +508,7 @@ static void lambda_block_pass(VM *vm, TokVec *tv) {
         Tok *t = &tv->v[i];
         if (is_open(t)) depth++; else if (is_close(t)) depth--;
         if (!(depth > 0 && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
-        if (!op_is(t, "->")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
+        if (!op_is(t, "->") && !kw_is(t, "match")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
             if (!((op_is(t, "=") || op_is(t, ":")) && i >= 3 && op_is(&tv->v[i - 1], ")"))) continue;
             int dd = 0, k0 = i - 1;
             for (; k0 >= 0; k0--) { if (is_close(&tv->v[k0])) dd++; else if (is_open(&tv->v[k0])) { dd--; if (dd == 0) break; } }

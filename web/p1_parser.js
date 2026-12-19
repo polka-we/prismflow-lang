@@ -1097,7 +1097,11 @@ class Parser {
   parseMatch(subject) {
     const mt = this.next(); // match
     this.skipNl();
-    if (!this.isOp('{')) this.fail('match: expected indented branches (is ... / else ...), got ' + this.desc(this.peek()));
+    if (!this.isOp('{')) {
+      const pk = this.peek();
+      if (pk && pk.t === 'kw' && (pk.v === 'is' || pk.v === 'else')) this.fail('match: the branches (is / else) must be indented deeper than the line with `match`');
+      this.fail('match: expected indented branches (is ... / else ...), got ' + this.desc(pk));
+    }
     this.next(); this.skipNl();
     const arms = []; let hasElse = false;
     while (!this.isOp('}')) {

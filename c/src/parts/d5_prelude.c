@@ -6,7 +6,6 @@ static const char PRELUDE_SRC[] =
 "\n"
 "// ---- числа ----\n"
 "list x = x.to_list()\n"
-"factorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\n"
 "prod xs = xs.reduce(1, (a, b) -> a * b)\n"
 "comb n k =\n"
 "    is k < 0 or k > n -> 0\n"

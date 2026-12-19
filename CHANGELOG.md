@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.2 — 2026-12-19
+Big integers (C engine; the JS engine already used native BigInt):
+- `factorial(n)` is now a native function (product tree + Karatsuba multiplication) instead of a prelude `reduce`: `factorial(50000)` 4.4 s → 0.04 s, `factorial(500000)` ~2 s (CPython: 1.5 s); before it needed gigabytes (every step left a copy of the whole number in memory). `factorial(-1)` is now an error value (it used to return 1).
+- Multiplication of big ints uses Karatsuba from 40 limbs (base 1e9), schoolbook is carry-delayed; division uses Knuth's algorithm D (it was a binary search per digit with a temporary number per probe, O(n²·30) allocations).
+- `reduce` over an array or a range frees the memory of each step, so `range(2, n+1).reduce(1, (a, b) -> a * b)` and `prod(...)` run in constant extra memory (time is still O(n²) for big results, like in any language without a product tree).
+Known limit: a loop that keeps a big number in an outer variable (`f := f * i`) still keeps one copy per iteration until the loop ends — use `factorial`, `prod`, or `reduce`.
+
+## 0.19.1 — 2026-12-18
+Memory fix for long-running programs (C engine). A Telegram bot written in Prismflow ran out of memory ("out of memory (limit 256 MB)") after 6–8 hours. There is no tracing garbage collector: memory of a `::` loop iteration is released when the iteration ends, and four cases defeated that:
+- `return <array/object/string>` inside any function marked every enclosing loop iteration as "still in use", so nothing was freed (the main cause: ~70 KB per getUpdates poll in the bot). Now only iterations that really started before the function was called are kept.
+- A loop whose body waits (`http.request`, `time.wait`, `await`) never freed anything. Now it frees its iterations when no other task is running (a task started during the iteration still keeps it, as before).
+- A loop body that creates a closure (for example a nested `::` or `.find(x -> …)` over a local) leaked its scope on every iteration.
+- A recycled scope that grew past 6 variables kept the whole iteration alive.
+Measured on a bot simulation with a fake Telegram server: growth 3 MB/s → 0 (RSS flat at ~7 MB over 60 s). New regression tests: `ret_mem`, `nested_mem`.
+Also: `(x match⏎    is …⏎    else …⏎).method()` — a `match` with indented branches inside parentheses now works (it used to fail with a confusing "expected indented branches, got is"); when branches are not indented under `match` the message now says so.
+What still grows by design: data you store into long-lived variables/objects (`st.store`, logs, caches) and `a := a + [x]` in a loop (use `a += x`).
+
 ## 0.19.0 — 2026-12-17
 The 0.18.x work and the JavaScript bridge, released together.
 - **JavaScript → Prismflow:** on a page, ordinary JavaScript can use what Prismflow scripts declared: `prism.f(2)` (also `prismflow.f(2)`), `prism.counter = 5` (for `:=` names; a new name creates a variable), `prism.run(code)`, `prism.onready(cb)`. Numbers/strings convert both ways; arrays/objects are copied. See the web guide. Example: `examples/web/from-js.html`.

@@ -95,7 +95,7 @@ struct VM {
     PrismReadFn in; void *inud;
     Intern **tab; unsigned tabmask, tabn;   /* таблица интернирования растёт: цепочки короткие и при сотнях тысяч ключей */
     int wid, own, nthreads;
-    int iter, iter_seq, nmk, norewind, poison; Mark mk[8];
+    int iter, fn_iter, iter_seq, nmk, norewind, poison; Mark mk[8];
     struct { char *end, *lim; } sbuf[4]; int sbi;   /* буферы дозаписи строк: конец занятой части и предел */
     Value retval;
     uint64_t rng;
@@ -738,16 +738,78 @@ static Big *mag_sub(VM *vm, const Big *a, const Big *b) { /* |a| >= |b| */
     }
     big_trim(r); return r;
 }
+/* умножение: школьное на малых размерах, Карацуба на больших; временные буферы — malloc (не арена) */
+#define KARA_TH 40
+static void mag_school(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {   /* r длиной na+nb, предыдущее содержимое не важно */
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    /* по столбцам: до 16 произведений (<1e18) копятся в uint64 без деления, перенос — раз в 16 слагаемых */
+    uint64_t hi = 0;
+    for (int k = 0; k < na + nb - 1; k++) {
+        int i0 = k >= nb ? k - nb + 1 : 0, i1 = k < na ? k : na - 1;
+        uint64_t acc = hi; hi = 0;
+        int i = i0;
+        while (i <= i1) {
+            int e = i + 16 <= i1 + 1 ? i + 16 : i1 + 1;
+            for (; i < e; i++) acc += (uint64_t)a[i] * b[k - i];
+            uint64_t q = acc / BIG_BASE; hi += q; acc -= q * BIG_BASE;
+        }
+        r[k] = (uint32_t)acc;
+        /* hi — перенос в следующий столбец (может быть > BASE), следующий acc начнётся с него */
+    }
+    r[na + nb - 1] = (uint32_t)hi;   /* hi < BASE в конце */
+}
+static int kvadd(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {   /* r длиной max+1 */
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    uint32_t c = 0; int i = 0;
+    for (; i < nb; i++) { uint32_t x = a[i] + b[i] + c; c = x >= BIG_BASE; r[i] = x - (c ? BIG_BASE : 0); }
+    for (; i < na; i++) { uint32_t x = a[i] + c; c = x >= BIG_BASE; r[i] = x - (c ? BIG_BASE : 0); }
+    r[na] = c; return na + 1;
+}
+static void vsub_inplace(uint32_t *r, int nr, const uint32_t *x, int nx) {   /* r -= x, r >= x */
+    uint32_t br = 0; int i = 0;
+    for (; i < nx; i++) { uint32_t t = r[i] - x[i] - br; br = t >> 31; r[i] = t + (br ? BIG_BASE : 0); }
+    for (; br && i < nr; i++) { uint32_t t = r[i] - br; br = t >> 31; r[i] = t + (br ? BIG_BASE : 0); }
+}
+static void vadd_inplace(uint32_t *r, int nr, const uint32_t *x, int nx) {   /* r += x, результат помещается в nr */
+    uint32_t c = 0; int i = 0;
+    for (; i < nx; i++) { uint32_t t = r[i] + x[i] + c; c = t >= BIG_BASE; r[i] = t - (c ? BIG_BASE : 0); }
+    for (; c && i < nr; i++) { uint32_t t = r[i] + c; c = t >= BIG_BASE; r[i] = t - (c ? BIG_BASE : 0); }
+}
+static void kmul_rec(uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {
+    memset(r, 0, sizeof(uint32_t) * (size_t)(na + nb));
+    while (na > 0 && !a[na - 1]) na--;
+    while (nb > 0 && !b[nb - 1]) nb--;
+    if (na < nb) { const uint32_t *t = a; a = b; b = t; int tn = na; na = nb; nb = tn; }
+    if (nb == 0) return;
+    if (nb < KARA_TH) { mag_school(r, a, na, b, nb); return; }
+    if (na >= 2 * nb) {
+        uint32_t *t = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(2 * nb + 1));
+        for (int off = 0; off < na; off += nb) {
+            int len = na - off < nb ? na - off : nb;
+            kmul_rec(t, a + off, len, b, nb);
+            vadd_inplace(r + off, na + nb - off, t, len + nb);
+        }
+        free(t); return;
+    }
+    int m = nb / 2, na1 = na - m, nb1 = nb - m;
+    kmul_rec(r, a, m, b, m);
+    kmul_rec(r + 2 * m, a + m, na1, b + m, nb1);
+    int la = (m > na1 ? m : na1) + 1, lb = (m > nb1 ? m : nb1) + 1;
+    uint32_t *sa = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(la + lb + la + lb + 2));
+    uint32_t *sb = sa + la, *z1 = sb + lb;
+    kvadd(sa, a, m, a + m, na1); kvadd(sb, b, m, b + m, nb1);
+    kmul_rec(z1, sa, la, sb, lb);
+    vsub_inplace(z1, la + lb, r, 2 * m);
+    vsub_inplace(z1, la + lb, r + 2 * m, na1 + nb1);
+    int zl = la + lb; while (zl > 0 && !z1[zl - 1]) zl--;
+    vadd_inplace(r + m, na + nb - m, z1, zl);
+    free(sa);
+}
 static Big *mag_mul(VM *vm, const Big *a, const Big *b) {
     if (!a->n || !b->n) return big_alloc(vm, 0);
     Big *r = big_alloc(vm, a->n + b->n);
-    for (int i = 0; i < a->n; i++) {
-        uint64_t c = 0;
-        for (int j = 0; j < b->n || c; j++) {
-            uint64_t cur = r->d[i + j] + c + (j < b->n ? (uint64_t)a->d[i] * b->d[j] : 0);
-            r->d[i + j] = (uint32_t)(cur % BIG_BASE); c = cur / BIG_BASE;
-        }
-    }
+    if (a->n < KARA_TH || b->n < KARA_TH) mag_school(r->d, a->d, a->n, b->d, b->n);
+    else kmul_rec(r->d, a->d, a->n, b->d, b->n);
     big_trim(r); return r;
 }
 static Big *mag_mul_small(VM *vm, const Big *a, uint32_t k) {
@@ -761,24 +823,47 @@ static Big *mag_mul_small(VM *vm, const Big *a, uint32_t k) {
 /* деление модулей: q = |a| / |b|, r = |a| % |b| (b != 0) */
 static void mag_divmod(VM *vm, const Big *a, const Big *b, Big **q, Big **r) {
     if (mag_cmp(a, b) < 0) { *q = big_alloc(vm, 0); Big *c = big_alloc(vm, a->n); memcpy(c->d, a->d, sizeof(uint32_t) * (size_t)a->n); big_trim(c); *r = c; return; }
-    Big *Q = big_alloc(vm, a->n);
-    Big *R = big_alloc(vm, 0);
-    for (int i = a->n - 1; i >= 0; i--) {
-        /* R = R * BASE + a[i] */
-        Big *t = big_alloc(vm, R->n + 1);
-        for (int k = 0; k < R->n; k++) t->d[k + 1] = R->d[k];
-        t->d[0] = a->d[i]; big_trim(t); R = t;
-        uint32_t lo = 0, hi = BIG_BASE - 1;
-        if (mag_cmp(R, b) < 0) hi = 0;
-        while (lo < hi) {
-            uint32_t mid = lo + (hi - lo + 1) / 2;
-            Big *pr = mag_mul_small(vm, b, mid);
-            if (mag_cmp(pr, R) <= 0) lo = mid; else hi = mid - 1;
-        }
-        Q->d[i] = lo;
-        if (lo) R = mag_sub(vm, R, mag_mul_small(vm, b, lo));
+    int n = b->n;
+    if (n == 1) {
+        Big *Q = big_alloc(vm, a->n); uint64_t rem = 0, bd = b->d[0];
+        for (int i = a->n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + a->d[i]; Q->d[i] = (uint32_t)(cur / bd); rem = cur % bd; }
+        big_trim(Q); Big *R = big_alloc(vm, 1); R->d[0] = (uint32_t)rem; big_trim(R); *q = Q; *r = R; return;
     }
-    big_trim(Q); *q = Q; *r = R;
+    /* алгоритм D Кнута по основанию 1e9 */
+    int m = a->n - n;
+    uint32_t *u = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(a->n + 1 + n));
+    uint32_t *v = u + a->n + 1;
+    uint64_t d = BIG_BASE / ((uint64_t)b->d[n - 1] + 1), c = 0;
+    for (int i = 0; i < n; i++) { uint64_t t = (uint64_t)b->d[i] * d + c; c = t / BIG_BASE; v[i] = (uint32_t)(t - c * BIG_BASE); }
+    c = 0;
+    for (int i = 0; i < a->n; i++) { uint64_t t = (uint64_t)a->d[i] * d + c; c = t / BIG_BASE; u[i] = (uint32_t)(t - c * BIG_BASE); }
+    u[a->n] = (uint32_t)c;
+    Big *Q = big_alloc(vm, m + 1);
+    for (int j = m; j >= 0; j--) {
+        uint64_t num = (uint64_t)u[j + n] * BIG_BASE + u[j + n - 1];
+        uint64_t qh = num / v[n - 1], rh = num % v[n - 1];
+        while (qh >= BIG_BASE || qh * v[n - 2] > rh * BIG_BASE + u[j + n - 2]) { qh--; rh += v[n - 1]; if (rh >= BIG_BASE) break; }
+        int64_t borrow = 0; uint64_t carry = 0;
+        for (int i = 0; i < n; i++) {
+            uint64_t p = qh * v[i] + carry; carry = p / BIG_BASE;
+            int64_t t = (int64_t)u[i + j] - (int64_t)(p - carry * BIG_BASE) - borrow;
+            if (t < 0) { t += BIG_BASE; borrow = 1; } else borrow = 0;
+            u[i + j] = (uint32_t)t;
+        }
+        int64_t t = (int64_t)u[j + n] - (int64_t)carry - borrow;
+        if (t < 0) { t += BIG_BASE; borrow = 1; } else borrow = 0;
+        u[j + n] = (uint32_t)t;
+        if (borrow) {
+            qh--; uint32_t cc = 0;
+            for (int i = 0; i < n; i++) { uint32_t sm = u[i + j] + v[i] + cc; if (sm >= BIG_BASE) { sm -= BIG_BASE; cc = 1; } else cc = 0; u[i + j] = sm; }
+            u[j + n] = (u[j + n] + cc) % BIG_BASE;
+        }
+        Q->d[j] = (uint32_t)qh;
+    }
+    Big *R = big_alloc(vm, n); uint64_t rem = 0;
+    for (int i = n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + u[i]; R->d[i] = (uint32_t)(cur / d); rem = cur % d; }
+    free(u);
+    big_trim(Q); big_trim(R); *q = Q; *r = R;
 }
 
 static Big *big_neg(VM *vm, const Big *a) { Big *r = big_alloc(vm, a->n); memcpy(r->d, a->d, sizeof(uint32_t) * (size_t)a->n); r->sign = a->n ? -a->sign : 1; return r; }
@@ -2233,7 +2318,7 @@ static void lambda_block_pass(VM *vm, TokVec *tv) {
         Tok *t = &tv->v[i];
         if (is_open(t)) depth++; else if (is_close(t)) depth--;
         if (!(depth > 0 && i + 1 < tv->n && tv->v[i + 1].t == TK_NL)) continue;
-        if (!op_is(t, "->")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
+        if (!op_is(t, "->") && !kw_is(t, "match")) {   /* имя(параметры) =⏎ — именованная функция в выражении */
             if (!((op_is(t, "=") || op_is(t, ":")) && i >= 3 && op_is(&tv->v[i - 1], ")"))) continue;
             int dd = 0, k0 = i - 1;
             for (; k0 >= 0; k0--) { if (is_close(&tv->v[k0])) dd++; else if (is_open(&tv->v[k0])) { dd--; if (dd == 0) break; } }
@@ -3467,7 +3552,11 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
 static Node *parseMatch(Parser *p, Node *subject) {
     Tok *mt = next(p);
     skipNl(p);
-    if (!isOp(p, "{", 0)) pfail(p, NULL, "match: expected indented branches (is ... / else ...), got %s", desc(p, peek(p, 0)));
+    if (!isOp(p, "{", 0)) {
+        Tok *pk = peek(p, 0);
+        if (pk->t == TK_KW && (kw_is(pk, "is") || kw_is(pk, "else"))) pfail(p, NULL, "match: the branches (is / else) must be indented deeper than the line with `match`");
+        pfail(p, NULL, "match: expected indented branches (is ... / else ...), got %s", desc(p, peek(p, 0)));
+    }
     next(p); skipNl(p);
     NV arms = { 0 }; int hasElse = 0;
     while (!isOp(p, "}", 0)) {
@@ -3578,7 +3667,8 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
 /* ---------------------------------------------------------------- окружения */
 static Env *env_new(VM *vm, Env *parent, int par) {
     Env *e;
-    if (vm->freeenv) { e = vm->freeenv; vm->freeenv = e->parent; }
+    /* окружение из списка свободных годится, только если лежит в области текущей итерации: иначе рост его таблицы переменных (env_def) пометит итерацию как «утёкшую» */
+    if (vm->freeenv && (!vm->nmk || vm->freeenv->iter >= vm->iter)) { e = vm->freeenv; vm->freeenv = e->parent; }
     else e = (Env *)amalloc(vm, sizeof(Env));
     e->parent = parent; e->par = par; e->vars = e->inl; e->cap = 6; e->n = 0; e->captured = 0; e->owner = vm->own; e->iter = vm->iter; e->gen = ++vm->egen; e->bm = NULL;
     return e;
@@ -4123,7 +4213,9 @@ static Value mk_fn(VM *vm, Clause *cl, int ncl, Env *env, Str *name) {
 }
 static Value run_clause(VM *vm, Clause *c, Env *env) {
     int lc = vm->loopcall; vm->loopcall = 0;
+    int sfi = vm->fn_iter; if (!lc) vm->fn_iter = vm->iter;   /* итерации, открытые ВНУТРИ этой функции: только их return помечает «значение утекло» */
     Value r = c->isBlock ? exec_block(vm, c->body, c->nbody, env) : ev(vm, c->expr, env);
+    vm->fn_iter = sfi;
     if (__builtin_expect(vm->ctl == 3, 0) && !lc) { vm->ctl = 0; r = vm->retv; }   /* return из ветки: значение функции */
     else if (__builtin_expect(vm->ctl, 0) && !lc && vm->ctl != 3 && c->decl) {
         int cc = vm->ctl, ln = vm->ctlline; vm->ctl = 0;
@@ -4538,7 +4630,7 @@ static Value do_return(VM *vm, Node *s, Env *env) {
     Value v = s->a ? ev(vm, s->a, env) : V_none();
     if (vm->ctl) return V_none();
     vm->retv = v; vm->ctl = 3;
-    if (vm->nmk && is_ptr_val(v)) esc_var(vm, 0);
+    if (vm->nmk && is_ptr_val(v)) esc_var(vm, vm->fn_iter);
     return V_none();
 }
 static void drain_val(VM *vm, Value v, int line) {
@@ -4771,6 +4863,29 @@ __attribute__((noinline)) static void mk_pop_slow(VM *vm, int d) {
         memset(vm->sbuf, 0, sizeof vm->sbuf);   /* буфер дозаписи мог лежать в освобождённой области */
     }
 }
+/* значение функции, вычисленное под отметкой итерации: большое число переносится, остальное указатели — итерация считается утёкшей */
+static void mk_pop_keep(VM *vm, Value *keep) {
+    int d = vm->nmk - 1; Mark *m = &vm->mk[d];
+    if (is_ptr_val(*keep) && keep->t != T_BIG) m->esc = 1;
+    if (!m->esc && keep->t == T_BIG && in_region(vm, d, keep->u.big)) {
+        size_t sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(keep->u.big->n + 1); void *t = malloc(sz); memcpy(t, keep->u.big, sz);
+        mk_pop(vm);
+        void *nb = amalloc(vm, sz); memcpy(nb, t, sz); free(t); keep->u.big = (Big *)nb;
+        return;
+    }
+    mk_pop(vm);
+}
+/* свёртка под одной отметкой: после каждого шага значение переносится в начало области, мусор шага освобождается */
+static void mk_cycle(VM *vm, Value *keep) {
+    int d = vm->nmk - 1; Mark *m = &vm->mk[d];
+    if (is_ptr_val(*keep) && keep->t != T_BIG) m->esc = 1;
+    if (m->esc) return;
+    void *t = NULL; size_t sz = 0;
+    if (keep->t == T_BIG && in_region(vm, d, keep->u.big)) { sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(keep->u.big->n + 1); t = malloc(sz); memcpy(t, keep->u.big, sz); }
+    mk_pop(vm); mk_push(vm);
+    if (t) { void *nb = amalloc(vm, sz); memcpy(nb, t, sz); free(t); keep->u.big = (Big *)nb; }
+}
+static int only_task(VM *vm);   /* d2_sched.c */
 static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it);
 static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f);
 static int closed_loop_try(VM *vm, Clause *c, Env *fenv, Iter *it);
@@ -4854,24 +4969,27 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
             /* простое тело цикла: одно окружение на все итерации, пока в нём не создана замыкающая функция */
             if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
             Env *env = NULL; Str *pn = c->params[0]->name;
-            int isr = it->kind == SK_RANGE;
+            int isr = it->kind == SK_RANGE, rec = 0;   /* rec: окружение захвачено замыканием — новое создаём уже внутри отметки итерации, чтобы оно освобождалось вместе с ней */
             for (;;) {
                 if (isr) { /* диапазон: значения без вызова iter_next */
                     if (it->done || (it->st > 0 ? (it->hasE && it->i >= it->e) : (it->hasE && it->i <= it->e))) break;
                     x = V_int(it->i);
                     if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
                 } else if (!iter_next(vm, it, &x)) break;
+                int mk = 0, fresh = 0;
+                if (!env && rec) { mk = mk_push(vm); fresh = mk; }
                 if (!env) env = env_new(vm, f.u.fn->env, 0);
                 Var *v0 = &env->vars[0];
                 if (env->n > 1 || env->vars != env->inl) { for (int q = env->vars != env->inl ? 0 : 1; q < env->n; q++) env->vars[q].name->ep++; }
                 if (env->vars != env->inl) { env->vars = env->inl; env->cap = 6; }
                 v0 = &env->inl[0]; v0->name = pn; MARK_MUT(pn); v0->v = x; v0->mut = 1; v0->param = 1; v0->frozen = 0; v0->w = 0;
                 env->n = 1; vm->inl = 0;
-                int mk = mk_push(vm);
+                if (!mk) mk = mk_push(vm);
                 env->iter = vm->iter;
                 vm->loopcall = 1; { Value rr = run_clause(vm, c, env); if (rr.t == T_STREAM) drain_val(vm, rr, n->line); } vm->loopcall = 0;
+                int cap = env->captured;
                 if (mk) mk_pop(vm);
-                if (env->captured) env = NULL;
+                if (cap || fresh) { env = NULL; rec = cap; }
                 if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
                 if (__builtin_expect(it->resume, 0)) {   /* JIT вышел из кода на одной итерации: она выполнена здесь, остаток снова пробуем в машинном коде */
                     it->resume = 0;
@@ -4886,7 +5004,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
     int inl = f.t == T_FN && !f.u.fn->multi && !f.u.fn->target && f.u.fn->cl[0].async && !n->flag; /* тело ::-цикла с ожиданием — часть цикла */
     while (iter_next(vm, it, &x)) {
         vm->inl = inl;
-        int mk = !inl && !n->flag && f.t == T_FN ? mk_push(vm) : 0;
+        int mk = (!inl || only_task(vm)) && !n->flag && f.t == T_FN ? mk_push(vm) : 0;
         vm->loopcall = !n->flag;
         Value rr;
         if (n->op) { Value a[2]; a[0] = V_int(idx++); a[1] = x; rr = call_fn(vm, f, a, 2, n->flag, n->line, NULL); }
@@ -5258,12 +5376,12 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         }
         case N_TRYSCOPE: {
             jmp_buf jb, *saved = vm->jbp;
-            int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+            int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
             int sloop = vm->loopcall, sinl = vm->inl, sts = vm->tryscope;
             vm->jbp = &jb; vm->tryscope = sts + 1;
             if (setjmp(jb)) {
                 vm->jbp = saved; vm->tryscope = sts;
-                vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+                vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
                 vm->loopcall = sloop; vm->inl = sinl;
                 if (vm->trythrow) { vm->trythrow = 0; vm->ctl = 0; return vm->tryv; }
                 longjmp(*vm->jbp, 1);   /* настоящая ошибка — дальше */
@@ -8313,7 +8431,7 @@ static void *task_main(void *arg) {
 /* запустить/продолжить задачу и ждать, пока она не приостановится или не закончится */
 static void task_resume(VM *vm, Task *t) {
     Co me; co_init(&me);
-    Task *prev = vm->curtask; jmp_buf *sj = vm->jbp; int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline;
+    Task *prev = vm->curtask; jmp_buf *sj = vm->jbp; int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline, sf = vm->fn_iter;
     t->hasWake = 0; t->waitFor = NULL; t->running = 1; t->resumer = &me;
     vm->curtask = t;
     pthread_mutex_lock(&SCHED_MX);
@@ -8326,19 +8444,19 @@ static void task_resume(VM *vm, Task *t) {
     while (!me.go) pthread_cond_wait(&me.cv, &SCHED_MX);
     pthread_mutex_unlock(&SCHED_MX);
     pthread_cond_destroy(&me.cv);
-    vm->curtask = prev; vm->jbp = sj; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl;
+    vm->curtask = prev; vm->jbp = sj; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl; vm->fn_iter = sf;
     t->running = 0;
     if (vm->shutdown && vm->curtask) longjmp(vm->curtask->jb, 2);
 }
 /* вызывается в потоке задачи: отдать управление тому, кто её запустил */
 static void task_yield(VM *vm, Task *t) {
-    int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline;
+    int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline, sfi = vm->fn_iter, sit = vm->iter;
     pthread_mutex_lock(&SCHED_MX);
     t->co.go = 0;
     t->resumer->go = 1; pthread_cond_signal(&t->resumer->cv);
     while (!t->co.go) pthread_cond_wait(&t->co.cv, &SCHED_MX);
     pthread_mutex_unlock(&SCHED_MX);
-    vm->jbp = &t->jb; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl;
+    vm->jbp = &t->jb; vm->depth = sd; vm->maxdepth = sm; vm->curline = sl; vm->fn_iter = (vm->iter == sit) ? sfi : 0;   /* контекст отметок тот же — порог прежний; иначе консервативно 0 */
     if (t->kill) longjmp(t->jb, 2);
 }
 #else
@@ -8350,6 +8468,13 @@ static void task_resume(VM *vm, Task *t) {
 static void task_yield(VM *vm, Task *t) { (void)vm; (void)t; }
 #endif
 
+/* цикл с await в теле можно откатывать по итерациям, только если кроме текущей задачи живых задач нет:
+   иначе другая задача, работающая во время ожидания, выделяла бы память внутри чужой итерации.
+   Новая задача при создании помечает все отметки как «утекшие» (spawn_task → esc_all), так что это безопасно */
+static int only_task(VM *vm) {
+    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (!t->done && t != vm->curtask) return 0; }
+    return 1;
+}
 static Task *task_new(VM *vm, Clause *c, Env *env, int line) {
     Task *t = (Task *)amalloc(vm, sizeof(Task));
     memset(t, 0, sizeof *t);
@@ -9329,7 +9454,6 @@ static const char PRELUDE_SRC[] =
 "\n"
 "// ---- числа ----\n"
 "list x = x.to_list()\n"
-"factorial n = range(2, n + 1).reduce(1, (a, b) -> a * b)\n"
 "prod xs = xs.reduce(1, (a, b) -> a * b)\n"
 "comb n k =\n"
 "    is k < 0 or k > n -> 0\n"
@@ -10084,6 +10208,41 @@ static Value *gl_args(VM *vm, Value *a, int *n, const char *nm) {
     for (int i = 0; i < *n; i++) if (!is_intv(a[i])) rt(vm, 0, "%s requires ints", nm);
     return a;
 }
+/* factorial(n): листья — произведения подряд идущих чисел (< 1e18), дальше дерево произведений с умножением Карацубы */
+typedef struct { uint32_t *d; int n; } BigBuf;
+static Value nat_factorial(VM *vm, Value *a, int n) {
+    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "factorial(n) requires an int");
+    int64_t N = a[0].u.i;
+    if (N < 0) return V_err(vm, "factorial of a negative number");
+    if (N > 40000000) rt(vm, 0, "factorial: n too large");
+    if (N <= 20) { int64_t r = 1; for (int64_t k = 2; k <= N; k++) r *= k; return V_int(r); }
+    size_t cap = (size_t)N / 2 + 8, cnt = 0;
+    BigBuf *lv = (BigBuf *)malloc(sizeof(BigBuf) * cap);
+    int64_t k = 2;
+    while (k <= N) {
+        uint64_t p = (uint64_t)k++;
+        while (k <= N && p <= 1000000000000000000ull / (uint64_t)k) p *= (uint64_t)k++;
+        BigBuf b; b.d = (uint32_t *)malloc(sizeof(uint32_t) * 3); b.n = 0;
+        while (p) { b.d[b.n++] = (uint32_t)(p % BIG_BASE); p /= BIG_BASE; }
+        lv[cnt++] = b;
+    }
+    while (cnt > 1) {
+        size_t o = 0;
+        for (size_t i = 0; i + 1 < cnt; i += 2) {
+            BigBuf x = lv[i], y = lv[i + 1], r;
+            r.n = x.n + y.n; r.d = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(r.n + 1));
+            if (x.n < KARA_TH || y.n < KARA_TH) { memset(r.d, 0, sizeof(uint32_t) * (size_t)(r.n + 1)); mag_school(r.d, x.d, x.n, y.d, y.n); }
+            else kmul_rec(r.d, x.d, x.n, y.d, y.n);
+            while (r.n > 0 && !r.d[r.n - 1]) r.n--;
+            free(x.d); free(y.d); lv[o++] = r;
+        }
+        if (cnt & 1) lv[o++] = lv[cnt - 1];
+        cnt = o;
+    }
+    Big *res = big_alloc(vm, lv[0].n); memcpy(res->d, lv[0].d, sizeof(uint32_t) * (size_t)lv[0].n);
+    free(lv[0].d); free(lv);
+    return big_norm(res);
+}
 static Value nat_gcd(VM *vm, Value *a, int n) {
     a = gl_args(vm, a, &n, "gcd");
     Value x = gcd2(vm, a[0], V_int(0));
@@ -10284,7 +10443,7 @@ static void setup_globals(VM *vm) {
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"factorial", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -10837,10 +10996,13 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
         Value acc = V_none(), f; int started = 0;
         if (n >= 2) { acc = a[0]; f = a[1]; started = 1; } else f = a[0];
         ITER();
+        /* по массиву и диапазону память шагов освобождается (большие числа не копятся: factorial-свёртка) */
+        int mk = (it->kind == SK_RANGE || it->kind == SK_ARR) && only_task(vm) ? mk_push(vm) : 0;
         while (iter_next(vm, it, &x)) {
             if (!started) { acc = x; started = 1; }
-            else { Value args[2]; args[0] = acc; args[1] = x; acc = call_fn(vm, f, args, 2, 0, line, NULL); }
+            else { Value args[2]; args[0] = acc; args[1] = x; acc = call_fn(vm, f, args, 2, 0, line, NULL); if (mk) mk_cycle(vm, &acc); }
         }
+        if (mk) mk_pop_keep(vm, &acc);
         return started ? acc : V_none();
     }
     if (MEQ(m, "sort")) return sort_arr(vm, stream_to_arr(vm, src), n ? a[0] : V_none(), n > 0, line);
@@ -11348,11 +11510,11 @@ static Value err_from_vm(VM *vm) {   /* vm->err: "RuntimeError (line N): тек�
 /* 1 — вызов завершился (значение в *out), 0 — ошибка (значение-ошибка в *out) */
 static int prot_call(VM *vm, Value f, Value *args, int n, int line, Value *out) {
     jmp_buf jb, *saved = vm->jbp;
-    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     int sctl = vm->ctl, sloop = vm->loopcall, sinl = vm->inl;
     vm->jbp = &jb;
     if (setjmp(jb)) {
-        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
         vm->ctl = sctl; vm->loopcall = sloop; vm->inl = sinl;
         *out = err_from_vm(vm);
         return 0;
@@ -12515,9 +12677,9 @@ static Value nat_dispatch(VM *vm, Value *a, int n) {   /* req.dispatch(routes): 
 /* ---- одновременная обработка: async-обработчик запускается как задача, ответ уходит, когда задача завершится ---- */
 static void srv_finish(VM *vm, Srv *s, SPend *p, int serve) {
     Task *t = p->t; SConn *c = conn_by_id(s, p->id, 2);
-    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
-    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error while answering (line %d): %s\n", vm->errline, vm->err); if (c && c->st == 2) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
     if (t->hasErr) {
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", t->errline, t->errmsg);
@@ -12548,10 +12710,10 @@ static void srv_pend_add(Srv *s, Task *t, int id) {
 static int srv_call(VM *vm, Value f, Value x, int line, int serve, int inl) {   /* 1 — обработчик отработал, 0 — ошибка (500 уже учтён) */
     Srv *s = (Srv *)vm->srv;
     jmp_buf jb, *saved = vm->jbp;
-    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
     if (setjmp(jb)) {
-        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur;
+        vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur;
         vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
         if (s && s->cur >= 0 && s->c[s->cur].st == 2 && !s->replied && s->debug) {
@@ -12578,9 +12740,9 @@ static int srv_conc_ok(Value f) { return f.t == T_FN && !f.u.fn->target && !f.u.
 static void srv_call_conc(VM *vm, Value f, Value x, int line, int serve) {
     Srv *s = (Srv *)vm->srv; int id = -1;
     if (x.t == T_OBJ) { int k = obj_find(x.u.o, S(vm, "id")); if (k >= 0 && x.u.o->v[k].t == T_INT) id = (int)x.u.o->v[k].u.i; }
-    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, scur = vm->curline;
+    jmp_buf jb, *saved = vm->jbp; int sdepth = vm->depth, smax = vm->maxdepth, snmk = vm->nmk, siter = vm->iter, sfi = vm->fn_iter, scur = vm->curline;
     vm->jbp = &jb;
-    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
+    if (setjmp(jb)) { vm->jbp = saved; vm->depth = sdepth; vm->maxdepth = smax; vm->nmk = snmk; vm->iter = siter; vm->fn_iter = sfi; vm->curline = scur; vm->ctl = 0; vm->loopcall = 0; vm->inl = 0;
         fprintf(stderr, "[server] error in the handler (line %d): %s\n", vm->errline, vm->err);
         SConn *c = conn_by_id(s, id, 2); if (c) { srv_error_close(s, c, 500); srv_free_conn(c); } return; }
     Value arg[1]; arg[0] = x; vm->loopcall = !serve;
