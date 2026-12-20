@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.4 — 2026-12-20
+Big numbers in loops no longer pile up (C engine, command-line `prism`):
+- A `::` loop that keeps a big number in an outer variable (`a, b := b, a + b`, `f := f * i`, `q := q * q % m`) now frees the dead intermediate values. Before, every step's number stayed in memory until the loop ended: Fibonacci for 100 000 steps and `f := f * i` for n = 30 000 hit the 256 MB limit. Now both run in about 20 MB (`f := f * i` to 20 000 in 0.2 s, Fibonacci 100 000 steps in 0.3 s).
+- How: numbers of 64+ limbs (~570 digits) live in a separate heap with a mark-and-sweep collector. It is conservative: any word in the arena, the VM or the C stack that points inside a number keeps it alive, so it can only keep too much, never free a number that is still reachable (aliases such as `prev := f`, arrays, objects, closures are covered by the same scan). It is stress-tested with a collection on every big-number allocation over the whole test suite (JIT 0 and 2, poisoned freed memory).
+- The collector runs only where it can see every reference: plain `prism file.pr` runs without tasks (`async`/`await`), `par`, `--serve`/HTTP server and native modules. In those programs big numbers stay in the arena exactly as before (no behaviour change, just no freeing in loops). The library API (`prism_new`) has it off unless the host calls `prism_set_gc(vm, 1)`. `PRISM_GC=0` turns it off, `PRISM_GC=2` is the stress mode.
+- New test `tests/parity/big_gc.pr` (both engines).
+
+## 0.19.3 — 2026-12-20
+More big-integer speed (C engine):
+- Division of big numbers uses Burnikel–Ziegler recursive division on top of Karatsuba: 280 000-digit by 170 000-digit number 1.6 s → 0.09 s (CPython 0.07 s). Knuth D is still used for small divisors (its inner loop no longer allocates per probe).
+- `isqrt(n)` starts Newton's iteration from `10 ** ceil(digits/2)` instead of `n`: `isqrt(10 ** 20000)` 4.9 s / out of memory → 0.02 s (both engines, shared prelude).
+- `pow(a, b, mod)` works for integers beyond 64 bits (square-and-multiply, memory of each step freed); `mod` must be positive then.
+- (The loop-accumulator limit noted here is fixed in 0.19.4.)
+
 ## 0.19.2 — 2026-12-19
 Big integers (C engine; the JS engine already used native BigInt):
 - `factorial(n)` is now a native function (product tree + Karatsuba multiplication) instead of a prelude `reduce`: `factorial(50000)` 4.4 s → 0.04 s, `factorial(500000)` ~2 s (CPython: 1.5 s); before it needed gigabytes (every step left a copy of the whole number in memory). `factorial(-1)` is now an error value (it used to return 1).

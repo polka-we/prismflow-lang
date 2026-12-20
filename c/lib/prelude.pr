@@ -21,7 +21,7 @@ isqrt n =
     is n < 2 -> n
     else ->
         nr x = div(x + div(n, x), 2)
-        nr.from(n).until(x -> x * x <= n).last()
+        nr.from(10 ** div(str(n).len() + 1, 2)).until(x -> x * x <= n).last()
 
 // ---- потоки ----
 until s p =

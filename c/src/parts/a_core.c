@@ -37,6 +37,7 @@ typedef struct Fn Fn;
 typedef struct Env Env;
 typedef struct Node Node;
 typedef struct Big Big;
+struct Big { int sign; int n; int hp; uint32_t d[1]; };   /* hp: 1 — лежит в куче под сборщиком (вне арены), 0 — в арене */
 typedef struct Stream Stream;
 typedef struct Clause Clause;
 typedef struct Task Task;
@@ -108,6 +109,7 @@ struct VM {
     int curline, curcol, rtcol, rtline;
     Env *freeenv;
     size_t maxrange;
+    int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr; struct HB *hreg; size_t hn, hcap, hbytes, hlive, hnext, hcount;   /* сборщик больших чисел */
     TypeDef *srv_td[2]; void *srv; int srv_on;   /* HTTP-сервер: состояние и разрешение от хоста (по умолчанию выключено) */
 };
 
@@ -121,6 +123,7 @@ static void fail(VM *vm, int line, const char *fmt, ...) {
 }
 
 /* ---------------------------------------------------------------- память: арена */
+static void gc_collect(VM *vm);
 static void *amalloc_nz(VM *vm, size_t sz);   /* без обнуления: для буферов, которые тут же целиком заполняются */
 static void *amalloc(VM *vm, size_t sz) {
     void *p = amalloc_nz(vm, sz);
@@ -132,6 +135,7 @@ static void *amalloc_nz(VM *vm, size_t sz) {
     Block *b = vm->blocks;
     if (!b || b->used + sz > b->cap) {
         size_t cap = sz + 64 * 1024;
+        if (vm->total + cap > vm->limit && vm->hn) gc_collect(vm);   /* куча больших чисел может держать мусор */
         if (vm->total + cap > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
         b = (Block *)malloc(sizeof(Block) + cap);
         if (!b) fail(vm, 0, "out of memory");
@@ -308,7 +312,7 @@ static void esc_container(VM *vm, const void *p) {
 }
 static void esc_var(VM *vm, int env_iter) { for (int d = 0; d < vm->nmk; d++) if (vm->mk[d].id > env_iter) vm->mk[d].esc = 1; }
 static void esc_all(VM *vm) { for (int d = 0; d < vm->nmk; d++) vm->mk[d].esc = 1; }
-static inline int is_ptr_val(Value v) { return v.t != T_NONE && v.t != T_BOOL && v.t != T_INT && v.t != T_FLT && v.t != T_NAT; }
+static inline int is_ptr_val(Value v) { return v.t != T_NONE && v.t != T_BOOL && v.t != T_INT && v.t != T_FLT && v.t != T_NAT && !(v.t == T_BIG && v.u.big->hp); }   /* большое число из кучи не живёт в арене: откат итерации его не трогает */
 
 /* Массив бывает обычным (kind 0: g — массив Value) или компактным: bool — байты, int — int64, float — double (raw).
    Компактный массив разворачивается в обычный при первом же обращении через AV() или записи значения другого типа. */

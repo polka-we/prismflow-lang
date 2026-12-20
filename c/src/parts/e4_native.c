@@ -280,6 +280,7 @@ static Mod *mod_native(VM *vm, const char *nm) {
     if (!sym) { dlclose(h); rt(vm, vm->curline, "native module \"%s\" has no prism_module_init (is it built with prism_ext.h?)", nm); }
     memcpy(&init, &sym, sizeof init);
     Obj *o = obj_new(vm);
+    vm->nogc = 1;   /* нативный модуль может держать значения где угодно */
     PrismReg r; memset(&r, 0, sizeof r); r.vm = vm; r.o = o; r.mod = nm;
     int rc = init(&PHOST, &r);
     if (r.failed) rt(vm, vm->curline, "native module \"%s\": %s", nm, r.err);

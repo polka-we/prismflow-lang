@@ -273,7 +273,24 @@ static Value nat_pow(VM *vm, Value *a, int n) {
     if ((n != 2 && n != 3) || !is_num(a[0]) || !is_num(a[1]) || (n == 3 && !is_num(a[2]))) rt(vm, 0, "pow(a, b) or pow(a, b, mod) requires numbers");
     if (n == 2) return arith(vm, OP_POW, a[0], a[1], 0);
     if (!is_intv(a[0]) || !is_intv(a[1]) || !is_intv(a[2])) rt(vm, 0, "pow(a, b, mod) requires ints");
-    if (a[0].t != T_INT || a[1].t != T_INT || a[2].t != T_INT) rt(vm, 0, "pow(a, b, mod) is not supported for integers beyond 64 bits");
+    if (a[0].t != T_INT || a[1].t != T_INT || a[2].t != T_INT) {
+        /* числа длиннее 64 бит: возведение по битам показателя на больших числах, память каждого шага освобождается */
+        Value mv = a[2];
+        if (mv.t == T_INT ? mv.u.i == 0 : 0) return V_err(vm, "division by zero");
+        if (big_cmp(vm, mv, V_int(0)) <= 0) rt(vm, 0, "pow(a, b, mod): mod must be positive for integers beyond 64 bits");
+        if (big_cmp(vm, a[1], V_int(0)) < 0) rt(vm, 0, "pow(a, b, mod): b must be >= 0");
+        Value base = arith(vm, OP_MOD, a[0], mv, 0), res = V_int(1), e = a[1];
+        int mk = only_task(vm) ? mk_push(vm) : 0;
+        while (big_cmp(vm, e, V_int(0)) > 0) {
+            Value odd = arith(vm, OP_MOD, e, V_int(2), 0);
+            if (odd.u.i == 1) res = arith(vm, OP_MOD, arith(vm, OP_MUL, res, base, 0), mv, 0);
+            { Value da[2]; da[0] = e; da[1] = V_int(2); e = nat_div(vm, da, 2); }
+            base = arith(vm, OP_MOD, arith(vm, OP_MUL, base, base, 0), mv, 0);
+            if (mk) mk_cycle3(vm, &res, &base, &e);
+        }
+        if (mk) mk_pop_keep(vm, &res);
+        return arith(vm, OP_MOD, res, mv, 0);
+    }
     int64_t m = a[2].u.i, e = a[1].u.i;
     if (m == 0) return V_err(vm, "division by zero");
     if (e < 0) rt(vm, 0, "pow(a, b, mod): b must be >= 0");

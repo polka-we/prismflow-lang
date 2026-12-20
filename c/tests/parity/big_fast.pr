@@ -16,3 +16,15 @@ print(div(big * big, big) == big, (big * big) % big, (big * big + 77) % big)
 print(str(range(1, 5001).reduce(1, (a, b) -> a * b)).len())
 print(comb(1000, 500) % 1000000007, comb(200, 100))
 print(factorial(-3).is_error ?? "err")
+// деление больших на большие (Бурникель—Циглер), isqrt, pow по большому модулю
+A = 3 ** 40000
+B = 7 ** 12000
+Q = div(A, B)
+R = A % B
+print(Q * B + R == A, R < B, str(Q).len(), Q % 1000000007)
+x = 10 ** 3000 + 12345
+s = isqrt(x)
+print(s * s <= x, (s + 1) * (s + 1) > x, s % 1000000007)
+print(isqrt(10 ** 40), isqrt(99), isqrt(2 ** 200 - 1) == 2 ** 100 - 1)
+print(pow(123456789, 10 ** 60, 10 ** 100 + 267), pow(2, 10 ** 30, 10 ** 40 + 121))
+print(pow(-5, 12345678901234567890123, 1000000007 * 998244353 * 19), pow(7, 0, 10 ** 50 + 151))

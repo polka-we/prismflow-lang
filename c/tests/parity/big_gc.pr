@@ -1,0 +1,33 @@
+f := 1
+prev := 1
+keep := []
+chk := 0
+range(2, 600):: i
+    prev := f
+    f := f * i
+    chk := chk + min(1, abs(prev * i - f))
+    keep += f
+print(chk, keep.len(), str(f).len())
+print(keep.map(x -> x % 1000003).sum())
+cl := []
+range(5):: i
+    v = 10 ** (300 + i)
+    cl += (() -> v + i)
+print(cl.map(h -> h() % 1000003))
+a, b := 7 ** 300, 11 ** 300
+range(80):: i
+    a, b := b, a + b
+print(a % 1000003, b % 1000003)
+q := 2 ** 1000
+range(100):: i
+    q := q * q % (10 ** 400 + 7)
+print(q % 1000003)
+// накопление в цикле: без сборщика промежуточные значения занимали бы гигабайты
+w := 1
+range(2, 30001):: i
+    w := w * i
+print(str(w).len())
+x, y := 0, 1
+range(60000):: i
+    x, y := y, x + y
+print(str(x).len(), x % 1000000007)

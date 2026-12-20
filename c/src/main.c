@@ -152,6 +152,8 @@ static void *run_job(void *arg) {
     Job *j = (Job *)arg;
     PrismVM *vm = prism_new();
     if (g_jit >= 0) prism_set_jit(vm, g_jit);
+    if (!vm) { fprintf(stderr, "cannot create VM\n"); j->rc = 2; return NULL; }
+    prism_set_gc(vm, 1);
     if (g_mem > 0) prism_set_memory_limit(vm, (size_t)g_mem << 20);
     if (!vm) { fprintf(stderr, "cannot create VM\n"); j->rc = 2; return NULL; }
     if (j->depth > 0) prism_set_max_depth(vm, j->depth);

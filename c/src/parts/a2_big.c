@@ -3,11 +3,75 @@
 /* Модуль хранится по основанию 1e9, младший разряд первым. Всё, что помещается в int64, хранится как T_INT. */
 static void rt(VM *vm, int line, const char *fmt, ...);
 #define BIG_BASE 1000000000u
-struct Big { int sign; int n; uint32_t d[1]; };
 
+/* ---- большие числа в куче со сборщиком (консервативная разметка и очистка) ----
+   Число от BIG_HEAP_TH разрядов в обычном однопоточном запуске лежит не в арене, а в malloc-куче и учтено в реестре.
+   Откат арены его не освобождает — это делает сборщик: он метит всё, на что указывает хоть одно слово в арене,
+   в структуре VM, в стеке C (с регистрами) — любое слово, попавшее внутрь числа, считается ссылкой (так что ошибиться можно
+   только в сторону «оставить лишнее»). Сборщик работает, только если он видит все ссылки: нет задач, par, серверных
+   потоков и нативных модулей. В остальных случаях числа, как и раньше, лежат в арене. */
+#define BIG_HEAP_TH 64
+typedef struct HB { uint8_t *p; size_t sz; unsigned mark; } HB;
+static int only_task(VM *vm);
+static int gc_ok(VM *vm) {
+    if (!vm->gc || vm->nogc || vm->curtask || vm->prog_hw || vm->srv_on || g_par_active || !vm->gc_base) return 0;
+#ifdef PRISM_THREADS
+    if (vm->gc_thr != (unsigned long)pthread_self()) return 0;
+#endif
+    return only_task(vm);
+}
+static int hb_cmp(const void *a, const void *b) { const HB *x = (const HB *)a, *y = (const HB *)b; return x->p < y->p ? -1 : x->p > y->p; }
+static void gc_word(VM *vm, uintptr_t w) {
+    size_t lo = 0, hi = vm->hn;   /* последняя запись с p <= w */
+    HB *r = (HB *)vm->hreg;
+    while (lo < hi) { size_t mid = (lo + hi) / 2; if ((uintptr_t)r[mid].p <= w) lo = mid + 1; else hi = mid; }
+    if (!lo) return;
+    HB *e = &r[lo - 1];
+    if (w <= (uintptr_t)e->p + e->sz) e->mark = 1;   /* включая адрес «за концом»: так компилятор держит указатель на конец массива */
+}
+static void gc_scan(VM *vm, const void *a, const void *b) {
+    HB *r = (HB *)vm->hreg; if (!vm->hn) return;
+    uintptr_t mn = (uintptr_t)r[0].p, mx = (uintptr_t)r[vm->hn - 1].p + r[vm->hn - 1].sz;
+    for (uintptr_t *w = (uintptr_t *)(((uintptr_t)a + 7) & ~(uintptr_t)7); (const void *)(w + 1) <= b; w++) { uintptr_t x = *w; if (x >= mn && x <= mx) gc_word(vm, x); }
+}
+__attribute__((noinline)) static void gc_collect(VM *vm) {
+    if (!gc_ok(vm) || !vm->hn) return;
+    HB *r = (HB *)vm->hreg;
+    qsort(r, vm->hn, sizeof(HB), hb_cmp);
+    for (size_t i = 0; i < vm->hn; i++) r[i].mark = 0;
+    jmp_buf regs; volatile int dummy = 0; __builtin_unwind_init(); setjmp(regs);
+    for (Block *b = vm->blocks; b; b = b->next) gc_scan(vm, b + 1, (char *)(b + 1) + b->used);
+    gc_scan(vm, vm, (char *)vm + sizeof(VM));
+    gc_scan(vm, &regs, (char *)&regs + sizeof regs);
+    { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(vm, lo, hi); }
+    size_t w = 0, freed = 0;
+    for (size_t i = 0; i < vm->hn; i++) {
+        if (r[i].mark) r[w++] = r[i];
+        else { freed += r[i].sz; if (vm->poison) memset(r[i].p, 0xDD, r[i].sz); free(r[i].p); }
+    }
+    vm->hn = w; vm->hbytes -= freed; vm->total -= freed; vm->hlive = vm->hbytes;
+    vm->hnext = vm->hbytes / 2 > ((size_t)16 << 20) ? vm->hbytes / 2 : ((size_t)16 << 20);
+    if (vm->limit / 4 < vm->hnext) vm->hnext = vm->limit / 4;
+    if (vm->gc_stress) vm->hnext = 0;
+}
+static void gc_free_all(VM *vm) {
+    HB *r = (HB *)vm->hreg; for (size_t i = 0; i < vm->hn; i++) free(r[i].p);
+    free(r); vm->hreg = NULL; vm->hn = vm->hcap = 0; vm->total -= vm->hbytes < vm->total ? vm->hbytes : vm->total; vm->hbytes = vm->hlive = 0;
+}
 static Big *big_alloc(VM *vm, int n) {
-    Big *b = (Big *)amalloc(vm, sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1));
-    b->n = n; b->sign = 1; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
+    size_t sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1);
+    if (vm->gc && n >= (vm->gc_stress ? 1 : BIG_HEAP_TH) && gc_ok(vm)) {
+        if (vm->gc_stress || vm->hbytes - vm->hlive >= vm->hnext || vm->total + sz > vm->limit) gc_collect(vm);
+        if (vm->total + sz > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
+        if (vm->hn == vm->hcap) { size_t nc = vm->hcap ? vm->hcap * 2 : 256; HB *nr = (HB *)realloc(vm->hreg, nc * sizeof(HB)); if (!nr) fail(vm, 0, "out of memory"); vm->hreg = nr; vm->hcap = nc; }
+        Big *b = (Big *)malloc(sz); if (!b) fail(vm, 0, "out of memory");
+        HB *r = (HB *)vm->hreg; r[vm->hn].p = (uint8_t *)b; r[vm->hn].sz = sz; r[vm->hn].mark = 0; vm->hn++;
+        vm->hbytes += sz; vm->total += sz;
+        b->n = n; b->sign = 1; b->hp = 1; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
+        return b;
+    }
+    Big *b = (Big *)amalloc(vm, sz);
+    b->n = n; b->sign = 1; b->hp = 0; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
     return b;
 }
 static void big_trim(Big *b) { while (b->n > 0 && b->d[b->n - 1] == 0) b->n--; if (b->n == 0) b->sign = 1; }
@@ -147,24 +211,22 @@ static Big *mag_mul_small(VM *vm, const Big *a, uint32_t k) {
     big_trim(r); return r;
 }
 /* деление модулей: q = |a| / |b|, r = |a| % |b| (b != 0) */
-static void mag_divmod(VM *vm, const Big *a, const Big *b, Big **q, Big **r) {
-    if (mag_cmp(a, b) < 0) { *q = big_alloc(vm, 0); Big *c = big_alloc(vm, a->n); memcpy(c->d, a->d, sizeof(uint32_t) * (size_t)a->n); big_trim(c); *r = c; return; }
-    int n = b->n;
+/* деление «в столбик» (алгоритм D Кнута, основание 1e9): q — na-nb+1 слов, r — nb слов; b[nb-1] != 0, na >= nb */
+static void kn_div(uint32_t *q, uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {
+    int n = nb;
     if (n == 1) {
-        Big *Q = big_alloc(vm, a->n); uint64_t rem = 0, bd = b->d[0];
-        for (int i = a->n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + a->d[i]; Q->d[i] = (uint32_t)(cur / bd); rem = cur % bd; }
-        big_trim(Q); Big *R = big_alloc(vm, 1); R->d[0] = (uint32_t)rem; big_trim(R); *q = Q; *r = R; return;
+        uint64_t rem = 0, bd = b[0];
+        for (int i = na - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + a[i]; q[i] = (uint32_t)(cur / bd); rem = cur % bd; }
+        r[0] = (uint32_t)rem; return;
     }
-    /* алгоритм D Кнута по основанию 1e9 */
-    int m = a->n - n;
-    uint32_t *u = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(a->n + 1 + n));
-    uint32_t *v = u + a->n + 1;
-    uint64_t d = BIG_BASE / ((uint64_t)b->d[n - 1] + 1), c = 0;
-    for (int i = 0; i < n; i++) { uint64_t t = (uint64_t)b->d[i] * d + c; c = t / BIG_BASE; v[i] = (uint32_t)(t - c * BIG_BASE); }
+    int m = na - n;
+    uint32_t *u = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(na + 1 + n));
+    uint32_t *v = u + na + 1;
+    uint64_t d = BIG_BASE / ((uint64_t)b[n - 1] + 1), c = 0;
+    for (int i = 0; i < n; i++) { uint64_t t = (uint64_t)b[i] * d + c; c = t / BIG_BASE; v[i] = (uint32_t)(t - c * BIG_BASE); }
     c = 0;
-    for (int i = 0; i < a->n; i++) { uint64_t t = (uint64_t)a->d[i] * d + c; c = t / BIG_BASE; u[i] = (uint32_t)(t - c * BIG_BASE); }
-    u[a->n] = (uint32_t)c;
-    Big *Q = big_alloc(vm, m + 1);
+    for (int i = 0; i < na; i++) { uint64_t t = (uint64_t)a[i] * d + c; c = t / BIG_BASE; u[i] = (uint32_t)(t - c * BIG_BASE); }
+    u[na] = (uint32_t)c;
     for (int j = m; j >= 0; j--) {
         uint64_t num = (uint64_t)u[j + n] * BIG_BASE + u[j + n - 1];
         uint64_t qh = num / v[n - 1], rh = num % v[n - 1];
@@ -184,11 +246,87 @@ static void mag_divmod(VM *vm, const Big *a, const Big *b, Big **q, Big **r) {
             for (int i = 0; i < n; i++) { uint32_t sm = u[i + j] + v[i] + cc; if (sm >= BIG_BASE) { sm -= BIG_BASE; cc = 1; } else cc = 0; u[i + j] = sm; }
             u[j + n] = (u[j + n] + cc) % BIG_BASE;
         }
-        Q->d[j] = (uint32_t)qh;
+        q[j] = (uint32_t)qh;
     }
-    Big *R = big_alloc(vm, n); uint64_t rem = 0;
-    for (int i = n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + u[i]; R->d[i] = (uint32_t)(cur / d); rem = cur % d; }
+    uint64_t rem = 0;
+    for (int i = n - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + u[i]; r[i] = (uint32_t)(cur / d); rem = cur % d; }
     free(u);
+}
+/* рекурсивное деление Бурникеля—Циглера: на больших числах опирается на умножение Карацубы */
+#define BZ_TH 48
+static int ucmp2(const uint32_t *a, int na, const uint32_t *b, int nb) {
+    while (na > 0 && !a[na - 1]) na--;
+    while (nb > 0 && !b[nb - 1]) nb--;
+    if (na != nb) return na < nb ? -1 : 1;
+    for (int i = na - 1; i >= 0; i--) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+}
+static void bz_2n1n(uint32_t *q, uint32_t *r, const uint32_t *a, const uint32_t *b, int n);
+/* a — 3h слов, b — 2h слов (старшее >= BASE/2), a < b*BASE^h; q — h слов, r — 2h слов */
+static void bz_3n2n(uint32_t *q, uint32_t *r, const uint32_t *a, const uint32_t *b, int h) {
+    const uint32_t *b0 = b, *b1 = b + h, *a0 = a, *a1 = a + h, *a2 = a + 2 * h;
+    uint32_t *r1 = (uint32_t *)calloc((size_t)(h + 2), sizeof(uint32_t));
+    uint32_t *R = (uint32_t *)calloc((size_t)(2 * h + 3), sizeof(uint32_t));
+    uint32_t *D = (uint32_t *)calloc((size_t)(2 * h + 2), sizeof(uint32_t));
+    if (ucmp2(a2, h, b1, h) < 0) bz_2n1n(q, r1, a1, b1, h);
+    else { for (int i = 0; i < h; i++) q[i] = BIG_BASE - 1; kvadd(r1, a1, h, b1, h); }   /* тогда a2 == b1, остаток a1 + b1 */
+    memcpy(R, a0, sizeof(uint32_t) * (size_t)h);
+    memcpy(R + h, r1, sizeof(uint32_t) * (size_t)(h + 1));
+    kmul_rec(D, q, h, b0, h);
+    while (ucmp2(R, 2 * h + 1, D, 2 * h + 1) < 0) {
+        vadd_inplace(R, 2 * h + 2, b, 2 * h);
+        for (int i = 0; i < h; i++) { if (q[i]) { q[i]--; break; } q[i] = BIG_BASE - 1; }
+    }
+    vsub_inplace(R, 2 * h + 1, D, 2 * h + 1);
+    memcpy(r, R, sizeof(uint32_t) * (size_t)(2 * h));
+    free(r1); free(R); free(D);
+}
+/* a — 2n слов, b — n слов (старшее >= BASE/2), a < b*BASE^n; q, r — n слов */
+static void bz_2n1n(uint32_t *q, uint32_t *r, const uint32_t *a, const uint32_t *b, int n) {
+    if ((n & 1) || n < BZ_TH) {
+        uint32_t *tq = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(n + 1));
+        kn_div(tq, r, a, 2 * n, b, n);
+        memcpy(q, tq, sizeof(uint32_t) * (size_t)n); free(tq); return;
+    }
+    int h = n / 2;
+    uint32_t *r1 = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
+    uint32_t *w = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(3 * h));
+    bz_3n2n(q + h, r1, a + h, b, h);
+    memcpy(w, a, sizeof(uint32_t) * (size_t)h); memcpy(w + h, r1, sizeof(uint32_t) * (size_t)n);
+    bz_3n2n(q, r, w, b, h);
+    free(r1); free(w);
+}
+/* q — na-nb+1 слов, r — nb слов */
+static void bz_divmod(uint32_t *q, uint32_t *r, const uint32_t *a, int na, const uint32_t *b, int nb) {
+    uint64_t d = BIG_BASE / ((uint64_t)b[nb - 1] + 1);
+    int m = nb, k = 0; while (m >= BZ_TH) { m = (m + 1) / 2; k++; }
+    int n = m << k, s = n - nb;
+    int t = (na + 1 + s + n - 1) / n + 1, L = t * n;
+    uint32_t *A = (uint32_t *)calloc((size_t)(L + 2 * n + 2), sizeof(uint32_t));
+    uint32_t *Bn = (uint32_t *)calloc((size_t)n, sizeof(uint32_t));
+    uint32_t *Q = (uint32_t *)calloc((size_t)L, sizeof(uint32_t));
+    uint32_t *win = A + L, *rc = (uint32_t *)calloc((size_t)n, sizeof(uint32_t));
+    uint64_t c = 0;
+    for (int i = 0; i < nb; i++) { uint64_t x = (uint64_t)b[i] * d + c; c = x / BIG_BASE; Bn[s + i] = (uint32_t)(x - c * BIG_BASE); }
+    c = 0;
+    for (int i = 0; i < na; i++) { uint64_t x = (uint64_t)a[i] * d + c; c = x / BIG_BASE; A[s + i] = (uint32_t)(x - c * BIG_BASE); }
+    A[s + na] = (uint32_t)c;
+    for (int i = t - 1; i >= 0; i--) {
+        memcpy(win, A + (size_t)i * n, sizeof(uint32_t) * (size_t)n);
+        memcpy(win + n, rc, sizeof(uint32_t) * (size_t)n);
+        bz_2n1n(Q + (size_t)i * n, rc, win, Bn, n);
+    }
+    memcpy(q, Q, sizeof(uint32_t) * (size_t)(na - nb + 1));
+    uint64_t rem = 0;
+    for (int i = nb - 1; i >= 0; i--) { uint64_t cur = rem * BIG_BASE + rc[s + i]; r[i] = (uint32_t)(cur / d); rem = cur % d; }
+    free(A); free(Bn); free(Q); free(rc);
+}
+static void mag_divmod(VM *vm, const Big *a, const Big *b, Big **q, Big **r) {
+    if (mag_cmp(a, b) < 0) { *q = big_alloc(vm, 0); Big *c = big_alloc(vm, a->n); memcpy(c->d, a->d, sizeof(uint32_t) * (size_t)a->n); big_trim(c); *r = c; return; }
+    int n = b->n, m = a->n - n;
+    Big *Q = big_alloc(vm, m + 1), *R = big_alloc(vm, n);
+    if (n >= 2 * BZ_TH && m >= BZ_TH) bz_divmod(Q->d, R->d, a->d, a->n, b->d, n);
+    else kn_div(Q->d, R->d, a->d, a->n, b->d, n);
     big_trim(Q); big_trim(R); *q = Q; *r = R;
 }
 

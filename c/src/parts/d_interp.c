@@ -1220,6 +1220,16 @@ static void mk_cycle(VM *vm, Value *keep) {
     mk_pop(vm); mk_push(vm);
     if (t) { void *nb = amalloc(vm, sz); memcpy(nb, t, sz); free(t); keep->u.big = (Big *)nb; }
 }
+/* то же для трёх значений (res, base, e в pow(a, b, mod)) */
+static void mk_cycle3(VM *vm, Value *k1, Value *k2, Value *k3) {
+    int d = vm->nmk - 1; Mark *m = &vm->mk[d];
+    Value *ks[3] = { k1, k2, k3 }; void *t[3] = { NULL, NULL, NULL }; size_t sz[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3; i++) if (is_ptr_val(*ks[i]) && ks[i]->t != T_BIG) m->esc = 1;
+    if (m->esc) return;
+    for (int i = 0; i < 3; i++) if (ks[i]->t == T_BIG && in_region(vm, d, ks[i]->u.big)) { sz[i] = sizeof(Big) + sizeof(uint32_t) * (size_t)(ks[i]->u.big->n + 1); t[i] = malloc(sz[i]); memcpy(t[i], ks[i]->u.big, sz[i]); }
+    mk_pop(vm); mk_push(vm);
+    for (int i = 0; i < 3; i++) if (t[i]) { void *nb = amalloc(vm, sz[i]); memcpy(nb, t[i], sz[i]); free(t[i]); ks[i]->u.big = (Big *)nb; }
+}
 static int only_task(VM *vm);   /* d2_sched.c */
 static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it);
 static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f);

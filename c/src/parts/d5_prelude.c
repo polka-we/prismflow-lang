@@ -23,7 +23,7 @@ static const char PRELUDE_SRC[] =
 "    is n < 2 -> n\n"
 "    else ->\n"
 "        nr x = div(x + div(n, x), 2)\n"
-"        nr.from(n).until(x -> x * x <= n).last()\n"
+"        nr.from(10 ** div(str(n).len() + 1, 2)).until(x -> x * x <= n).last()\n"
 "\n"
 "// ---- потоки ----\n"
 "until s p =\n"
