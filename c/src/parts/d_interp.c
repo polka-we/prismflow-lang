@@ -131,7 +131,7 @@ static Value memo_call(VM *vm, Clause *c, Fn *fn, Value *av, int np);
 static void vm_try_compile(VM *vm, Clause *c, Env *cenv);
 static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Value *out);
 static Value ev_assign_v(VM *vm, Node *n, Env *env, Value val);
-static Value vm_exec(VM *vm, struct VCode *code, Env *cenv, Value *args, int nargs);
+static Value vm_exec(VM *vm, struct VCode *code, Env *cenv, Value *args, int nargs, unsigned fz);
 static void err_not_callable(VM *vm, Node *callee, int line, Value f);
 static int par_run(VM *vm, Value f, Arr *items, int64_t base, int op, int line);
 static int par_default_threads(void);
@@ -684,7 +684,8 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
             if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, f->env);
             if (c->vmstate == 1 && VM_OK(c, par)) {
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                Value r = vm_exec(vm, c->code, f->env, args, nargs);
+                unsigned fz = 0; if (muts) for (int i = 0; i < nargs && i < 6; i++) if (muts[i] == 0 && is_container(args[i])) fz |= 1u << i;
+                Value r = vm_exec(vm, c->code, f->env, args, nargs, fz);
                 vm->depth--;
                 return r;
             }
@@ -1301,7 +1302,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 } else if (!iter_next(vm, it, &x)) break;
                 vm->inl = 0;
                 int mk = mk_push(vm);
-                vm_exec(vm, vc, fe, &x, 1);
+                vm_exec(vm, vc, fe, &x, 1, 0);
                 if (mk) mk_pop(vm);
             }
             vm->depth--;
@@ -1497,7 +1498,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
                 if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, fn->env);
                 if (c->vmstate == 1 && VM_OK(c, 0)) {
                     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                    Value r = vm_exec(vm, c->code, fn->env, av, np);
+                    Value r = vm_exec(vm, c->code, fn->env, av, np, 0);
                     vm->depth--;
                     return r;
                 }

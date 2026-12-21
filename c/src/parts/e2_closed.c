@@ -420,7 +420,7 @@ static Value memo_plain(VM *vm, Clause *c, Fn *fn, Value *av, int np) {
     if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, fn->env);
     if (c->vmstate == 1 && VM_OK(c, 0)) {
         if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-        Value r = vm_exec(vm, c->code, fn->env, av, np);
+        Value r = vm_exec(vm, c->code, fn->env, av, np, 0);
         vm->depth--; return r;
     }
     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }

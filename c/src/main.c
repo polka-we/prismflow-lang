@@ -22,7 +22,7 @@ static int g_trace = 0, g_trace_all = 0; static const char *g_trace_only = NULL;
 static int g_jit = -1;   /* --jit N / --no-jit; -1 — как решит PRISM_JIT (по умолчанию выключен) */
 #endif
 
-static void out_cb(const char *t, size_t n, void *u) { (void)u; fwrite(t, 1, n, stdout); }
+static void out_cb(const char *t, size_t n, void *u) { (void)u; fwrite(t, 1, n, stdout); if (n && t[n - 1] != '\n') fflush(stdout); }   /* неполная строка (write) сразу на экран */
 /* песочница: свой маленький буфер, чтобы сигнал (лимит времени/вывода) мог сбросить вывод и выйти */
 static char sb_buf[8192]; static size_t sb_n = 0, sb_total = 0;
 static void sb_flush(void) { size_t o = 0; while (o < sb_n) { ssize_t w = write(1, sb_buf + o, sb_n - o); if (w <= 0) break; o += (size_t)w; } sb_n = 0; }

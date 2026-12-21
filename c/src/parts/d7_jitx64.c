@@ -165,7 +165,7 @@ static int jit_native_compile(JKern *k) {
     XB *b = &g->b;
     /* --- пролог --- */
     if (k->fn) {
-        static const int argr[4] = { RSI, RDX, RCX, R8 };
+        static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
         xb_b(b, 0x55);                                 /* push rbp */
         X_MOVRR(b, RBP, RDI);                          /* rbp = ctx */
         X_STORE64(b, RBP, OFF_SAVSP, RSP);
@@ -382,8 +382,8 @@ static int jit_native_compile(JKern *k) {
                 x_movi(b, RAX, (int64_t)(uintptr_t)JIT_MATH[j->g]); xb_b(b, 0xFF); xb_b(b, 0xD0);   /* call rax */
                 g_x_set(g, j->d, 0); break;
             case JO_CALLS: {
-                static const int argr[4] = { RSI, RDX, RCX, R8 };
-                for (int q = 0; q < (int)j->imm && q < 4; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
+                static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
+                for (int q = 0; q < (int)j->imm && q < 5; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
                 xb_b(b, 0xE8); xb_32(b, (uint32_t)(g->bodypos - ((int)b->n + 4)));
                 X_STORE64(b, RSP, g_off(g, j->d), RAX); break; }
             case JO_RET: X_LOAD64(b, RAX, RSP, g_off(g, j->a)); g_jump(g, -1, L_DONE); break;
@@ -448,6 +448,7 @@ static int jit_native_compile(JKern *k) {
         }
     }
     if (getenv("PRISM_JITDEBUG") && ok) fprintf(stderr, "[jit] native x86-64: %zu bytes\n", b->n);
+    { const char *dd = getenv("PRISM_JITX64DUMP"); if (dd && ok) { static int dn; char fn[512]; snprintf(fn, sizeof fn, "%s/k%d.bin", dd, dn++); FILE *f = fopen(fn, "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } } }
     if (getenv("PRISM_JITDUMP") && ok) { FILE *f = fopen(getenv("PRISM_JITDUMP"), "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } }
     free(b->p); free(g);
     return ok;
@@ -455,7 +456,7 @@ static int jit_native_compile(JKern *k) {
 static int jit_native_run(JKern *k, JCtx *x) { return ((int (*)(JCtx *))(void *)k->mc)(x); }
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res) {
     x->err = 0;
-    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0);
+    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0);
     if (x->err) return 1;
     *res = r; return 0;
 }

@@ -335,7 +335,7 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 a_movi(b, 16, (int64_t)(uintptr_t)JIT_MATH[j->g]); a_(b, 0xD63F0200u);   /* blr x16 */
                 ag_fp_set(g, j->d, 0); break; }
             case JO_CALLS:
-                for (int q = 0; q < (int)j->imm && q < 4; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
+                for (int q = 0; q < (int)j->imm && q < 5; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
                 a_(b, 0x94000000u | (uint32_t)((g->bodypos - b->n) & 0x3FFFFFF));
                 A_STRX(0, 31, ag_off(g, j->d)); break;
             case JO_RET: A_LDRX(0, 31, ag_off(g, j->a)); AG_B(AL_DONE); break;
@@ -413,7 +413,7 @@ static int jit_native_compile(JKern *k) {
 static int jit_native_run(JKern *k, JCtx *x) { return ((int (*)(JCtx *))(void *)k->mc)(x); }
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res) {
     x->err = 0;
-    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0);
+    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0);
     if (x->err) return 1;
     *res = r; return 0;
 }
@@ -500,7 +500,7 @@ static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, c
     FILE *f = fopen(path, "wb"); if (!f || n <= 0) { if (f) fclose(f); free(w); return jit_fn_ir(k, x, a, res); }
     int32_t hdr[8] = { 0x41363432, n, k->nfv, (int)offsetof(JCtx, cell), (int)offsetof(JCtx, savsp), (int)offsetof(JCtx, err), (int)offsetof(JCtx, stklim), k->np };
     fwrite(hdr, 4, 8, f); fwrite(w, 4, (size_t)n, f);
-    int64_t av[4] = { a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0 }; fwrite(av, 8, 4, f);
+    int64_t av[5] = { a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0 }; fwrite(av, 8, 5, f);
     for (int i = 0; i < k->nfv; i++) { int64_t d[3] = { k->fv[i].ty, (int64_t)(uintptr_t)x->cell[i], 0 }; memcpy(&d[2], x->cell[i], k->fv[i].ty == JT_B ? 4 : 8); fwrite(d, 8, 3, f); }
     int r = jit_fn_ir(k, x, a, res);
     int64_t out[2] = { r, r ? 0 : *res }; fwrite(out, 8, 2, f);

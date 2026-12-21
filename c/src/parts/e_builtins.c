@@ -27,6 +27,13 @@ static Value nat_print(VM *vm, Value *a, int n) {
     out_write(vm, sb.b, (size_t)sb.n);
     return V_none();
 }
+/* write(...): значения подряд, без пробелов и без перевода строки */
+static Value nat_write(VM *vm, Value *a, int n) {
+    SB sb; sb_init(vm, &sb);
+    for (int i = 0; i < n; i++) { Str *s = to_str(vm, a[i], 1); sb_add(&sb, s->s, s->len); }
+    out_write(vm, sb.b, (size_t)sb.n);
+    return V_none();
+}
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
 static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
@@ -543,7 +550,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"write", nat_write}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},

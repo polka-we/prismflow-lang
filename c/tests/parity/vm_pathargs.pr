@@ -1,0 +1,11 @@
+push x =
+    x += 1
+    x
+g a = push(a)
+h a = g(a)
+xs := [1, 2]
+print(h(xs))
+cnt a n =
+    is n == 0 -> len(a)
+    else -> cnt(a, n - 1)
+print(cnt(xs, 5))

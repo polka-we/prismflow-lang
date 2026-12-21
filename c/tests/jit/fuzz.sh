@@ -16,6 +16,10 @@ for s in $(seq 1 ${3:-60}); do   # рекурсивные функции цел�
   python3 "$D/genrec.py" $s > "$T.pr"; o0=$(PRISM_JIT=0 timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')
   for m in 1 2; do [ "$o0" == "$(PRISM_JIT=$m timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')" ] || { bad=$((bad+1)); cp "$T.pr" "bad_rec${s}_jit$m.pr"; echo "MISMATCH rec seed $s mode $m"; }; done
 done
+for s in $(seq 1 ${7:-150}); do   # рекурсия с 1..5 параметрами, хвостовые и нехвостовые вызовы
+  python3 "$D/genrec2.py" $s > "$T.pr"; o0=$(PRISM_JIT=0 PRISM_CLOSED=0 timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')
+  for m in 1 2; do [ "$o0" == "$(PRISM_JIT=$m PRISM_CLOSED=0 timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')" ] || { bad=$((bad+1)); cp "$T.pr" "bad_rec2_${s}_jit$m.pr"; echo "MISMATCH rec2 seed $s mode $m"; }; done
+done
 for s in $(seq 1 ${4:-150}); do   # конвейеры
   python3 "$D/genpipe.py" $s > "$T.pr"; o0=$(PRISM_JIT=0 timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')
   for m in 1 2; do [ "$o0" == "$(PRISM_JIT=$m timeout 20 $P "$T.pr" 2>&1 | grep -v '^ *| *\^$')" ] || { bad=$((bad+1)); cp "$T.pr" "bad_pipe${s}_jit$m.pr"; echo "MISMATCH pipe seed $s mode $m"; }; done

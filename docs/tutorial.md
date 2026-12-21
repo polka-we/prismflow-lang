@@ -819,7 +819,7 @@ The handler receives an error with the fields `.message`, `.kind` (`"RuntimeErro
 
 ## Input, output and modules
 
-`print(a, b, ...)` prints the values separated by spaces and ends the line. Input goes through the `request` object. `request.line()` reads one line, and `request.lines()` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
+`print(a, b, ...)` prints the values separated by spaces and ends the line. `write(a, b, ...)` prints them back to back without a line break and shows the partial line at once, so `write("\r" + i)` redraws one console line (a progress counter; end it with a plain `print()`). In the browser playground output is line-based: `write` text is added to the next `print` line. Input goes through the `request` object. `request.line()` reads one line, and `request.lines()` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
 
 ```
 print("What is your name?")

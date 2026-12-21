@@ -545,12 +545,20 @@ static int dec_cmp_values(Value a, Value b);
 static double big_to_double(Value v);
 static const char *nat_name(int id);
 static int big_eq(Value a, Value b);
+/* int64 -> десятичная строка без snprintf (он заметно дороже самого разбора); возвращает длину */
+static inline int itoa64(int64_t x, char *out) {
+    char t[24]; int n = 0; uint64_t u = x < 0 ? 0 - (uint64_t)x : (uint64_t)x;
+    do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u);
+    int w = 0; if (x < 0) out[w++] = '-';
+    while (n) out[w++] = t[--n];
+    out[w] = 0; return w;
+}
 static void repr_to(SB *sb, Value v, int top) {
     char buf[64];
     switch (v.t) {
         case T_NONE: sb_cs(sb, "none"); break;
         case T_BOOL: sb_cs(sb, v.u.b ? "true" : "false"); break;
-        case T_INT: snprintf(buf, sizeof buf, "%lld", (long long)v.u.i); sb_cs(sb, buf); break;
+        case T_INT: itoa64(v.u.i, buf); sb_cs(sb, buf); break;
         case T_FLT: fmt_float(v.u.f, buf, sizeof buf); sb_cs(sb, buf); break;
         case T_STR:
             if (top) { sb_add(sb, v.u.s->s, v.u.s->len); break; }
@@ -600,6 +608,7 @@ static void repr_to(SB *sb, Value v, int top) {
 }
 static Str *to_str(VM *vm, Value v, int top) {
     if (v.t == T_STR && top) return v.u.s;
+    if (v.t == T_INT) { char b[24]; int n = itoa64(v.u.i, b); return mkstr(vm, b, n); }
     SB sb; sb_init(vm, &sb);
     repr_to(&sb, v, top);
     return sb_str(&sb);
@@ -3938,7 +3947,7 @@ static Value memo_call(VM *vm, Clause *c, Fn *fn, Value *av, int np);
 static void vm_try_compile(VM *vm, Clause *c, Env *cenv);
 static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Value *out);
 static Value ev_assign_v(VM *vm, Node *n, Env *env, Value val);
-static Value vm_exec(VM *vm, struct VCode *code, Env *cenv, Value *args, int nargs);
+static Value vm_exec(VM *vm, struct VCode *code, Env *cenv, Value *args, int nargs, unsigned fz);
 static void err_not_callable(VM *vm, Node *callee, int line, Value f);
 static int par_run(VM *vm, Value f, Arr *items, int64_t base, int op, int line);
 static int par_default_threads(void);
@@ -4491,7 +4500,8 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
             if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, f->env);
             if (c->vmstate == 1 && VM_OK(c, par)) {
                 if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                Value r = vm_exec(vm, c->code, f->env, args, nargs);
+                unsigned fz = 0; if (muts) for (int i = 0; i < nargs && i < 6; i++) if (muts[i] == 0 && is_container(args[i])) fz |= 1u << i;
+                Value r = vm_exec(vm, c->code, f->env, args, nargs, fz);
                 vm->depth--;
                 return r;
             }
@@ -5108,7 +5118,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 } else if (!iter_next(vm, it, &x)) break;
                 vm->inl = 0;
                 int mk = mk_push(vm);
-                vm_exec(vm, vc, fe, &x, 1);
+                vm_exec(vm, vc, fe, &x, 1, 0);
                 if (mk) mk_pop(vm);
             }
             vm->depth--;
@@ -5304,7 +5314,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
                 if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, fn->env);
                 if (c->vmstate == 1 && VM_OK(c, 0)) {
                     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                    Value r = vm_exec(vm, c->code, fn->env, av, np);
+                    Value r = vm_exec(vm, c->code, fn->env, av, np, 0);
                     vm->depth--;
                     return r;
                 }
@@ -5734,6 +5744,7 @@ typedef char jit_check_value_is_16_bytes[sizeof(Value) == 16 ? 1 : -1];   /* JO_
 
 typedef struct JI { uint8_t op, cc, ib, g; int d, a, b; int64_t imm; } JI;   /* g: для I2F — проверять |x| < 2^53 */
 typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec; } JFV;   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
+typedef struct JBC { Env *e; unsigned gen, ep; Var *v; int cr, ok; } JBC;
 typedef struct JKern {
     JI *code; int n, nslots, nlbl, *lblpos;
     JFV fv[JIT_MAXFV]; int nfv;
@@ -5745,8 +5756,9 @@ typedef struct JKern {
     int nest, logcap;   /* nest: в ядре есть вложенные циклы — журнал отката ограничен JIT_LOGCAP записями (переполнение — откат итерации) */
     int term;   /* терминал конвейера (JP_*), 0 — обычный цикл */
     int hascall;   /* есть вызовы libm: слоты только в сохраняемых регистрах/на стеке */
-    int fn, np, rty, selfcalls; uint8_t pty[8];   /* fn: ядро — целая рекурсивная функция (параметры — слоты 0..np-1, результат типа rty) */
+    int fn, np, rty, selfcalls, ncalls; uint8_t pty[8];   /* fn: ядро — целая рекурсивная функция (параметры — слоты 0..np-1, результат типа rty) */
     uint8_t sty[JIT_MAXSL];
+    JBC bc[JIT_MAXG + 8 + JIT_MAXFV];   /* кэш поиска имён при привязке: то же окружение и та же эпоха имени — тот же результат */
     unsigned char *mc; size_t mclen; int mcstate;   /* машинный код (режим 2): mcstate 0 — не пробовали, 1 — есть, 2 — не вышло */
 } JKern;
 typedef struct JCtx {
@@ -6638,6 +6650,7 @@ static void jc_term(JC *c, int term, int v) {
     int r = jc_bin(c, OP_ADD, cs, 0, 1, 1); if (!c->ok) return; jc_emit(c, JO_MOV, cs, r, 0, 0, 0, 0, 0);
 }
 
+#define JIT_MAXARGS 5   /* параметров у рекурсивной функции: ctx + 5 аргументов в регистрах (rsi, rdx, rcx, r8, r9 / x1..x5) */
 static int jit_debug = -1;
 /* Строки a[i] с индексом, не меняющимся во внутреннем цикле, берутся один раз перед циклом (JO_ROW — несколько обращений к памяти и два сохранения в ctx) */
 static int jit_op_writes(const JI *j) {
@@ -6823,6 +6836,54 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     return k;
 }
 
+/* Хвостовой самовызов: после CALLS результат только копируется (MOV) и уходит по JMP/метке в RET — тогда вызов заменяется
+   присваиванием параметров и прыжком на начало: ни кадра, ни проверки стека, глубина рекурсии не растёт.
+   Аргументы уже лежат в свежих слотах base..base+np-1, поэтому копирование в параметры (слоты 0..np-1) безопасно. */
+static int jit_tail_ok(const JKern *k, int i, int retlbl) {
+    int alias[16], na = 0; alias[na++] = k->code[i].d;
+    int pc = i + 1;
+    for (int steps = 0; steps < 64 && pc < k->n; steps++) {
+        const JI *j = &k->code[pc];
+        switch (j->op) {
+            case JO_NOP: case JO_LBL: pc++; break;
+            case JO_MOV: {
+                int in = 0; for (int q = 0; q < na; q++) if (alias[q] == j->a) in = 1;
+                if (in) { if (na >= 16) return 0; alias[na++] = j->d; }
+                pc++; break; }
+            case JO_JMP: {
+                int l = (int)j->imm, to = -1;
+                for (int q = 0; q < k->n; q++) if (k->code[q].op == JO_LBL && k->code[q].d == l) { to = q; break; }
+                if (to < 0) return 0;
+                pc = to + 1; break; }
+            case JO_RET: for (int q = 0; q < na; q++) if (alias[q] == j->a) return 1; return 0;
+            default: return 0;
+        }
+    }
+    (void)retlbl; return 0;
+}
+static void jit_tailcalls(JC *c, JKern *k, int retlbl, int lentry) {
+    int ntail = 0; char *tl = (char *)calloc((size_t)k->n + 1, 1); if (!tl) return;
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_CALLS && jit_tail_ok(k, i, retlbl)) { tl[i] = 1; ntail++; }
+    if (!ntail) { free(tl); return; }
+    int extra = 1; for (int i = 0; i < k->n; i++) if (tl[i]) extra += (int)k->code[i].imm + 2;   /* np MOV + ADDI + JMP вместо CALLS, плюс CI перед меткой */
+    if (k->n + extra > JIT_MAXCODE) { free(tl); return; }
+    /* Предел глубины: интерпретатор оборвал бы такую цепочку RecursionError на maxdepth; ядро делает тот же счёт на свой лад —
+       счётчик кадра растёт на каждом прыжке от INT64_MAX - cap, переполнение ADDI даёт отказ, и вызов целиком повторяет интерпретатор. */
+    int tcs = jc_slot(c, JT_I); if (!c->ok) { free(tl); return; }
+    int cap = c->vm->maxdepth > 4 ? c->vm->maxdepth - 2 : 2;
+    JI *nc = (JI *)malloc(sizeof(JI) * (size_t)(k->n + extra + 1)); if (!nc) { free(tl); return; }
+    int w = 0;
+    for (int i = 0; i < k->n; i++) {
+        if (k->code[i].op == JO_LBL && k->code[i].d == lentry) { JI ci; memset(&ci, 0, sizeof ci); ci.op = JO_CI; ci.d = tcs; ci.imm = INT64_MAX - cap; nc[w++] = ci; }
+        if (!tl[i]) { nc[w++] = k->code[i]; continue; }
+        const JI *cj = &k->code[i]; int np = (int)cj->imm;
+        JI sb; memset(&sb, 0, sizeof sb); sb.op = JO_ADDI; sb.d = tcs; sb.a = tcs; sb.ib = 1; sb.imm = 1; nc[w++] = sb;
+        for (int q = 0; q < np; q++) { JI m; memset(&m, 0, sizeof m); m.op = JO_MOV; m.d = q; m.a = cj->a + q; nc[w++] = m; }
+        JI jm; memset(&jm, 0, sizeof jm); jm.op = JO_JMP; jm.imm = lentry; nc[w++] = jm;
+    }
+    memcpy(k->code, nc, sizeof(JI) * (size_t)w); k->n = w; free(nc); free(tl);
+}
+
 /* целая рекурсивная чистая функция: числа/булевы на входе и на выходе, без записи во внешнее состояние.
    Любой отказ (переполнение, слишком глубокая рекурсия, деление на 0…) — весь вызов заново выполняет интерпретатор: побочных эффектов нет. */
 static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int rty) {
@@ -6838,10 +6899,13 @@ static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int r
     c.nsc = cl->np;
     jc_guard(&c, f->name, cl, -1);
     c.retslot = jc_slot(&c, rty); c.retlbl = jc_label(&c); c.lend = jc_label(&c); c.lstop = jc_label(&c);
+    int lentry = jc_label(&c); jc_lbl(&c, lentry);   /* сюда прыгает хвостовой самовызов */
     int val = -1;
     if (c.ok) { if (cl->isBlock) val = jc_blockval(&c, cl->body, cl->nbody); else if (cl->expr) val = jc_val(&c, cl->expr); else jc_fail(&c, "empty function"); }
     if (c.ok && val >= 0) jc_mov_ret(&c, val);
     if (c.ok) { jc_lbl(&c, c.retlbl); jc_emit(&c, JO_RET, 0, c.retslot, 0, 0, 0, 0, 0); }
+    if (c.ok) jit_tailcalls(&c, k, c.retlbl, lentry);
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_CALLS) k->ncalls++;
     if (c.ok && !c.selfcalls) jc_fail(&c, "function is not recursive");
     if (c.ok && k->nstore) jc_fail(&c, "function writes to an array");
     for (int i = 0; c.ok && i < k->n; i++) { int o = k->code[i].op; if (o == JO_ROW || o == JO_ELV || o == JO_STEL || o == JO_STC || o == JO_XS || o == JO_RNGF) jc_fail(&c, "function has side effects or row access"); }
@@ -6863,7 +6927,7 @@ static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int r
         k->lblpos = (int *)malloc(sizeof(int) * (size_t)(k->nlbl + 1));
         for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_LBL) k->lblpos[k->code[i].d] = i;
     }
-    if (jit_debug && (c.ok || rty == JT_B)) fprintf(stderr, "[jit] function %s: %s%s (%d ops, %d slots)\n", f->name ? f->name->s : "?", c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, k->n, k->nslots);
+    if (jit_debug) fprintf(stderr, "[jit] function %s: %s%s (%d ops, %d slots)\n", f->name ? f->name->s : "?", c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, k->n, k->nslots);
     if (!c.ok) { free(k->code); free(k); return NULL; }
     return k;
 }
@@ -6877,6 +6941,14 @@ static int jit_logsetup(JKern *k, JCtx *x) {
     x->logbase = jlog_buf; x->logend = jlog_buf ? jlog_buf + need : NULL;
     return 1;
 }
+static Var *jb_find(JKern *k, int ci, VM *vm, Env *e, Str *name, int *cr) {
+    if (vm->own != 0 || g_par_active) return env_find_o(e, name, cr, vm->own);
+    JBC *b = &k->bc[ci];
+    if (b->ok && b->e == e && b->gen == e->gen && b->ep == name->ep) { *cr = b->cr; return b->v; }
+    Var *v = env_find_o(e, name, cr, vm->own);
+    b->e = e; b->gen = e->gen; b->ep = name->ep; b->v = v; b->cr = v ? *cr : 0; b->ok = 1;
+    return v;
+}
 static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
     if (vm->prec != 0) return 0;
     Env *envs[JIT_MAXG + 1]; envs[0] = fenv;
@@ -6888,7 +6960,7 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
             envs[g + 1] = f->env; continue;
         }
         if (!le) return 0;
-        int cr = 0; Var *v = env_find_o(le, k->gname[g], &cr, vm->own);
+        int cr = 0; Var *v = jb_find(k, g, vm, le, k->gname[g], &cr);
         if (!v) return 0;
         if (k->gnat[g] >= 0) { if (v->v.t != T_NAT || v->v.u.nat != k->gnat[g]) return 0; }
         else {
@@ -6898,13 +6970,13 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
             envs[g + 1] = f->env;
         }
     }
-    for (int i = 0; i < k->nabs; i++) { int cr = 0; Env *e = envs[k->absrc[i]]; if (!e || env_find_o(e, k->absent[i], &cr, vm->own)) return 0; }
+    for (int i = 0; i < k->nabs; i++) { int cr = 0; Env *e = envs[k->absrc[i]]; if (!e || jb_find(k, JIT_MAXG + i, vm, e, k->absent[i], &cr)) return 0; }
     Var *seen[JIT_MAXFV];
     for (int i = 0; i < k->nfv; i++) {
         JFV *f = &k->fv[i]; int cr = 0;
         if (!f->name) { seen[i] = NULL; x->cell[i] = f->spec ? &x->out[f->spec - 1] : (int64_t *)&vm->rng; continue; }
         Env *e = envs[f->src]; if (!e) return 0;
-        Var *v = env_find_o(e, f->name, &cr, vm->own);
+        Var *v = jb_find(k, JIT_MAXG + 8 + i, vm, e, f->name, &cr);
         seen[i] = v;
         if (!v) return 0;
         if (f->wr && (!v->mut || v->frozen || (cr & 1) || (v >= vm->globals->vars && v < vm->globals->vars + vm->globals->n))) return 0;
@@ -7125,8 +7197,8 @@ static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it) {
 /* вызов рекурсивной функции из интерпретатора: 1 — результат в *out; 0 — не подошло, считает интерпретатор */
 static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Value *out) {
     if (c->fstate == 2 || vm->wid != 0 || !jit_mode(vm) || nargs != c->np) return 0;
-    if (c->async || c->np < 1 || c->np > 4 || !f->name || f->target) { c->fstate = 2; return 0; }
-    int ty[4];
+    if (c->async || c->np < 1 || c->np > JIT_MAXARGS || !f->name || f->target) { c->fstate = 2; return 0; }
+    int ty[JIT_MAXARGS];
     for (int i = 0; i < nargs; i++) { ty[i] = vt_ty(args[i].t); if (!ty[i]) return 0; }
     JKern *k = (JKern *)c->fk;
     if (!k) {
@@ -7134,10 +7206,12 @@ static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Va
         if (!k) { c->fstate = 2; return 0; }
         c->fk = k; c->fstate = 1;
     }
+    /* IR-исполнитель настоящей (нехвостовой) рекурсии вдвое медленнее интерпретатора (fib: 650 против 330 мс): такие функции — только машинным кодом */
+    if (k->ncalls && (jit_mode(vm) < 2 || k->mcstate == 2)) { c->fstate = 2; return 0; }
     for (int i = 0; i < nargs; i++) if (k->pty[i] != ty[i]) return 0;
     JCtx x; memset(&x, 0, sizeof x);
     if (!jit_bind(vm, k, f->env, &x, NULL)) { if (++c->fdeopt > 8) c->fstate = 2; return 0; }
-    int64_t a[4], res = 0;
+    int64_t a[JIT_MAXARGS], res = 0;
     for (int i = 0; i < nargs; i++) a[i] = ty[i] == JT_F ? jb(args[i].u.f) : ty[i] == JT_B ? (int64_t)args[i].u.b : args[i].u.i;
     static int64_t budget = -1;
     if (budget < 0) { const char *e = getenv("PRISM_JITSTACK"); budget = (e ? atoi(e) : 256) * 1024LL; }   /* КБ стека на одну рекурсию */
@@ -7147,6 +7221,7 @@ static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Va
     if (a64dir) r = jit_a64_check_fn(k, &x, a, &res, a64dir);
     else if (jit_mode(vm) >= 2 && k->mcstate != 2) {
         if (!k->mcstate) k->mcstate = jit_native_compile(k) ? 1 : 2;
+        if (k->mcstate != 1 && k->ncalls) { c->fstate = 2; return 0; }   /* нет машинного кода для этой платформы — считает интерпретатор */
         r = k->mcstate == 1 ? jit_native_run_fn(k, &x, a, &res) : jit_fn_ir(k, &x, a, &res);
     } else r = jit_fn_ir(k, &x, a, &res);
     if (r) { if (++c->fdeopt > 8) c->fstate = 2; return 0; }
@@ -7414,7 +7489,7 @@ static int jit_native_compile(JKern *k) {
     XB *b = &g->b;
     /* --- пролог --- */
     if (k->fn) {
-        static const int argr[4] = { RSI, RDX, RCX, R8 };
+        static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
         xb_b(b, 0x55);                                 /* push rbp */
         X_MOVRR(b, RBP, RDI);                          /* rbp = ctx */
         X_STORE64(b, RBP, OFF_SAVSP, RSP);
@@ -7631,8 +7706,8 @@ static int jit_native_compile(JKern *k) {
                 x_movi(b, RAX, (int64_t)(uintptr_t)JIT_MATH[j->g]); xb_b(b, 0xFF); xb_b(b, 0xD0);   /* call rax */
                 g_x_set(g, j->d, 0); break;
             case JO_CALLS: {
-                static const int argr[4] = { RSI, RDX, RCX, R8 };
-                for (int q = 0; q < (int)j->imm && q < 4; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
+                static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
+                for (int q = 0; q < (int)j->imm && q < 5; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
                 xb_b(b, 0xE8); xb_32(b, (uint32_t)(g->bodypos - ((int)b->n + 4)));
                 X_STORE64(b, RSP, g_off(g, j->d), RAX); break; }
             case JO_RET: X_LOAD64(b, RAX, RSP, g_off(g, j->a)); g_jump(g, -1, L_DONE); break;
@@ -7697,6 +7772,7 @@ static int jit_native_compile(JKern *k) {
         }
     }
     if (getenv("PRISM_JITDEBUG") && ok) fprintf(stderr, "[jit] native x86-64: %zu bytes\n", b->n);
+    { const char *dd = getenv("PRISM_JITX64DUMP"); if (dd && ok) { static int dn; char fn[512]; snprintf(fn, sizeof fn, "%s/k%d.bin", dd, dn++); FILE *f = fopen(fn, "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } } }
     if (getenv("PRISM_JITDUMP") && ok) { FILE *f = fopen(getenv("PRISM_JITDUMP"), "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } }
     free(b->p); free(g);
     return ok;
@@ -7704,7 +7780,7 @@ static int jit_native_compile(JKern *k) {
 static int jit_native_run(JKern *k, JCtx *x) { return ((int (*)(JCtx *))(void *)k->mc)(x); }
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res) {
     x->err = 0;
-    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0);
+    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0);
     if (x->err) return 1;
     *res = r; return 0;
 }
@@ -8047,7 +8123,7 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 a_movi(b, 16, (int64_t)(uintptr_t)JIT_MATH[j->g]); a_(b, 0xD63F0200u);   /* blr x16 */
                 ag_fp_set(g, j->d, 0); break; }
             case JO_CALLS:
-                for (int q = 0; q < (int)j->imm && q < 4; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
+                for (int q = 0; q < (int)j->imm && q < 5; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
                 a_(b, 0x94000000u | (uint32_t)((g->bodypos - b->n) & 0x3FFFFFF));
                 A_STRX(0, 31, ag_off(g, j->d)); break;
             case JO_RET: A_LDRX(0, 31, ag_off(g, j->a)); AG_B(AL_DONE); break;
@@ -8125,7 +8201,7 @@ static int jit_native_compile(JKern *k) {
 static int jit_native_run(JKern *k, JCtx *x) { return ((int (*)(JCtx *))(void *)k->mc)(x); }
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res) {
     x->err = 0;
-    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0);
+    int64_t r = ((int64_t (*)(JCtx *, int64_t, int64_t, int64_t, int64_t, int64_t))(void *)k->mc)(x, a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0);
     if (x->err) return 1;
     *res = r; return 0;
 }
@@ -8212,7 +8288,7 @@ static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, c
     FILE *f = fopen(path, "wb"); if (!f || n <= 0) { if (f) fclose(f); free(w); return jit_fn_ir(k, x, a, res); }
     int32_t hdr[8] = { 0x41363432, n, k->nfv, (int)offsetof(JCtx, cell), (int)offsetof(JCtx, savsp), (int)offsetof(JCtx, err), (int)offsetof(JCtx, stklim), k->np };
     fwrite(hdr, 4, 8, f); fwrite(w, 4, (size_t)n, f);
-    int64_t av[4] = { a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0 }; fwrite(av, 8, 4, f);
+    int64_t av[5] = { a[0], k->np > 1 ? a[1] : 0, k->np > 2 ? a[2] : 0, k->np > 3 ? a[3] : 0, k->np > 4 ? a[4] : 0 }; fwrite(av, 8, 5, f);
     for (int i = 0; i < k->nfv; i++) { int64_t d[3] = { k->fv[i].ty, (int64_t)(uintptr_t)x->cell[i], 0 }; memcpy(&d[2], x->cell[i], k->fv[i].ty == JT_B ? 4 : 8); fwrite(d, 8, 3, f); }
     int r = jit_fn_ir(k, x, a, res);
     int64_t out[2] = { r, r ? 0 : *res }; fwrite(out, 8, 2, f);
@@ -8223,7 +8299,7 @@ static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, c
 /* ---------------------------------------------------------------- регистровая ВМ (ярус 1)
    Тело простой функции (без присваиваний, лямбд, блоков в ветках и т.п.) компилируется в байткод и выполняется без
    окружения: параметры лежат в регистрах. Что не подходит — остаётся в дереве (vmstate = 2) и работает как раньше. */
-typedef struct { uint8_t op, a, b, c; int32_t imm, nd; } VIns;
+typedef struct { uint8_t op, a, b, c; int32_t imm, nd, kx; } VIns;
 typedef struct VCode { VIns *ins; int n; Value *k; Node **nodes; int np, nregs; } VCode;
 
 enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN, VO_GEN, VO_LINE, VO_CHKC, VO_ASGO, VO_FLT,
@@ -8231,11 +8307,11 @@ enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN
        VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI };
 #define VM_MAXREG 32
 
-typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; } VComp;
+typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; uint32_t pathused, passigned; } VComp;
 
 static int vc_emit(VComp *C, int op, int a, int b, int c, int imm, int nd) {
     if (C->n == C->cap) { C->cap = C->cap ? C->cap * 2 : 32; C->ins = (VIns *)realloc(C->ins, sizeof(VIns) * (size_t)C->cap); }
-    VIns *x = &C->ins[C->n]; x->op = (uint8_t)op; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->imm = imm; x->nd = nd;
+    VIns *x = &C->ins[C->n]; x->op = (uint8_t)op; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->imm = imm; x->nd = nd; x->kx = -1;
     return C->n++;
 }
 static int vc_k(VComp *C, Value v) {
@@ -8329,14 +8405,25 @@ static void vc_expr(VComp *C, Node *n, int dst) {
         case N_CALL: {
             Node *f = n->a;
             if (f->type != N_IDENT || vc_param(C, f) >= 0 || n->n > 6) { C->ok = 0; return; }
+            uint64_t enc = 0;
             for (int i = 0; i < n->n; i++) {
                 Node *x = n->list[i];
-                if (x->type == N_SPREAD || root_ident(x)) { C->ok = 0; return; }   /* аргументы-пути требуют знать изменяемость: оставляем дереву */
+                if (x->type == N_SPREAD) { C->ok = 0; return; }
+                Node *r = root_ident(x);
+                if (!r) continue;
+                int ni = vc_nameidx(C, r->name), kind;
+                if (ni < 0) kind = 4;                                  /* внешняя: изменяемость узнаём при вызове */
+                else if (C->nr[ni] < C->np) {                          /* параметр: признак «заморожен» берём из маски входа */
+                    if (C->passigned & (1u << C->nr[ni])) { C->ok = 0; return; }
+                    C->pathused |= 1u << C->nr[ni]; kind = 1;
+                } else kind = C->nmut[ni] ? 3 : 2;
+                enc |= (uint64_t)((kind << 5) | (ni < 0 ? 0 : C->nr[ni])) << (8 * i);
             }
             int save = C->next, base = C->next;
             for (int i = 0; i < n->n; i++) vc_tmp(C);
             for (int i = 0; i < n->n; i++) vc_expr(C, n->list[i], base + i);
-            vc_emit(C, VO_CALL, dst, base, n->n, n->line, vc_node(C, n));
+            int ci = vc_emit(C, VO_CALL, dst, base, n->n, n->line, vc_node(C, n));
+            if (enc) C->ins[ci].kx = vc_k(C, V_int((int64_t)enc));
             C->next = save;
             return;
         }
@@ -8356,6 +8443,8 @@ static void vc_assign(VComp *C, Node *n, int want) {   /* want — регист�
         if (want >= 0 && want != L) vc_emit(C, VO_MOV, want, L, 0, 0, 0);
     } else if (op == 1 && p >= 0) {                  /* x := e для параметра */
         if (!C->nmut[ni]) { C->ok = 0; return; }
+        if (C->pathused & (1u << p)) { C->ok = 0; return; }
+        C->passigned |= 1u << p;
         vc_expr(C, n->b, p);
         if (want >= 0 && want != p) vc_emit(C, VO_MOV, want, p, 0, 0, 0);
     } else if (p >= 0) { C->ok = 0; return; }        /* составное присваивание параметру: проверки содержимого оставляем дереву */
@@ -8414,7 +8503,7 @@ static void vm_try_compile(VM *vm, Clause *c, Env *cenv) {
     __atomic_store_n(&c->vmstate, 1, __ATOMIC_RELEASE);
 }
 
-static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs) {
+static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs, unsigned fz) {
     Value R[VM_MAXREG];
     int np = code->np;
     for (int i = 0; i < np; i++) R[i] = i < nargs ? args[i] : V_none();
@@ -8481,8 +8570,19 @@ L_CALL: {
         Var *b = env_find_c(cenv, callee);
         Value f = b ? b->v : ev_slow(vm, callee, cenv);
         int na = ip->c, line = ip->imm;
-        Value r;
+        Value r; int mbuf[6], *muts = NULL;
         vm->curline = line; vm->curcol = code->nodes[ip->nd]->col;
+        if (ip->kx >= 0) {
+            uint64_t enc = (uint64_t)code->k[ip->kx].u.i; Node *cn = code->nodes[ip->nd];
+            for (int i = 0; i < na; i++) {
+                unsigned e = (unsigned)((enc >> (8 * i)) & 255);
+                if (!e || !is_container(R[ip->b + i])) continue;
+                int m;
+                switch (e >> 5) { case 1: m = !((fz >> (e & 31)) & 1); break; case 2: m = 0; break; case 3: m = 1; break; default: m = is_mut_path(vm, cn->list[i], cenv); }
+                if (!m) { if (!muts) { for (int j = 0; j < na; j++) mbuf[j] = 1; muts = mbuf; } mbuf[i] = 0; }
+            }
+        }
+        if (muts) { r = call_fn(vm, f, &R[ip->b], na, 0, line, muts); goto have_result; }
         if (f.t == T_FN) {
             Fn *fn = f.u.fn; Clause *cl = &fn->cl[0];
             if ((!fn->multi || (fn->onlysyn && na == cl->np)) && !fn->target && !cl->async) {
@@ -8494,7 +8594,7 @@ L_CALL: {
                     if (cl->vmstate == 1 && VM_OK(cl, 0)) {
                         vm->inl = 0;
                         if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                        r = vm_exec(vm, cl->code, fn->env, &R[ip->b], na);
+                        r = vm_exec(vm, cl->code, fn->env, &R[ip->b], na, 0);
                         vm->depth--;
                         goto have_result;
                     }
@@ -10093,6 +10193,13 @@ static Value nat_print(VM *vm, Value *a, int n) {
     out_write(vm, sb.b, (size_t)sb.n);
     return V_none();
 }
+/* write(...): значения подряд, без пробелов и без перевода строки */
+static Value nat_write(VM *vm, Value *a, int n) {
+    SB sb; sb_init(vm, &sb);
+    for (int i = 0; i < n; i++) { Str *s = to_str(vm, a[i], 1); sb_add(&sb, s->s, s->len); }
+    out_write(vm, sb.b, (size_t)sb.n);
+    return V_none();
+}
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
 static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
@@ -10609,7 +10716,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"write", nat_write}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
@@ -13422,7 +13529,7 @@ static Value memo_plain(VM *vm, Clause *c, Fn *fn, Value *av, int np) {
     if (!c->vmstate && vm->wid == 0) vm_try_compile(vm, c, fn->env);
     if (c->vmstate == 1 && VM_OK(c, 0)) {
         if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-        Value r = vm_exec(vm, c->code, fn->env, av, np);
+        Value r = vm_exec(vm, c->code, fn->env, av, np, 0);
         vm->depth--; return r;
     }
     if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }

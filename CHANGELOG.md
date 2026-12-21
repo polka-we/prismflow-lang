@@ -1,11 +1,26 @@
 # Changelog
 
+## 0.19.6 — 2026-12-21
+Speed (C engine, interpreter without JIT):
+- The register bytecode now also compiles functions that pass **variables as call arguments** (`clen(cnext(n), k + 1)`, `mit(x, y, cx, cy, k + 1)`, `div(n, 2)`); before, any such function fell back to the slow tree walk. The "constant argument" rules are kept exactly (a frozen parameter passed on stays frozen; checked against `PRISM_NOVM=1`). Measured with `PRISM_JIT=0 PRISM_CLOSED=0`: collatz 2345 → 1218 ms, mandelbrot 663 → 270 ms (x86-64); functions without such calls (fib) are unchanged.
+- Test: `tests/parity/vm_pathargs.pr`.
+
+## 0.19.5 — 2026-12-21
+Speed (C engine), after the comparison with Python/Node/Lua/C:
+- JIT compiles recursive functions with up to **5 parameters** (was 4). The Mandelbrot benchmark written as `mit x y cx cy k = … mit(…, k + 1)` was never compiled: 660 → 50 ms (x86-64; ARM64 checked with the emulator).
+- **Tail self-calls** (`clen(cnext(n), k + 1)`) become a jump to the start of the function: no frame, no stack use. The tail chain is capped at the interpreter's recursion depth, so an endless `f n = f(n + 1)` still ends with `RecursionError` instead of hanging.
+- `PRISM_JIT=1` no longer makes real recursion slower: the C executor ran `fib` twice as slowly as the interpreter (650 vs 330 ms). Such functions are now compiled only by the native JIT (`PRISM_JIT=2`); tail-recursive ones still run in mode 1.
+- Calling a compiled function from the interpreter looks names up through a cache (same environment and name epoch → same variable): 5–8% on call-heavy code.
+- `str(int)` and string interpolation of integers no longer go through `snprintf`: the dictionary benchmark −25%.
+- Tests: `tests/parity/jit_args5.pr`, `tests/jit/genrec2.py` (random recursion with 1–5 parameters, in `fuzz.sh` and `a64_check.sh`).
+
 ## 0.19.4 — 2026-12-20
 Big numbers in loops no longer pile up (C engine, command-line `prism`):
 - A `::` loop that keeps a big number in an outer variable (`a, b := b, a + b`, `f := f * i`, `q := q * q % m`) now frees the dead intermediate values. Before, every step's number stayed in memory until the loop ended: Fibonacci for 100 000 steps and `f := f * i` for n = 30 000 hit the 256 MB limit. Now both run in about 20 MB (`f := f * i` to 20 000 in 0.2 s, Fibonacci 100 000 steps in 0.3 s).
 - How: numbers of 64+ limbs (~570 digits) live in a separate heap with a mark-and-sweep collector. It is conservative: any word in the arena, the VM or the C stack that points inside a number keeps it alive, so it can only keep too much, never free a number that is still reachable (aliases such as `prev := f`, arrays, objects, closures are covered by the same scan). It is stress-tested with a collection on every big-number allocation over the whole test suite (JIT 0 and 2, poisoned freed memory).
 - The collector runs only where it can see every reference: plain `prism file.pr` runs without tasks (`async`/`await`), `par`, `--serve`/HTTP server and native modules. In those programs big numbers stay in the arena exactly as before (no behaviour change, just no freeing in loops). The library API (`prism_new`) has it off unless the host calls `prism_set_gc(vm, 1)`. `PRISM_GC=0` turns it off, `PRISM_GC=2` is the stress mode.
 - New test `tests/parity/big_gc.pr` (both engines).
+- New `write(a, b, ...)`: prints without a line break and without separators and flushes at once (`write("\r" + i)` redraws one console line). In the JS playground the text joins the next `print` line.
 
 ## 0.19.3 — 2026-12-20
 More big-integer speed (C engine):

@@ -1,0 +1,7 @@
+write("a", 1)
+write("-", [2, 3])
+print("b")
+print("c")
+write("x")
+write("y")
+print()

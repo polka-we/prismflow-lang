@@ -26,6 +26,7 @@ typedef char jit_check_value_is_16_bytes[sizeof(Value) == 16 ? 1 : -1];   /* JO_
 
 typedef struct JI { uint8_t op, cc, ib, g; int d, a, b; int64_t imm; } JI;   /* g: для I2F — проверять |x| < 2^53 */
 typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec; } JFV;   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
+typedef struct JBC { Env *e; unsigned gen, ep; Var *v; int cr, ok; } JBC;
 typedef struct JKern {
     JI *code; int n, nslots, nlbl, *lblpos;
     JFV fv[JIT_MAXFV]; int nfv;
@@ -37,8 +38,9 @@ typedef struct JKern {
     int nest, logcap;   /* nest: в ядре есть вложенные циклы — журнал отката ограничен JIT_LOGCAP записями (переполнение — откат итерации) */
     int term;   /* терминал конвейера (JP_*), 0 — обычный цикл */
     int hascall;   /* есть вызовы libm: слоты только в сохраняемых регистрах/на стеке */
-    int fn, np, rty, selfcalls; uint8_t pty[8];   /* fn: ядро — целая рекурсивная функция (параметры — слоты 0..np-1, результат типа rty) */
+    int fn, np, rty, selfcalls, ncalls; uint8_t pty[8];   /* fn: ядро — целая рекурсивная функция (параметры — слоты 0..np-1, результат типа rty) */
     uint8_t sty[JIT_MAXSL];
+    JBC bc[JIT_MAXG + 8 + JIT_MAXFV];   /* кэш поиска имён при привязке: то же окружение и та же эпоха имени — тот же результат */
     unsigned char *mc; size_t mclen; int mcstate;   /* машинный код (режим 2): mcstate 0 — не пробовали, 1 — есть, 2 — не вышло */
 } JKern;
 typedef struct JCtx {
@@ -930,6 +932,7 @@ static void jc_term(JC *c, int term, int v) {
     int r = jc_bin(c, OP_ADD, cs, 0, 1, 1); if (!c->ok) return; jc_emit(c, JO_MOV, cs, r, 0, 0, 0, 0, 0);
 }
 
+#define JIT_MAXARGS 5   /* параметров у рекурсивной функции: ctx + 5 аргументов в регистрах (rsi, rdx, rcx, r8, r9 / x1..x5) */
 static int jit_debug = -1;
 /* Строки a[i] с индексом, не меняющимся во внутреннем цикле, берутся один раз перед циклом (JO_ROW — несколько обращений к памяти и два сохранения в ctx) */
 static int jit_op_writes(const JI *j) {
@@ -1115,6 +1118,54 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     return k;
 }
 
+/* Хвостовой самовызов: после CALLS результат только копируется (MOV) и уходит по JMP/метке в RET — тогда вызов заменяется
+   присваиванием параметров и прыжком на начало: ни кадра, ни проверки стека, глубина рекурсии не растёт.
+   Аргументы уже лежат в свежих слотах base..base+np-1, поэтому копирование в параметры (слоты 0..np-1) безопасно. */
+static int jit_tail_ok(const JKern *k, int i, int retlbl) {
+    int alias[16], na = 0; alias[na++] = k->code[i].d;
+    int pc = i + 1;
+    for (int steps = 0; steps < 64 && pc < k->n; steps++) {
+        const JI *j = &k->code[pc];
+        switch (j->op) {
+            case JO_NOP: case JO_LBL: pc++; break;
+            case JO_MOV: {
+                int in = 0; for (int q = 0; q < na; q++) if (alias[q] == j->a) in = 1;
+                if (in) { if (na >= 16) return 0; alias[na++] = j->d; }
+                pc++; break; }
+            case JO_JMP: {
+                int l = (int)j->imm, to = -1;
+                for (int q = 0; q < k->n; q++) if (k->code[q].op == JO_LBL && k->code[q].d == l) { to = q; break; }
+                if (to < 0) return 0;
+                pc = to + 1; break; }
+            case JO_RET: for (int q = 0; q < na; q++) if (alias[q] == j->a) return 1; return 0;
+            default: return 0;
+        }
+    }
+    (void)retlbl; return 0;
+}
+static void jit_tailcalls(JC *c, JKern *k, int retlbl, int lentry) {
+    int ntail = 0; char *tl = (char *)calloc((size_t)k->n + 1, 1); if (!tl) return;
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_CALLS && jit_tail_ok(k, i, retlbl)) { tl[i] = 1; ntail++; }
+    if (!ntail) { free(tl); return; }
+    int extra = 1; for (int i = 0; i < k->n; i++) if (tl[i]) extra += (int)k->code[i].imm + 2;   /* np MOV + ADDI + JMP вместо CALLS, плюс CI перед меткой */
+    if (k->n + extra > JIT_MAXCODE) { free(tl); return; }
+    /* Предел глубины: интерпретатор оборвал бы такую цепочку RecursionError на maxdepth; ядро делает тот же счёт на свой лад —
+       счётчик кадра растёт на каждом прыжке от INT64_MAX - cap, переполнение ADDI даёт отказ, и вызов целиком повторяет интерпретатор. */
+    int tcs = jc_slot(c, JT_I); if (!c->ok) { free(tl); return; }
+    int cap = c->vm->maxdepth > 4 ? c->vm->maxdepth - 2 : 2;
+    JI *nc = (JI *)malloc(sizeof(JI) * (size_t)(k->n + extra + 1)); if (!nc) { free(tl); return; }
+    int w = 0;
+    for (int i = 0; i < k->n; i++) {
+        if (k->code[i].op == JO_LBL && k->code[i].d == lentry) { JI ci; memset(&ci, 0, sizeof ci); ci.op = JO_CI; ci.d = tcs; ci.imm = INT64_MAX - cap; nc[w++] = ci; }
+        if (!tl[i]) { nc[w++] = k->code[i]; continue; }
+        const JI *cj = &k->code[i]; int np = (int)cj->imm;
+        JI sb; memset(&sb, 0, sizeof sb); sb.op = JO_ADDI; sb.d = tcs; sb.a = tcs; sb.ib = 1; sb.imm = 1; nc[w++] = sb;
+        for (int q = 0; q < np; q++) { JI m; memset(&m, 0, sizeof m); m.op = JO_MOV; m.d = q; m.a = cj->a + q; nc[w++] = m; }
+        JI jm; memset(&jm, 0, sizeof jm); jm.op = JO_JMP; jm.imm = lentry; nc[w++] = jm;
+    }
+    memcpy(k->code, nc, sizeof(JI) * (size_t)w); k->n = w; free(nc); free(tl);
+}
+
 /* целая рекурсивная чистая функция: числа/булевы на входе и на выходе, без записи во внешнее состояние.
    Любой отказ (переполнение, слишком глубокая рекурсия, деление на 0…) — весь вызов заново выполняет интерпретатор: побочных эффектов нет. */
 static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int rty) {
@@ -1130,10 +1181,13 @@ static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int r
     c.nsc = cl->np;
     jc_guard(&c, f->name, cl, -1);
     c.retslot = jc_slot(&c, rty); c.retlbl = jc_label(&c); c.lend = jc_label(&c); c.lstop = jc_label(&c);
+    int lentry = jc_label(&c); jc_lbl(&c, lentry);   /* сюда прыгает хвостовой самовызов */
     int val = -1;
     if (c.ok) { if (cl->isBlock) val = jc_blockval(&c, cl->body, cl->nbody); else if (cl->expr) val = jc_val(&c, cl->expr); else jc_fail(&c, "empty function"); }
     if (c.ok && val >= 0) jc_mov_ret(&c, val);
     if (c.ok) { jc_lbl(&c, c.retlbl); jc_emit(&c, JO_RET, 0, c.retslot, 0, 0, 0, 0, 0); }
+    if (c.ok) jit_tailcalls(&c, k, c.retlbl, lentry);
+    for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_CALLS) k->ncalls++;
     if (c.ok && !c.selfcalls) jc_fail(&c, "function is not recursive");
     if (c.ok && k->nstore) jc_fail(&c, "function writes to an array");
     for (int i = 0; c.ok && i < k->n; i++) { int o = k->code[i].op; if (o == JO_ROW || o == JO_ELV || o == JO_STEL || o == JO_STC || o == JO_XS || o == JO_RNGF) jc_fail(&c, "function has side effects or row access"); }
@@ -1155,7 +1209,7 @@ static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int r
         k->lblpos = (int *)malloc(sizeof(int) * (size_t)(k->nlbl + 1));
         for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_LBL) k->lblpos[k->code[i].d] = i;
     }
-    if (jit_debug && (c.ok || rty == JT_B)) fprintf(stderr, "[jit] function %s: %s%s (%d ops, %d slots)\n", f->name ? f->name->s : "?", c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, k->n, k->nslots);
+    if (jit_debug) fprintf(stderr, "[jit] function %s: %s%s (%d ops, %d slots)\n", f->name ? f->name->s : "?", c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, k->n, k->nslots);
     if (!c.ok) { free(k->code); free(k); return NULL; }
     return k;
 }
@@ -1169,6 +1223,14 @@ static int jit_logsetup(JKern *k, JCtx *x) {
     x->logbase = jlog_buf; x->logend = jlog_buf ? jlog_buf + need : NULL;
     return 1;
 }
+static Var *jb_find(JKern *k, int ci, VM *vm, Env *e, Str *name, int *cr) {
+    if (vm->own != 0 || g_par_active) return env_find_o(e, name, cr, vm->own);
+    JBC *b = &k->bc[ci];
+    if (b->ok && b->e == e && b->gen == e->gen && b->ep == name->ep) { *cr = b->cr; return b->v; }
+    Var *v = env_find_o(e, name, cr, vm->own);
+    b->e = e; b->gen = e->gen; b->ep = name->ep; b->v = v; b->cr = v ? *cr : 0; b->ok = 1;
+    return v;
+}
 static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
     if (vm->prec != 0) return 0;
     Env *envs[JIT_MAXG + 1]; envs[0] = fenv;
@@ -1180,7 +1242,7 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
             envs[g + 1] = f->env; continue;
         }
         if (!le) return 0;
-        int cr = 0; Var *v = env_find_o(le, k->gname[g], &cr, vm->own);
+        int cr = 0; Var *v = jb_find(k, g, vm, le, k->gname[g], &cr);
         if (!v) return 0;
         if (k->gnat[g] >= 0) { if (v->v.t != T_NAT || v->v.u.nat != k->gnat[g]) return 0; }
         else {
@@ -1190,13 +1252,13 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
             envs[g + 1] = f->env;
         }
     }
-    for (int i = 0; i < k->nabs; i++) { int cr = 0; Env *e = envs[k->absrc[i]]; if (!e || env_find_o(e, k->absent[i], &cr, vm->own)) return 0; }
+    for (int i = 0; i < k->nabs; i++) { int cr = 0; Env *e = envs[k->absrc[i]]; if (!e || jb_find(k, JIT_MAXG + i, vm, e, k->absent[i], &cr)) return 0; }
     Var *seen[JIT_MAXFV];
     for (int i = 0; i < k->nfv; i++) {
         JFV *f = &k->fv[i]; int cr = 0;
         if (!f->name) { seen[i] = NULL; x->cell[i] = f->spec ? &x->out[f->spec - 1] : (int64_t *)&vm->rng; continue; }
         Env *e = envs[f->src]; if (!e) return 0;
-        Var *v = env_find_o(e, f->name, &cr, vm->own);
+        Var *v = jb_find(k, JIT_MAXG + 8 + i, vm, e, f->name, &cr);
         seen[i] = v;
         if (!v) return 0;
         if (f->wr && (!v->mut || v->frozen || (cr & 1) || (v >= vm->globals->vars && v < vm->globals->vars + vm->globals->n))) return 0;
@@ -1417,8 +1479,8 @@ static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it) {
 /* вызов рекурсивной функции из интерпретатора: 1 — результат в *out; 0 — не подошло, считает интерпретатор */
 static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Value *out) {
     if (c->fstate == 2 || vm->wid != 0 || !jit_mode(vm) || nargs != c->np) return 0;
-    if (c->async || c->np < 1 || c->np > 4 || !f->name || f->target) { c->fstate = 2; return 0; }
-    int ty[4];
+    if (c->async || c->np < 1 || c->np > JIT_MAXARGS || !f->name || f->target) { c->fstate = 2; return 0; }
+    int ty[JIT_MAXARGS];
     for (int i = 0; i < nargs; i++) { ty[i] = vt_ty(args[i].t); if (!ty[i]) return 0; }
     JKern *k = (JKern *)c->fk;
     if (!k) {
@@ -1426,10 +1488,12 @@ static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Va
         if (!k) { c->fstate = 2; return 0; }
         c->fk = k; c->fstate = 1;
     }
+    /* IR-исполнитель настоящей (нехвостовой) рекурсии вдвое медленнее интерпретатора (fib: 650 против 330 мс): такие функции — только машинным кодом */
+    if (k->ncalls && (jit_mode(vm) < 2 || k->mcstate == 2)) { c->fstate = 2; return 0; }
     for (int i = 0; i < nargs; i++) if (k->pty[i] != ty[i]) return 0;
     JCtx x; memset(&x, 0, sizeof x);
     if (!jit_bind(vm, k, f->env, &x, NULL)) { if (++c->fdeopt > 8) c->fstate = 2; return 0; }
-    int64_t a[4], res = 0;
+    int64_t a[JIT_MAXARGS], res = 0;
     for (int i = 0; i < nargs; i++) a[i] = ty[i] == JT_F ? jb(args[i].u.f) : ty[i] == JT_B ? (int64_t)args[i].u.b : args[i].u.i;
     static int64_t budget = -1;
     if (budget < 0) { const char *e = getenv("PRISM_JITSTACK"); budget = (e ? atoi(e) : 256) * 1024LL; }   /* КБ стека на одну рекурсию */
@@ -1439,6 +1503,7 @@ static int jit_try_fn(VM *vm, Clause *c, Fn *f, const Value *args, int nargs, Va
     if (a64dir) r = jit_a64_check_fn(k, &x, a, &res, a64dir);
     else if (jit_mode(vm) >= 2 && k->mcstate != 2) {
         if (!k->mcstate) k->mcstate = jit_native_compile(k) ? 1 : 2;
+        if (k->mcstate != 1 && k->ncalls) { c->fstate = 2; return 0; }   /* нет машинного кода для этой платформы — считает интерпретатор */
         r = k->mcstate == 1 ? jit_native_run_fn(k, &x, a, &res) : jit_fn_ir(k, &x, a, &res);
     } else r = jit_fn_ir(k, &x, a, &res);
     if (r) { if (++c->fdeopt > 8) c->fstate = 2; return 0; }

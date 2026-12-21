@@ -544,12 +544,20 @@ static int dec_cmp_values(Value a, Value b);
 static double big_to_double(Value v);
 static const char *nat_name(int id);
 static int big_eq(Value a, Value b);
+/* int64 -> десятичная строка без snprintf (он заметно дороже самого разбора); возвращает длину */
+static inline int itoa64(int64_t x, char *out) {
+    char t[24]; int n = 0; uint64_t u = x < 0 ? 0 - (uint64_t)x : (uint64_t)x;
+    do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u);
+    int w = 0; if (x < 0) out[w++] = '-';
+    while (n) out[w++] = t[--n];
+    out[w] = 0; return w;
+}
 static void repr_to(SB *sb, Value v, int top) {
     char buf[64];
     switch (v.t) {
         case T_NONE: sb_cs(sb, "none"); break;
         case T_BOOL: sb_cs(sb, v.u.b ? "true" : "false"); break;
-        case T_INT: snprintf(buf, sizeof buf, "%lld", (long long)v.u.i); sb_cs(sb, buf); break;
+        case T_INT: itoa64(v.u.i, buf); sb_cs(sb, buf); break;
         case T_FLT: fmt_float(v.u.f, buf, sizeof buf); sb_cs(sb, buf); break;
         case T_STR:
             if (top) { sb_add(sb, v.u.s->s, v.u.s->len); break; }
@@ -599,6 +607,7 @@ static void repr_to(SB *sb, Value v, int top) {
 }
 static Str *to_str(VM *vm, Value v, int top) {
     if (v.t == T_STR && top) return v.u.s;
+    if (v.t == T_INT) { char b[24]; int n = itoa64(v.u.i, b); return mkstr(vm, b, n); }
     SB sb; sb_init(vm, &sb);
     repr_to(&sb, v, top);
     return sb_str(&sb);

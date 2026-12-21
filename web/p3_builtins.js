@@ -18,7 +18,13 @@ Object.assign(Interp.prototype, {
       const k = ++self.lines;
       if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
       if (k <= (self.opts.skip || 0)) return null; // повторный запуск после ввода: уже показанное пропускаем
-      self.opts.print(a.map(str).join(' ')); return null;
+      const pre = self.wbuf || ''; self.wbuf = '';
+      self.opts.print(pre + a.map(str).join(' ')); return null;
+    });
+    // write(...): текст без перевода строки; вывод у JS построчный, поэтому он дописывается к следующей строке print (остаток — в конце запуска)
+    def('write', a => {
+      if (self.lines < (self.opts.skip || 0)) return null;
+      self.wbuf = (self.wbuf || '') + a.map(str).join(''); return null;
     });
     def('assert', a => {
       if (a.length < 1 || a.length > 2) throw new PrismError('assert(cond, message): expected 1 or 2 arguments');
@@ -574,7 +580,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.19.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.19.6', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -1139,8 +1145,10 @@ function fmtError(e, src) {
 }
 function prismRun(opts) {
   const it = new Interp(opts);
-  try { it.runMain(opts.source); return { ok: true }; }
+  const flushW = () => { if (it.wbuf) { const t = it.wbuf; it.wbuf = ''; opts.print(t); } };
+  try { it.runMain(opts.source); flushW(); return { ok: true }; }
   catch (e) {
+    flushW();
     if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };

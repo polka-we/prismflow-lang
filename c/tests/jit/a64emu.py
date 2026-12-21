@@ -204,7 +204,7 @@ def loadtab(d):
 def check_fn(path):
     d=loadtab(open(path,'rb').read()); h=struct.unpack('<8i',d[:32]); n=h[1]; nfv=h[2]; offc,offsv,offe,offl=h[3:7]; np_=h[7]
     code=d[32:32+4*n]; p=32+4*n
-    args=struct.unpack('<4q',d[p:p+32]); p+=32
+    args=struct.unpack('<5q',d[p:p+40]); p+=40
     fvs=[]
     for i in range(nfv): fvs.append(struct.unpack('<3q',d[p:p+24])); p+=24   # ty, addr, значение
     exp_err,exp_res=struct.unpack('<2q',d[p:p+16])

@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------- регистровая ВМ (ярус 1)
    Тело простой функции (без присваиваний, лямбд, блоков в ветках и т.п.) компилируется в байткод и выполняется без
    окружения: параметры лежат в регистрах. Что не подходит — остаётся в дереве (vmstate = 2) и работает как раньше. */
-typedef struct { uint8_t op, a, b, c; int32_t imm, nd; } VIns;
+typedef struct { uint8_t op, a, b, c; int32_t imm, nd, kx; } VIns;
 typedef struct VCode { VIns *ins; int n; Value *k; Node **nodes; int np, nregs; } VCode;
 
 enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN, VO_GEN, VO_LINE, VO_CHKC, VO_ASGO, VO_FLT,
@@ -9,11 +9,11 @@ enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN
        VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI };
 #define VM_MAXREG 32
 
-typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; } VComp;
+typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; uint32_t pathused, passigned; } VComp;
 
 static int vc_emit(VComp *C, int op, int a, int b, int c, int imm, int nd) {
     if (C->n == C->cap) { C->cap = C->cap ? C->cap * 2 : 32; C->ins = (VIns *)realloc(C->ins, sizeof(VIns) * (size_t)C->cap); }
-    VIns *x = &C->ins[C->n]; x->op = (uint8_t)op; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->imm = imm; x->nd = nd;
+    VIns *x = &C->ins[C->n]; x->op = (uint8_t)op; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->imm = imm; x->nd = nd; x->kx = -1;
     return C->n++;
 }
 static int vc_k(VComp *C, Value v) {
@@ -107,14 +107,25 @@ static void vc_expr(VComp *C, Node *n, int dst) {
         case N_CALL: {
             Node *f = n->a;
             if (f->type != N_IDENT || vc_param(C, f) >= 0 || n->n > 6) { C->ok = 0; return; }
+            uint64_t enc = 0;
             for (int i = 0; i < n->n; i++) {
                 Node *x = n->list[i];
-                if (x->type == N_SPREAD || root_ident(x)) { C->ok = 0; return; }   /* аргументы-пути требуют знать изменяемость: оставляем дереву */
+                if (x->type == N_SPREAD) { C->ok = 0; return; }
+                Node *r = root_ident(x);
+                if (!r) continue;
+                int ni = vc_nameidx(C, r->name), kind;
+                if (ni < 0) kind = 4;                                  /* внешняя: изменяемость узнаём при вызове */
+                else if (C->nr[ni] < C->np) {                          /* параметр: признак «заморожен» берём из маски входа */
+                    if (C->passigned & (1u << C->nr[ni])) { C->ok = 0; return; }
+                    C->pathused |= 1u << C->nr[ni]; kind = 1;
+                } else kind = C->nmut[ni] ? 3 : 2;
+                enc |= (uint64_t)((kind << 5) | (ni < 0 ? 0 : C->nr[ni])) << (8 * i);
             }
             int save = C->next, base = C->next;
             for (int i = 0; i < n->n; i++) vc_tmp(C);
             for (int i = 0; i < n->n; i++) vc_expr(C, n->list[i], base + i);
-            vc_emit(C, VO_CALL, dst, base, n->n, n->line, vc_node(C, n));
+            int ci = vc_emit(C, VO_CALL, dst, base, n->n, n->line, vc_node(C, n));
+            if (enc) C->ins[ci].kx = vc_k(C, V_int((int64_t)enc));
             C->next = save;
             return;
         }
@@ -134,6 +145,8 @@ static void vc_assign(VComp *C, Node *n, int want) {   /* want — регист�
         if (want >= 0 && want != L) vc_emit(C, VO_MOV, want, L, 0, 0, 0);
     } else if (op == 1 && p >= 0) {                  /* x := e для параметра */
         if (!C->nmut[ni]) { C->ok = 0; return; }
+        if (C->pathused & (1u << p)) { C->ok = 0; return; }
+        C->passigned |= 1u << p;
         vc_expr(C, n->b, p);
         if (want >= 0 && want != p) vc_emit(C, VO_MOV, want, p, 0, 0, 0);
     } else if (p >= 0) { C->ok = 0; return; }        /* составное присваивание параметру: проверки содержимого оставляем дереву */
@@ -192,7 +205,7 @@ static void vm_try_compile(VM *vm, Clause *c, Env *cenv) {
     __atomic_store_n(&c->vmstate, 1, __ATOMIC_RELEASE);
 }
 
-static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs) {
+static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs, unsigned fz) {
     Value R[VM_MAXREG];
     int np = code->np;
     for (int i = 0; i < np; i++) R[i] = i < nargs ? args[i] : V_none();
@@ -259,8 +272,19 @@ L_CALL: {
         Var *b = env_find_c(cenv, callee);
         Value f = b ? b->v : ev_slow(vm, callee, cenv);
         int na = ip->c, line = ip->imm;
-        Value r;
+        Value r; int mbuf[6], *muts = NULL;
         vm->curline = line; vm->curcol = code->nodes[ip->nd]->col;
+        if (ip->kx >= 0) {
+            uint64_t enc = (uint64_t)code->k[ip->kx].u.i; Node *cn = code->nodes[ip->nd];
+            for (int i = 0; i < na; i++) {
+                unsigned e = (unsigned)((enc >> (8 * i)) & 255);
+                if (!e || !is_container(R[ip->b + i])) continue;
+                int m;
+                switch (e >> 5) { case 1: m = !((fz >> (e & 31)) & 1); break; case 2: m = 0; break; case 3: m = 1; break; default: m = is_mut_path(vm, cn->list[i], cenv); }
+                if (!m) { if (!muts) { for (int j = 0; j < na; j++) mbuf[j] = 1; muts = mbuf; } mbuf[i] = 0; }
+            }
+        }
+        if (muts) { r = call_fn(vm, f, &R[ip->b], na, 0, line, muts); goto have_result; }
         if (f.t == T_FN) {
             Fn *fn = f.u.fn; Clause *cl = &fn->cl[0];
             if ((!fn->multi || (fn->onlysyn && na == cl->np)) && !fn->target && !cl->async) {
@@ -272,7 +296,7 @@ L_CALL: {
                     if (cl->vmstate == 1 && VM_OK(cl, 0)) {
                         vm->inl = 0;
                         if (++vm->depth > vm->maxdepth) { vm->depth = 0; fail(vm, 0, "RecursionError: maximum recursion depth exceeded"); }
-                        r = vm_exec(vm, cl->code, fn->env, &R[ip->b], na);
+                        r = vm_exec(vm, cl->code, fn->env, &R[ip->b], na, 0);
                         vm->depth--;
                         goto have_result;
                     }
