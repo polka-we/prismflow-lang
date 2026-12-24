@@ -1,3 +1,4 @@
+const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints']);   /* функции модулей без аргументов: x = req.line */
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
@@ -167,6 +168,7 @@ class Interp {
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
+    if (name === 'reduce') return this.err(what + ' has no method .reduce (it is now .fold(init, f))', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
@@ -567,7 +569,7 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); }
+      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native && isPlain(o) && AUTO_NATS.has(r.name)) return this.callFn(r, [], false, n); if (r instanceof Native) { markCap(env); }
         if ((Array.isArray(o) || typeof o === 'string' || o instanceof Stream || typeof o === 'bigint' || typeof o === 'number' || typeof o === 'boolean') && (r instanceof Native || r instanceof Closure)) return this.callFn(r, [], false, n);   /* x.f без скобок = f(x) */
         return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
@@ -757,8 +759,19 @@ class Interp {
   }
   /* срез a[от..до]: конец не включается, отрицательные счёт с конца, выход за границы обрезается */
   evSlice(n, env) {
-    const o = this.ev(n.obj, env);
+    const o = n.obj.arr || this.ev(n.obj, env);
     const isS = typeof o === 'string', isB = o instanceof Uint8Array;
+    if (o instanceof Stream) {   /* s[a..b] у потока: без отрицательных границ и шага — ленивые skip/take, иначе через массив */
+      const bv = (node, d) => { if (!node) return d; const v = ci(this.ev(node, env)); if (typeof v !== 'bigint') throw this.err('slice bounds must be int, got ' + typeOf(v), n); return v; };
+      const a = bv(n.start, 0n), b = bv(n.end, -1n);
+      if (!n.step && a >= 0n && (!n.end || b >= 0n)) {
+        let r = o;
+        if (a > 0n) r = this.getMember(r, 'skip', n, env).fn([a]);
+        if (n.end) r = this.getMember(r, 'take', n, env).fn([b > a ? b - a : 0n]);
+        return r;
+      }
+      return this.evSlice(Object.assign({}, n, { obj: { type: 'Lit', arr: Array.from(o) } }), env);
+    }
     if (!isS && !isB && !Array.isArray(o)) throw this.err('slice requires an array, string or bytes, got ' + typeOf(o), n);
     const bound = (node, dflt) => {
       if (!node) return dflt;

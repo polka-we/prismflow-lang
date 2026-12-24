@@ -416,7 +416,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
-enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_ARR = 100 };
+enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_BRANGE, SK_ARR = 100 };
 static void srv_foreach(VM *vm, Value f, int line, int inl);
 static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line);
 static int srv_is_stream(Value v);
@@ -424,7 +424,7 @@ struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_
 static Iter *iter_new(VM *vm, Value v, int line);
 static int iter_next(VM *vm, Iter *it, Value *out);
 static Value stream_materialize(VM *vm, Value v);
-static int range_contains(Value st, Value a, int *known);
+static int range_contains(VM *vm, Value st, Value a, int *known);
 static Value spawn_task(VM *vm, Clause *c, Env *env, int line);
 static Value await_value(VM *vm, Value v, int line);
 static int stream_stateful(Value v);
@@ -1039,8 +1039,19 @@ static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
     if (v.u.i < -1000000000) return -1000000000;
     return (int)v.u.i;
 }
+static Value stream_slice(VM *vm, Value src, int skip, int take, int line);
+static Arr *stream_to_arr(VM *vm, Value v);
 static Value ev_slice(VM *vm, Node *n, Env *env) {
     Value o = ev(vm, n->a, env);
+    if (o.t == T_STREAM) {   /* s[a..b] у потока: без отрицательных границ и шага — ленивые skip/take, иначе через массив */
+        int a = slice_bound(vm, n->b, env, 0, n->line), b = slice_bound(vm, n->c, env, -1, n->line);
+        if (!n->n && a >= 0 && (!n->c || b >= 0)) return stream_slice(vm, o, a, n->c ? (b > a ? b - a : 0) : -1, n->line);
+        o = V_arr(stream_to_arr(vm, o));
+        int isA = 1; (void)isA;
+        Node *cp = (Node *)amalloc(vm, sizeof(Node)); *cp = *n;
+        Node *k = (Node *)amalloc(vm, sizeof(Node)); k->type = N_STR; k->v = o; k->line = n->line; cp->a = k;
+        return ev_slice(vm, cp, env);
+    }
     int isS = o.t == T_STR, isB = o.t == T_BYTES;
     if (!isS && !isB && o.t != T_ARR) rtn(vm, n, "slice requires an array, string or bytes, got %s", type_of(o));
     int L = isS ? str_nchars(o.u.s) : isB ? o.u.s->len : o.u.a->n;
@@ -1111,7 +1122,7 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
     }
     if (b.t == T_OBJ) return obj_find(b.u.o, key_str(vm, a)) >= 0;
     if (b.t == T_STREAM) {
-        int known = 0; int r = range_contains(b, a, &known);
+        int known = 0; int r = range_contains(vm, b, a, &known);
         if (known) return r;
         Iter *it = iter_new(vm, b, line); Value y;
         while (iter_next(vm, it, &y)) if (val_eq(y, a)) return 1;
@@ -1630,10 +1641,17 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
     }
     vm->rtcol = n->col; { Value ir = ev_index(vm, o, i, n->line); vm->rtcol = -1; return ir; }
 }
+static Value auto_nat(VM *vm, Value v, int line) {
+    if (v.t != T_NAT) return v;
+    const char *nm = NATNAMES[v.u.nat]; if (!nm) return v;
+    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", NULL };
+    for (int i = 0; z[i]; i++) if (!strcmp(nm, z[i])) return call_fn(vm, v, NULL, 0, 0, line, NULL);
+    return v;
+}
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
     if (__builtin_expect(n->name->len == 7 && !memcmp(n->name->s, "changes", 7), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
-    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? o.u.o->v[j] : V_none(); }
+    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : V_none(); }
     if (n->flag && o.t == T_NONE) return V_none();
     return get_member(vm, o, n->name, n, env);
 }
@@ -1868,7 +1886,8 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         case N_MEMBER: {
             Value o = ev(vm, n->a, env);
             if (n->flag && o.t == T_NONE) return V_none();
-            return get_member(vm, o, n->name, n, env);
+            Value mv = get_member(vm, o, n->name, n, env);
+            return o.t == T_OBJ ? auto_nat(vm, mv, n->line) : mv;
         }
         case N_INDEX: { Value o = evq(vm, n->a, env); Value i = evq(vm, n->b, env); return ev_index(vm, o, i, n->line); }
         case N_BLOCK: { Env *e = env_new(vm, env, 0); Value r = exec_block(vm, n->list, n->n, e); env_release(vm, e); if (vm->ctl == 3) { vm->ctl = 0; r = vm->retv; } return r; }

@@ -602,17 +602,34 @@ static int opDeclMode(Parser *p) {
     return (isOp(p, "=", e2) || isOp(p, "{", e2)) ? 1 : 0;
 }
 /* ---------------------------------------------------------------- вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
+static int parenArg(Parser *p, int k) {
+    int open = p->pos + k;
+    int c = findClose(p, open); if (c < 0 || c + 1 >= p->n) return 0;
+    int depth = 0;
+    for (int i = open + 1; i < c; i++) { Tok *y = &p->t[i]; if (y->t != TK_OP) continue; if (is_open(y)) depth++; else if (is_close(y)) depth--; else if (!depth && !strcmp(y->o, ",")) return 0; }
+    Tok *a = &p->t[c + 1];
+    if (a->t == TK_KW) return kw_is(a, "and") || kw_is(a, "or") || kw_is(a, "in");
+    if (a->t == TK_ID) return id_is(a, "has");
+    if (a->t != TK_OP) return 0;
+    static const char *const cont[] = { ".", "?.", "+", "-", "*", "/", "%", "**", "==", "!=", "<", ">", "<=", ">=", "??", "&", "|", "^", "<<", ">>", NULL };
+    for (int i = 0; cont[i]; i++) if (!strcmp(a->o, cont[i])) return 1;
+    return op_is(a, "[") && !a->sp;
+}
 static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
     if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not");
-    if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp);
+    if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp) || (op_is(x, "(") && x->sp && parenArg(p, k));
     return 0;
 }
+static int cmdAhead(Parser *p);
+static Node *parseCommand(Parser *p);
+static int isHoleName(Str *s);
+static Node *parseArg(Parser *p, Tok *t);
 static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
-    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test")) return 0;
+    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
     int depth = 0;
     for (int k = 0; ; k++) {
@@ -628,17 +645,17 @@ static int cmdAhead(Parser *p) {
 }
 static Node *parseCommand(Parser *p) {
     int line = peek(p, 0)->line;
-    Tok *w[8]; int nw = 0;
+    Tok *w[64]; int nw = 0;
     for (;;) {
         w[nw++] = next(p);
         Tok *nx = peek(p, 0);
-        if (nw < 8 && nx->t == TK_ID && !id_is(nx, "has") && cmdOperandStart(p, 1)) continue;
+        if (nw < 64 && nx->t == TK_ID && !id_is(nx, "has") && !isHoleName(nx->str) && cmdOperandStart(p, 1)) continue;
         break;
     }
     Node **args = (Node **)amalloc(p->vm, sizeof(Node *) * 8); int na = 0;
     for (;;) {
         if (na >= 8) synerr(p->vm, line, "too many arguments in a call without parentheses (use parentheses)");
-        args[na++] = parseExpr(p);
+        args[na++] = parseArg(p, peek(p, 0));
         if (isOp(p, ",", 0)) { next(p); skipNl(p); continue; }
         break;
     }
@@ -682,7 +699,13 @@ static Node *parseStatement(Parser *p) {
         }
     }
     if (cmdAhead(p)) return parseCommand(p);
-    return parseExpr(p);
+    Node *e = parseExpr(p);
+    if (e->type == N_CALL && e->flag == 2 && e->a->type == N_MEMBER && isOp(p, ",", 0)) {   /* xs.ins 0, 5 */
+        NV args = { 0 }; nv_push(p->vm, &args, e->list[0]);
+        while (isOp(p, ",", 0)) { next(p); skipNl(p); nv_push(p->vm, &args, parseExpr(p)); }
+        e->list = args.v; e->n = args.n;
+    }
+    return e;
 }
 
 /* ---------------------------------------------------------------- выражения */
@@ -719,7 +742,7 @@ static Node *parseExpr(Parser *p) {
         Node *value;
         if (left->type == N_IDENT && (!strcmp(op->o, "=") || !strcmp(op->o, ":="))) {
             Slot col; pushSlot(p, &col, 'd');
-            value = parseExpr(p);
+            value = cmdAhead(p) ? parseCommand(p) : parseExpr(p);   /* y = f x */
             popSlot(p);
             Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
             if (col.n && up && value->type == N_IDENT && value->name->s[0] == '_' && value->name->len > 1 && isdigit((unsigned char)value->name->s[1])) {
@@ -853,6 +876,35 @@ static int namesAhead(Parser *p, int k) {
 }
 static Node *parseBraceLambda(Parser *p);
 
+/* «значение аргумент» без скобок: на той же строке через пробел начинается следующий операнд */
+/* аргумент обычного вызова (со скобками или без): _ внутри него делает функцию из этого аргумента */
+static Node *parseArg(Parser *p, Tok *t) {
+    for (int i = 0; i < p->nslots; i++) if (p->slots[i]->kind == 'm' || p->slots[i]->kind == 'd') return parseExpr(p);
+    Slot col; pushSlot(p, &col, 'p');
+    Node *x = parseExpr(p); popSlot(p);
+    if (col.n) {
+        if (x->type == N_IDENT && x->name->s[0] == '_' && x->name->len > 1 && isdigit((unsigned char)x->name->s[1])) {
+            Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
+            if (!up) pfail(p, t, x->name == pi(p, "_1") ? "_ is only valid inside a call argument, a :: body or the right side of x = ..." : "%s has no enclosing function", x->name->s);
+            for (int i = 0; i < col.n; i++) slotAdd(up, col.nm[i]);
+        } else x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
+    }
+    return x;
+}
+static int bareArgAhead(Parser *p) {
+    Tok *x = peek(p, 0);
+    if (!x->sp) return 0;
+    if (x->t == TK_OP) return op_is(x, "#");
+    if (x->t == TK_KW && kw_is(x, "not")) return 0;
+    return cmdOperandStart(p, 0);
+}
+static Node *bareCall(Parser *p, Node *f, int line) {
+    Node *c = mknode(p, N_CALL, line); c->col = f->col; c->a = f; c->n = 1;
+    c->list = (Node **)amalloc(p->vm, sizeof(Node *));
+    if (f->type != N_MEMBER) { c->list[0] = parseExpr(p); return c; }   /* _1 _2: дырки аргумента — параметры внешней функции */
+    Slot col; pushSlot(p, &col, 'm'); Node *x = parseExpr(p); popSlot(p);
+    c->list[0] = col.n ? mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line) : x; return c;
+}
 static Node *parsePostfix(Parser *p, Node *e) {
     for (;;) {
         Tok *t = peek(p, 0);
@@ -872,19 +924,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                         x = parseExpr(p); popSlot(p);
                         if (col.n) x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
                     } else {
-                        int inM = 0; for (int i = 0; i < p->nslots; i++) if ((p->slots[i]->kind == 'm' || p->slots[i]->kind == 'd')) inM = 1;
-                        if (inM) x = parseExpr(p);
-                        else {
-                            Slot col; pushSlot(p, &col, 'p');
-                            x = parseExpr(p); popSlot(p);
-                            if (col.n) {
-                                if (x->type == N_IDENT && x->name->s[0] == '_' && x->name->len > 1 && isdigit((unsigned char)x->name->s[1])) {
-                                    Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
-                                    if (!up) pfail(p, t, x->name == pi(p, "_1") ? "_ is only valid inside a call argument, a :: body or the right side of x = ..." : "%s has no enclosing function", x->name->s);
-                                    for (int i = 0; i < col.n; i++) slotAdd(up, col.nm[i]);
-                                } else x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
-                            }
-                        }
+                        x = parseArg(p, t);
                     }
                     if (args.n < 64) anm[args.n] = an; else if (anyNamed) pfail(p, NULL, "too many arguments in a call with named arguments");
                     nv_push(p->vm, &args, x);
@@ -936,7 +976,9 @@ static Node *parsePostfix(Parser *p, Node *e) {
             }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = (peek(p, 0)->t == TK_KW && kw_is(peek(p, 0), "or")) ? next(p)->str : expectId(p);
-                Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n; continue;
+                Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n;
+                if (bareArgAhead(p)) { e = bareCall(p, n, t->line); e->flag = 2; }
+                continue;
             }
             if (!strcmp(t->o, "::")) {
                 next(p); skipNl(p);
@@ -1088,6 +1130,7 @@ static Node *parsePrimary(Parser *p) {
             slotAdd(slot, nm);
             Node *n = mknode(p, N_IDENT, t->line); n->name = nm;
             if (slot->nn < 32) slot->nodes[slot->nn++] = n;
+            if (bareArgAhead(p)) return bareCall(p, n, t->line);
             return n;
         }
         next(p);
@@ -1234,7 +1277,7 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
             p->noArrow = sv;
         } else hasElse = 1;
         skipNl(p);
-        if (!isOp(p, "->", 0)) pfail(p, NULL, "expected \"->\" after is condition, got %s", desc(p, peek(p, 0)));
+        if (!isOp(p, "->", 0)) pfail(p, NULL, cond ? "expected \"->\" after is condition, got %s" : "expected \"->\" after else, got %s (write: else -> value)", desc(p, peek(p, 0)));
         next(p); skipNl(p);
         Node *arm = mknode(p, N_ARM, t->line); arm->a = cond;
         p->arm++;

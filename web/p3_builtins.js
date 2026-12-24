@@ -33,8 +33,15 @@ Object.assign(Interp.prototype, {
       if (nl) {
         const k = ++self.lines;
         if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
-        if (k > (self.opts.skip || 0)) { const pre = self.wbuf || ''; self.wbuf = ''; self.opts.print(pre + txt); }
-      } else if (self.lines >= (self.opts.skip || 0)) self.wbuf = (self.wbuf || '') + txt;
+        const pre = self.wbuf || ''; self.wbuf = '';
+        if (k > (self.opts.skip || 0)) self.opts.print(self.opts.partial ? crShow(pre + txt) : pre + txt);
+      } else {   /* незаконченная строка копится всегда: при повторном проходе она собирается заново */
+        self.wbuf = (self.wbuf || '') + txt;
+        if (self.opts.partial) {
+          self.wbuf = crPack(self.wbuf);
+          const t = Date.now(); if (t - (self.partAt || 0) > 60 && self.lines >= (self.opts.skip || 0)) { self.partAt = t; self.opts.partial(crShow(self.wbuf)); }
+        }
+      }
       return a.length === 1 ? a[0] : null;
     };
     def('put', a => putImpl(a, false));
@@ -114,7 +121,7 @@ Object.assign(Interp.prototype, {
       return self.mkRange(lo, st > 0n ? hi + 1n : hi - 1n, st);
     });
     def('desc', () => { throw new PrismError('desc is only a marker: use it as .sort(desc) or .sort(key, desc)'); });
-    def('#', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
+    def('#', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) { const r = v.range; if (r && r.e !== null) { const d = r.st > 0n ? r.e - r.s : r.s - r.e, k = r.st > 0n ? r.st : -r.st; return d > 0n ? (d + k - 1n) / k : 0n; } return BigInt(Array.from(v).length); } if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
     def('str', a => {
       if (a.length > 1 && typeof a[0] === 'bigint') { if (typeof a[1] !== 'bigint' || a[1] < 2n || a[1] > 36n) throw new PrismError('str(n, base): base must be int in 2..36'); return a[0].toString(Number(a[1])); }
       return str(a[0]);
@@ -257,7 +264,7 @@ Object.assign(Interp.prototype, {
     let seed = (self.opts.seed || 0x9e3779b9) >>> 0;
     def('random', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
     /* есть ли ещё строка ввода; если её нет и ввод не закрыт (eof:false) - программа ждёт пользователя */
-    const more = () => { if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
+    const more = () => { if (self.opts.interactive) self.endLine(); if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
     g.vars.set('time', { v: self.makeTime(), mut: false });
 
     /* ---- JSON, file, http: доступ даёт хост (opts.fs / opts.http), по умолчанию выключено; ошибки — значениями error(...) ---- */
@@ -1166,12 +1173,16 @@ function fmtError(e, src) {
   if (e instanceof PrismError && !e.file) msg = addContext(msg, src, e.line, e.col);
   return msg;
 }
+/* возврат каретки в странице: текст после \r пишется поверх начала строки, как в терминале */
+function crShow(s) { return s.indexOf('\r') < 0 ? s : s.split('\n').map(l => l.split('\r').reduce((r, seg) => seg + r.slice(seg.length), '')).join('\n'); }
+function crPack(s) { const i = s.lastIndexOf('\r'); return i < 0 || s.indexOf('\r') === i || s.indexOf('\n') >= 0 ? s : crShow(s.slice(0, i)) + s.slice(i); }
 function prismRun(opts) {
   const it = new Interp(opts);
-  const flushW = () => { if (it.wbuf) { const t = it.wbuf; it.wbuf = ''; opts.print(t); } };
+  const flushW = () => { if (it.wbuf) { const t = it.wbuf; it.wbuf = ''; opts.print(opts.partial ? crShow(t) : t); } };
   try { it.runMain(opts.source); flushW(); return { ok: true }; }
   catch (e) {
-    flushW();
+    if (e instanceof NeedInput && opts.partial) { if (it.lines >= (opts.skip || 0)) opts.partial(crShow(it.wbuf || '')); }
+    else flushW();
     if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };

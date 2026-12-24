@@ -24,6 +24,18 @@ New:
 - Grids: `cells`, `find_all`, `near`, `near8`, `walk`, `dist`.
 - `tools/prismmigrate.py`: converts 0.19 sources (checked on the 0.19.6 test suite: 553 of 562 programs with plain output migrate to identical output; the rest use removed features). It guesses the receiver of `.remove`/`.rem`, rewrites `.repeat`, multi-argument `write`, `request.word/int`; reports what it cannot decide as `MANUAL:`.
 
+Fixes found in use:
+- Chains without parentheses were silently limited to 8 names (now 64).
+- `put (a).method` applies the method to `a`, not to the result of `put`.
+- `x.method arg`, `_1 _2` and `y = f x` work without parentheses.
+- `req.line` / `req.ints` / `req.words` / `req.lines` and `time.program` / `now` / `date` / `world` / `time` are called without parentheses.
+- `_` works in arguments of calls without parentheses (`putln xs.fmap _ * 2`, `if c, _ + 1`).
+- `else` without `->` reports what to write.
+- Streams can be sliced: `req.ints[1..]`.
+- `.reduce` error says that it is now `.fold`.
+- C engine: `int()` of a float beyond 64 bits gives a big integer (as the JS engine did); `range` / `crange` accept big integer bounds; `#range(...)` of big bounds in both engines.
+- Playground: `put` without `putln` got stuck on its first value in loops with `time.wait`; partial lines are now shown live and `\r` redraws them. Programs that read no input no longer restart while waiting.
+
 Fixes after an audit:
 - Migrator no longer renames object fields (`user.count`, `[len: 3]`) or the program's own functions and variables (`product`, `comb`, `reverse`, `len`) — the earlier version silently changed what such programs did. If you migrated with it, migrate again from the `.bak` copies.
 - `at_max` / `at_min` of an empty array give `none`; `at` on a path that does not fit gives `none`; `set` / `upd` through a missing path report which key is missing.

@@ -546,17 +546,56 @@ class Parser {
     return (this.isOp('=', e2) || this.isOp('{', e2)) ? 1 : 0;
   }
   /* вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
+  /* put (a).b — скобки после пробела, за которыми выражение продолжается, это аргумент, а не вызов */
+  parenArg(k) {
+    const open = this.pos + k, c = this.findClose(open);
+    if (c < 0 || c + 1 >= this.toks.length) return false;
+    for (let i = open + 1, d = 0; i < c; i++) { const y = this.toks[i]; if (y.t !== 'op') continue; if ('([{'.includes(y.v)) d++; else if (')]}'.includes(y.v)) d--; else if (!d && y.v === ',') return false; }
+    const a = this.toks[c + 1];
+    if (a.t === 'kw') return a.v === 'and' || a.v === 'or' || a.v === 'in';
+    if (a.t === 'id') return a.v === 'has';
+    if (a.t !== 'op') return false;
+    if (['.', '?.', '+', '-', '*', '/', '%', '**', '==', '!=', '<', '>', '<=', '>=', '??', '&', '|', '^', '<<', '>>'].includes(a.v)) return true;
+    return a.v === '[' && !a.sp;
+  }
+  /* «значение аргумент» без скобок: на той же строке через пробел начинается следующий операнд */
+  /* аргумент обычного вызова (со скобками или без): _ внутри него делает функцию из этого аргумента */
+  parseArg(t) {
+    if (this.slots.some(c => c.kind === 'm' || c.kind === 'd')) return this.parseExpr();
+    const col = []; col.kind = 'p'; this.slots.push(col); let x;
+    try { x = this.parseExpr(); } finally { this.slots.pop(); }
+    if (col.length) {
+      if (x.type === 'Ident' && /^_\d+$/.test(x.name)) {
+        const up = this.slots[this.slots.length - 1];
+        if (!up) this.fail(x.name === '_1' ? '_ is only valid inside a call argument, a :: body or the right side of x = ...' : x.name + ' has no enclosing function', t);
+        for (const nm of col) if (!up.includes(nm)) up.push(nm);
+      } else x = this.mkLambda(col, x, false, x.line);
+    }
+    return x;
+  }
+  bareMethodArg() {
+    const col = []; col.kind = 'm'; this.slots.push(col); let x;
+    try { x = this.parseExpr(); } finally { this.slots.pop(); }
+    return col.length ? this.mkLambda(col, x, false, x.line) : x;
+  }
+  bareArgAhead() {
+    const x = this.peek();
+    if (!x.sp) return false;
+    if (x.t === 'op') return x.v === '#';
+    if (x.t === 'kw' && x.v === 'not') return false;
+    return this.cmdOperandStart(0);
+  }
   cmdOperandStart(k) {
     const x = this.peek(k);
     if (x.t === 'num' || x.t === 'str' || x.t === 'istr') return true;
     if (x.t === 'id') return x.v !== 'has';
     if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not';
-    if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp);
+    if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp) || (x.v === '(' && !!x.sp && this.parenArg(k));
     return false;
   }
   cmdAhead() {
     const t = this.peek();
-    if (t.t !== 'id' || t.v === 'type' || t.v === 'test') return false;
+    if (t.t !== 'id' || t.v === 'type' || t.v === 'test' || /^_\d*$/.test(t.v)) return false;
     if (!this.cmdOperandStart(1)) return false;
     let depth = 0;
     for (let k = 0; ; k++) {
@@ -576,13 +615,13 @@ class Parser {
     for (;;) {
       w.push(this.next());
       const nx = this.peek();
-      if (w.length < 8 && nx.t === 'id' && nx.v !== 'has' && this.cmdOperandStart(1)) continue;
+      if (w.length < 64 && nx.t === 'id' && nx.v !== 'has' && !/^_\d*$/.test(nx.v) && this.cmdOperandStart(1)) continue;
       break;
     }
     const args = [];
     for (;;) {
       if (args.length >= 8) this.fail('too many arguments in a call without parentheses (use parentheses)');
-      args.push(this.parseExpr());
+      args.push(this.parseArg(this.peek()));
       if (this.isOp(',')) { this.next(); this.skipNl(); continue; }
       break;
     }
@@ -619,6 +658,7 @@ class Parser {
     }
     if (t.t === 'kw' && t.v === 'is') return { type: 'ExprStmt', expr: this.parseIsExpr(true), line: t.line };
     const e = this.cmdAhead() ? this.parseCommand() : this.parseExpr();
+    if (e.bare && e.callee.type === 'Member') while (this.isOp(',')) { this.next(); this.skipNl(); e.args.push(this.parseExpr()); }   /* xs.ins 0, 5 */
     return { type: 'ExprStmt', expr: e, line: t.line };
   }
 
@@ -661,7 +701,7 @@ class Parser {
       let value;
       if (left.type === 'Ident' && (op === '=' || op === ':=')) { /* x = _ + 1: дырки в правой части делают функцию */
         const col = []; col.kind = "d"; this.slots.push(col);
-        try { value = this.parseExpr(); } finally { this.slots.pop(); }
+        try { value = this.cmdAhead() ? this.parseCommand() : this.parseExpr(); } finally { this.slots.pop(); }   /* y = f x */
         const up = this.slots[this.slots.length - 1];
         if (col.length && up && value.type === 'Ident' && /^_\d+$/.test(value.name)) { for (const nm of col) if (!up.includes(nm)) up.push(nm); } // k = _ : называет параметр охватывающей функции
         else if (col.length) value = this.mkLambda(col, value, false, value.line);
@@ -752,20 +792,7 @@ class Parser {
                 try { x = this.parseExpr(); } finally { this.slots.pop(); }
                 if (col.length) x = this.mkLambda(col, x, false, x.line);
                 a.push(x);
-              } else if (this.slots.some(c => c.kind === 'm' || c.kind === 'd')) a.push(this.parseExpr()); // внутри аргумента метода или определения x = … дырки уходят наружу
-              else {
-                /* обычный вызов вне аргумента метода: twice(_ * 2, 5) — аргумент сам функция; голый _ (add(1, _)) — вся запись */
-                const col = []; col.kind = 'p'; this.slots.push(col); let x;
-                try { x = this.parseExpr(); } finally { this.slots.pop(); }
-                if (col.length) {
-                  if (x.type === 'Ident' && /^_\d+$/.test(x.name)) {
-                    const up = this.slots[this.slots.length - 1];
-                    if (!up) this.fail(x.name === '_1' ? '_ is only valid inside a call argument, a :: body or the right side of x = ...' : x.name + ' has no enclosing function', t);
-                    for (const nm of col) if (!up.includes(nm)) up.push(nm);
-                  } else x = this.mkLambda(col, x, false, x.line);
-                }
-                a.push(x);
-              }
+              } else a.push(this.parseArg(t));
               this.skipNl();
               if (this.isOp(',')) { this.next(); this.skipNl(); } else if (!this.isOp(')')) this.fail('expected "," or ")", got ' + this.desc(this.peek()));
             }
@@ -814,11 +841,15 @@ class Parser {
         }
         if (t.v === '.') {
           this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
-          e = { type: 'Member', obj: e, name, line: t.line, col: t.col }; continue;
+          e = { type: 'Member', obj: e, name, line: t.line, col: t.col };
+          if (this.bareArgAhead()) e = { type: 'Call', callee: e, args: [this.bareMethodArg()], line: t.line, col: t.col, bare: true };
+          continue;
         }
         if (t.v === '?.') {
           this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
-          e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col }; continue;
+          e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col };
+          if (this.bareArgAhead()) e = { type: 'Call', callee: e, args: [this.bareMethodArg()], line: t.line, col: t.col, bare: true };
+          continue;
         }
         if (t.v === '::' && !noForeach) {
           this.next(); this.skipNl();
@@ -941,6 +972,7 @@ class Parser {
         if (!slot.includes(nm)) slot.push(nm);
         const nd = { type: 'Ident', name: nm, line: t.line };
         (slot.nodes || (slot.nodes = [])).push(nd);
+        if (this.bareArgAhead()) return { type: 'Call', callee: nd, args: [this.parseExpr()], line: t.line };
         return nd;
       }
       this.next(); return { type: 'Ident', name: t.v, line: t.line, col: t.col };
@@ -1132,7 +1164,7 @@ class Parser {
         try { cond = this.parseBinary(0); } finally { this.noArrow = s; }
       } else hasElse = true;
       this.skipNl();
-      if (!this.isOp('->')) this.fail('expected "->" after is condition, got ' + this.desc(this.peek()));
+      if (!this.isOp('->')) this.fail(cond ? 'expected "->" after is condition, got ' + this.desc(this.peek()) : 'expected "->" after else, got ' + this.desc(this.peek()) + ' (write: else -> value)');
       this.next(); this.skipNl();
       const arm = { cond, line: t.line };
       this.arm = (this.arm || 0) + 1;

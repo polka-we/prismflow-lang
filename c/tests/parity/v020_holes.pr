@@ -1,0 +1,13 @@
+if x f e = is x -> f else -> e
+putln if 5>6, _ + 1
+y = if 5<6, _ + 1
+putln y(10)
+putln [1,2].fmap _ * 2
+g a = a(1)
+putln g _ + 1
+putln if 5<6, 1
+putln if 5>6, 1
+ap a b = a(b)
+h = _1 _2
+putln h(y, 1)
+putln [ap].fmap(_1(y, 2))

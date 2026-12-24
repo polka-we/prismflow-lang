@@ -646,17 +646,56 @@ class Parser {
     return (this.isOp('=', e2) || this.isOp('{', e2)) ? 1 : 0;
   }
   /* вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
+  /* put (a).b — скобки после пробела, за которыми выражение продолжается, это аргумент, а не вызов */
+  parenArg(k) {
+    const open = this.pos + k, c = this.findClose(open);
+    if (c < 0 || c + 1 >= this.toks.length) return false;
+    for (let i = open + 1, d = 0; i < c; i++) { const y = this.toks[i]; if (y.t !== 'op') continue; if ('([{'.includes(y.v)) d++; else if (')]}'.includes(y.v)) d--; else if (!d && y.v === ',') return false; }
+    const a = this.toks[c + 1];
+    if (a.t === 'kw') return a.v === 'and' || a.v === 'or' || a.v === 'in';
+    if (a.t === 'id') return a.v === 'has';
+    if (a.t !== 'op') return false;
+    if (['.', '?.', '+', '-', '*', '/', '%', '**', '==', '!=', '<', '>', '<=', '>=', '??', '&', '|', '^', '<<', '>>'].includes(a.v)) return true;
+    return a.v === '[' && !a.sp;
+  }
+  /* «значение аргумент» без скобок: на той же строке через пробел начинается следующий операнд */
+  /* аргумент обычного вызова (со скобками или без): _ внутри него делает функцию из этого аргумента */
+  parseArg(t) {
+    if (this.slots.some(c => c.kind === 'm' || c.kind === 'd')) return this.parseExpr();
+    const col = []; col.kind = 'p'; this.slots.push(col); let x;
+    try { x = this.parseExpr(); } finally { this.slots.pop(); }
+    if (col.length) {
+      if (x.type === 'Ident' && /^_\d+$/.test(x.name)) {
+        const up = this.slots[this.slots.length - 1];
+        if (!up) this.fail(x.name === '_1' ? '_ is only valid inside a call argument, a :: body or the right side of x = ...' : x.name + ' has no enclosing function', t);
+        for (const nm of col) if (!up.includes(nm)) up.push(nm);
+      } else x = this.mkLambda(col, x, false, x.line);
+    }
+    return x;
+  }
+  bareMethodArg() {
+    const col = []; col.kind = 'm'; this.slots.push(col); let x;
+    try { x = this.parseExpr(); } finally { this.slots.pop(); }
+    return col.length ? this.mkLambda(col, x, false, x.line) : x;
+  }
+  bareArgAhead() {
+    const x = this.peek();
+    if (!x.sp) return false;
+    if (x.t === 'op') return x.v === '#';
+    if (x.t === 'kw' && x.v === 'not') return false;
+    return this.cmdOperandStart(0);
+  }
   cmdOperandStart(k) {
     const x = this.peek(k);
     if (x.t === 'num' || x.t === 'str' || x.t === 'istr') return true;
     if (x.t === 'id') return x.v !== 'has';
     if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not';
-    if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp);
+    if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp) || (x.v === '(' && !!x.sp && this.parenArg(k));
     return false;
   }
   cmdAhead() {
     const t = this.peek();
-    if (t.t !== 'id' || t.v === 'type' || t.v === 'test') return false;
+    if (t.t !== 'id' || t.v === 'type' || t.v === 'test' || /^_\d*$/.test(t.v)) return false;
     if (!this.cmdOperandStart(1)) return false;
     let depth = 0;
     for (let k = 0; ; k++) {
@@ -676,13 +715,13 @@ class Parser {
     for (;;) {
       w.push(this.next());
       const nx = this.peek();
-      if (w.length < 8 && nx.t === 'id' && nx.v !== 'has' && this.cmdOperandStart(1)) continue;
+      if (w.length < 64 && nx.t === 'id' && nx.v !== 'has' && !/^_\d*$/.test(nx.v) && this.cmdOperandStart(1)) continue;
       break;
     }
     const args = [];
     for (;;) {
       if (args.length >= 8) this.fail('too many arguments in a call without parentheses (use parentheses)');
-      args.push(this.parseExpr());
+      args.push(this.parseArg(this.peek()));
       if (this.isOp(',')) { this.next(); this.skipNl(); continue; }
       break;
     }
@@ -719,6 +758,7 @@ class Parser {
     }
     if (t.t === 'kw' && t.v === 'is') return { type: 'ExprStmt', expr: this.parseIsExpr(true), line: t.line };
     const e = this.cmdAhead() ? this.parseCommand() : this.parseExpr();
+    if (e.bare && e.callee.type === 'Member') while (this.isOp(',')) { this.next(); this.skipNl(); e.args.push(this.parseExpr()); }   /* xs.ins 0, 5 */
     return { type: 'ExprStmt', expr: e, line: t.line };
   }
 
@@ -761,7 +801,7 @@ class Parser {
       let value;
       if (left.type === 'Ident' && (op === '=' || op === ':=')) { /* x = _ + 1: дырки в правой части делают функцию */
         const col = []; col.kind = "d"; this.slots.push(col);
-        try { value = this.parseExpr(); } finally { this.slots.pop(); }
+        try { value = this.cmdAhead() ? this.parseCommand() : this.parseExpr(); } finally { this.slots.pop(); }   /* y = f x */
         const up = this.slots[this.slots.length - 1];
         if (col.length && up && value.type === 'Ident' && /^_\d+$/.test(value.name)) { for (const nm of col) if (!up.includes(nm)) up.push(nm); } // k = _ : называет параметр охватывающей функции
         else if (col.length) value = this.mkLambda(col, value, false, value.line);
@@ -852,20 +892,7 @@ class Parser {
                 try { x = this.parseExpr(); } finally { this.slots.pop(); }
                 if (col.length) x = this.mkLambda(col, x, false, x.line);
                 a.push(x);
-              } else if (this.slots.some(c => c.kind === 'm' || c.kind === 'd')) a.push(this.parseExpr()); // внутри аргумента метода или определения x = … дырки уходят наружу
-              else {
-                /* обычный вызов вне аргумента метода: twice(_ * 2, 5) — аргумент сам функция; голый _ (add(1, _)) — вся запись */
-                const col = []; col.kind = 'p'; this.slots.push(col); let x;
-                try { x = this.parseExpr(); } finally { this.slots.pop(); }
-                if (col.length) {
-                  if (x.type === 'Ident' && /^_\d+$/.test(x.name)) {
-                    const up = this.slots[this.slots.length - 1];
-                    if (!up) this.fail(x.name === '_1' ? '_ is only valid inside a call argument, a :: body or the right side of x = ...' : x.name + ' has no enclosing function', t);
-                    for (const nm of col) if (!up.includes(nm)) up.push(nm);
-                  } else x = this.mkLambda(col, x, false, x.line);
-                }
-                a.push(x);
-              }
+              } else a.push(this.parseArg(t));
               this.skipNl();
               if (this.isOp(',')) { this.next(); this.skipNl(); } else if (!this.isOp(')')) this.fail('expected "," or ")", got ' + this.desc(this.peek()));
             }
@@ -914,11 +941,15 @@ class Parser {
         }
         if (t.v === '.') {
           this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
-          e = { type: 'Member', obj: e, name, line: t.line, col: t.col }; continue;
+          e = { type: 'Member', obj: e, name, line: t.line, col: t.col };
+          if (this.bareArgAhead()) e = { type: 'Call', callee: e, args: [this.bareMethodArg()], line: t.line, col: t.col, bare: true };
+          continue;
         }
         if (t.v === '?.') {
           this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
-          e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col }; continue;
+          e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col };
+          if (this.bareArgAhead()) e = { type: 'Call', callee: e, args: [this.bareMethodArg()], line: t.line, col: t.col, bare: true };
+          continue;
         }
         if (t.v === '::' && !noForeach) {
           this.next(); this.skipNl();
@@ -1041,6 +1072,7 @@ class Parser {
         if (!slot.includes(nm)) slot.push(nm);
         const nd = { type: 'Ident', name: nm, line: t.line };
         (slot.nodes || (slot.nodes = [])).push(nd);
+        if (this.bareArgAhead()) return { type: 'Call', callee: nd, args: [this.parseExpr()], line: t.line };
         return nd;
       }
       this.next(); return { type: 'Ident', name: t.v, line: t.line, col: t.col };
@@ -1232,7 +1264,7 @@ class Parser {
         try { cond = this.parseBinary(0); } finally { this.noArrow = s; }
       } else hasElse = true;
       this.skipNl();
-      if (!this.isOp('->')) this.fail('expected "->" after is condition, got ' + this.desc(this.peek()));
+      if (!this.isOp('->')) this.fail(cond ? 'expected "->" after is condition, got ' + this.desc(this.peek()) : 'expected "->" after else, got ' + this.desc(this.peek()) + ' (write: else -> value)');
       this.next(); this.skipNl();
       const arm = { cond, line: t.line };
       this.arm = (this.arm || 0) + 1;
@@ -1570,6 +1602,7 @@ function toV1(toks, opts) {
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }
+const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints']);   /* функции модулей без аргументов: x = req.line */
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
@@ -1739,6 +1772,7 @@ class Interp {
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
+    if (name === 'reduce') return this.err(what + ' has no method .reduce (it is now .fold(init, f))', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
@@ -2139,7 +2173,7 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); }
+      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native && isPlain(o) && AUTO_NATS.has(r.name)) return this.callFn(r, [], false, n); if (r instanceof Native) { markCap(env); }
         if ((Array.isArray(o) || typeof o === 'string' || o instanceof Stream || typeof o === 'bigint' || typeof o === 'number' || typeof o === 'boolean') && (r instanceof Native || r instanceof Closure)) return this.callFn(r, [], false, n);   /* x.f без скобок = f(x) */
         return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
@@ -2329,8 +2363,19 @@ class Interp {
   }
   /* срез a[от..до]: конец не включается, отрицательные счёт с конца, выход за границы обрезается */
   evSlice(n, env) {
-    const o = this.ev(n.obj, env);
+    const o = n.obj.arr || this.ev(n.obj, env);
     const isS = typeof o === 'string', isB = o instanceof Uint8Array;
+    if (o instanceof Stream) {   /* s[a..b] у потока: без отрицательных границ и шага — ленивые skip/take, иначе через массив */
+      const bv = (node, d) => { if (!node) return d; const v = ci(this.ev(node, env)); if (typeof v !== 'bigint') throw this.err('slice bounds must be int, got ' + typeOf(v), n); return v; };
+      const a = bv(n.start, 0n), b = bv(n.end, -1n);
+      if (!n.step && a >= 0n && (!n.end || b >= 0n)) {
+        let r = o;
+        if (a > 0n) r = this.getMember(r, 'skip', n, env).fn([a]);
+        if (n.end) r = this.getMember(r, 'take', n, env).fn([b > a ? b - a : 0n]);
+        return r;
+      }
+      return this.evSlice(Object.assign({}, n, { obj: { type: 'Lit', arr: Array.from(o) } }), env);
+    }
     if (!isS && !isB && !Array.isArray(o)) throw this.err('slice requires an array, string or bytes, got ' + typeOf(o), n);
     const bound = (node, dflt) => {
       if (!node) return dflt;
@@ -2683,6 +2728,12 @@ Object.assign(Interp.prototype, {
       this.sleepUntil(w);
     }
   },
+  /* ввод с клавиатуры завершает текущую строку (Enter пользователя) — так же при каждом повторном проходе */
+  endLine() {
+    if (!this.wbuf) return;
+    const t = this.wbuf; this.wbuf = '';
+    if (++this.lines > (this.opts.skip || 0)) this.opts.print(this.opts.partial ? crShow(t) : t);
+  },
   sleepUntil(w) {
     const d = w - this.now();
     if (d <= 0) return;
@@ -2692,6 +2743,7 @@ Object.assign(Interp.prototype, {
       this.vt = w; return;
     }
     if (o.skip > 0 && this.lines <= o.skip) { this.warp += d; return; } // повторный проход после ввода: уже прошедшее ожидание не повторяем
+    if (o.partial && this.lines >= (o.skip || 0)) o.partial(crShow(this.wbuf || ''));
     if (o.flush) o.flush();
     if (o.onSleep) o.onSleep(d);
     const end = performance.now() + d;
@@ -3383,8 +3435,15 @@ Object.assign(Interp.prototype, {
       if (nl) {
         const k = ++self.lines;
         if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
-        if (k > (self.opts.skip || 0)) { const pre = self.wbuf || ''; self.wbuf = ''; self.opts.print(pre + txt); }
-      } else if (self.lines >= (self.opts.skip || 0)) self.wbuf = (self.wbuf || '') + txt;
+        const pre = self.wbuf || ''; self.wbuf = '';
+        if (k > (self.opts.skip || 0)) self.opts.print(self.opts.partial ? crShow(pre + txt) : pre + txt);
+      } else {   /* незаконченная строка копится всегда: при повторном проходе она собирается заново */
+        self.wbuf = (self.wbuf || '') + txt;
+        if (self.opts.partial) {
+          self.wbuf = crPack(self.wbuf);
+          const t = Date.now(); if (t - (self.partAt || 0) > 60 && self.lines >= (self.opts.skip || 0)) { self.partAt = t; self.opts.partial(crShow(self.wbuf)); }
+        }
+      }
       return a.length === 1 ? a[0] : null;
     };
     def('put', a => putImpl(a, false));
@@ -3464,7 +3523,7 @@ Object.assign(Interp.prototype, {
       return self.mkRange(lo, st > 0n ? hi + 1n : hi - 1n, st);
     });
     def('desc', () => { throw new PrismError('desc is only a marker: use it as .sort(desc) or .sort(key, desc)'); });
-    def('#', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
+    def('#', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) { const r = v.range; if (r && r.e !== null) { const d = r.st > 0n ? r.e - r.s : r.s - r.e, k = r.st > 0n ? r.st : -r.st; return d > 0n ? (d + k - 1n) / k : 0n; } return BigInt(Array.from(v).length); } if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
     def('str', a => {
       if (a.length > 1 && typeof a[0] === 'bigint') { if (typeof a[1] !== 'bigint' || a[1] < 2n || a[1] > 36n) throw new PrismError('str(n, base): base must be int in 2..36'); return a[0].toString(Number(a[1])); }
       return str(a[0]);
@@ -3607,7 +3666,7 @@ Object.assign(Interp.prototype, {
     let seed = (self.opts.seed || 0x9e3779b9) >>> 0;
     def('random', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
     /* есть ли ещё строка ввода; если её нет и ввод не закрыт (eof:false) - программа ждёт пользователя */
-    const more = () => { if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
+    const more = () => { if (self.opts.interactive) self.endLine(); if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
     g.vars.set('time', { v: self.makeTime(), mut: false });
 
     /* ---- JSON, file, http: доступ даёт хост (opts.fs / opts.http), по умолчанию выключено; ошибки — значениями error(...) ---- */
@@ -4516,12 +4575,16 @@ function fmtError(e, src) {
   if (e instanceof PrismError && !e.file) msg = addContext(msg, src, e.line, e.col);
   return msg;
 }
+/* возврат каретки в странице: текст после \r пишется поверх начала строки, как в терминале */
+function crShow(s) { return s.indexOf('\r') < 0 ? s : s.split('\n').map(l => l.split('\r').reduce((r, seg) => seg + r.slice(seg.length), '')).join('\n'); }
+function crPack(s) { const i = s.lastIndexOf('\r'); return i < 0 || s.indexOf('\r') === i || s.indexOf('\n') >= 0 ? s : crShow(s.slice(0, i)) + s.slice(i); }
 function prismRun(opts) {
   const it = new Interp(opts);
-  const flushW = () => { if (it.wbuf) { const t = it.wbuf; it.wbuf = ''; opts.print(t); } };
+  const flushW = () => { if (it.wbuf) { const t = it.wbuf; it.wbuf = ''; opts.print(opts.partial ? crShow(t) : t); } };
   try { it.runMain(opts.source); flushW(); return { ok: true }; }
   catch (e) {
-    flushW();
+    if (e instanceof NeedInput && opts.partial) { if (it.lines >= (opts.skip || 0)) opts.partial(crShow(it.wbuf || '')); }
+    else flushW();
     if (e instanceof NeedInput) return { ok: false, needInput: true, wake: e.wake }; return { ok: false, error: fmtError(e, opts.source), line: e instanceof PrismError && !e.file ? e.line : null }; }
 }
 if (typeof module !== 'undefined') module.exports = { prismRun };

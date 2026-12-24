@@ -45,6 +45,12 @@ Object.assign(Interp.prototype, {
       this.sleepUntil(w);
     }
   },
+  /* ввод с клавиатуры завершает текущую строку (Enter пользователя) — так же при каждом повторном проходе */
+  endLine() {
+    if (!this.wbuf) return;
+    const t = this.wbuf; this.wbuf = '';
+    if (++this.lines > (this.opts.skip || 0)) this.opts.print(this.opts.partial ? crShow(t) : t);
+  },
   sleepUntil(w) {
     const d = w - this.now();
     if (d <= 0) return;
@@ -54,6 +60,7 @@ Object.assign(Interp.prototype, {
       this.vt = w; return;
     }
     if (o.skip > 0 && this.lines <= o.skip) { this.warp += d; return; } // повторный проход после ввода: уже прошедшее ожидание не повторяем
+    if (o.partial && this.lines >= (o.skip || 0)) o.partial(crShow(this.wbuf || ''));
     if (o.flush) o.flush();
     if (o.onSleep) o.onSleep(d);
     const end = performance.now() + d;

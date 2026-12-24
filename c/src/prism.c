@@ -3159,17 +3159,34 @@ static int opDeclMode(Parser *p) {
     return (isOp(p, "=", e2) || isOp(p, "{", e2)) ? 1 : 0;
 }
 /* ---------------------------------------------------------------- вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
+static int parenArg(Parser *p, int k) {
+    int open = p->pos + k;
+    int c = findClose(p, open); if (c < 0 || c + 1 >= p->n) return 0;
+    int depth = 0;
+    for (int i = open + 1; i < c; i++) { Tok *y = &p->t[i]; if (y->t != TK_OP) continue; if (is_open(y)) depth++; else if (is_close(y)) depth--; else if (!depth && !strcmp(y->o, ",")) return 0; }
+    Tok *a = &p->t[c + 1];
+    if (a->t == TK_KW) return kw_is(a, "and") || kw_is(a, "or") || kw_is(a, "in");
+    if (a->t == TK_ID) return id_is(a, "has");
+    if (a->t != TK_OP) return 0;
+    static const char *const cont[] = { ".", "?.", "+", "-", "*", "/", "%", "**", "==", "!=", "<", ">", "<=", ">=", "??", "&", "|", "^", "<<", ">>", NULL };
+    for (int i = 0; cont[i]; i++) if (!strcmp(a->o, cont[i])) return 1;
+    return op_is(a, "[") && !a->sp;
+}
 static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
     if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not");
-    if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp);
+    if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp) || (op_is(x, "(") && x->sp && parenArg(p, k));
     return 0;
 }
+static int cmdAhead(Parser *p);
+static Node *parseCommand(Parser *p);
+static int isHoleName(Str *s);
+static Node *parseArg(Parser *p, Tok *t);
 static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
-    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test")) return 0;
+    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
     int depth = 0;
     for (int k = 0; ; k++) {
@@ -3185,17 +3202,17 @@ static int cmdAhead(Parser *p) {
 }
 static Node *parseCommand(Parser *p) {
     int line = peek(p, 0)->line;
-    Tok *w[8]; int nw = 0;
+    Tok *w[64]; int nw = 0;
     for (;;) {
         w[nw++] = next(p);
         Tok *nx = peek(p, 0);
-        if (nw < 8 && nx->t == TK_ID && !id_is(nx, "has") && cmdOperandStart(p, 1)) continue;
+        if (nw < 64 && nx->t == TK_ID && !id_is(nx, "has") && !isHoleName(nx->str) && cmdOperandStart(p, 1)) continue;
         break;
     }
     Node **args = (Node **)amalloc(p->vm, sizeof(Node *) * 8); int na = 0;
     for (;;) {
         if (na >= 8) synerr(p->vm, line, "too many arguments in a call without parentheses (use parentheses)");
-        args[na++] = parseExpr(p);
+        args[na++] = parseArg(p, peek(p, 0));
         if (isOp(p, ",", 0)) { next(p); skipNl(p); continue; }
         break;
     }
@@ -3239,7 +3256,13 @@ static Node *parseStatement(Parser *p) {
         }
     }
     if (cmdAhead(p)) return parseCommand(p);
-    return parseExpr(p);
+    Node *e = parseExpr(p);
+    if (e->type == N_CALL && e->flag == 2 && e->a->type == N_MEMBER && isOp(p, ",", 0)) {   /* xs.ins 0, 5 */
+        NV args = { 0 }; nv_push(p->vm, &args, e->list[0]);
+        while (isOp(p, ",", 0)) { next(p); skipNl(p); nv_push(p->vm, &args, parseExpr(p)); }
+        e->list = args.v; e->n = args.n;
+    }
+    return e;
 }
 
 /* ---------------------------------------------------------------- выражения */
@@ -3276,7 +3299,7 @@ static Node *parseExpr(Parser *p) {
         Node *value;
         if (left->type == N_IDENT && (!strcmp(op->o, "=") || !strcmp(op->o, ":="))) {
             Slot col; pushSlot(p, &col, 'd');
-            value = parseExpr(p);
+            value = cmdAhead(p) ? parseCommand(p) : parseExpr(p);   /* y = f x */
             popSlot(p);
             Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
             if (col.n && up && value->type == N_IDENT && value->name->s[0] == '_' && value->name->len > 1 && isdigit((unsigned char)value->name->s[1])) {
@@ -3410,6 +3433,35 @@ static int namesAhead(Parser *p, int k) {
 }
 static Node *parseBraceLambda(Parser *p);
 
+/* «значение аргумент» без скобок: на той же строке через пробел начинается следующий операнд */
+/* аргумент обычного вызова (со скобками или без): _ внутри него делает функцию из этого аргумента */
+static Node *parseArg(Parser *p, Tok *t) {
+    for (int i = 0; i < p->nslots; i++) if (p->slots[i]->kind == 'm' || p->slots[i]->kind == 'd') return parseExpr(p);
+    Slot col; pushSlot(p, &col, 'p');
+    Node *x = parseExpr(p); popSlot(p);
+    if (col.n) {
+        if (x->type == N_IDENT && x->name->s[0] == '_' && x->name->len > 1 && isdigit((unsigned char)x->name->s[1])) {
+            Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
+            if (!up) pfail(p, t, x->name == pi(p, "_1") ? "_ is only valid inside a call argument, a :: body or the right side of x = ..." : "%s has no enclosing function", x->name->s);
+            for (int i = 0; i < col.n; i++) slotAdd(up, col.nm[i]);
+        } else x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
+    }
+    return x;
+}
+static int bareArgAhead(Parser *p) {
+    Tok *x = peek(p, 0);
+    if (!x->sp) return 0;
+    if (x->t == TK_OP) return op_is(x, "#");
+    if (x->t == TK_KW && kw_is(x, "not")) return 0;
+    return cmdOperandStart(p, 0);
+}
+static Node *bareCall(Parser *p, Node *f, int line) {
+    Node *c = mknode(p, N_CALL, line); c->col = f->col; c->a = f; c->n = 1;
+    c->list = (Node **)amalloc(p->vm, sizeof(Node *));
+    if (f->type != N_MEMBER) { c->list[0] = parseExpr(p); return c; }   /* _1 _2: дырки аргумента — параметры внешней функции */
+    Slot col; pushSlot(p, &col, 'm'); Node *x = parseExpr(p); popSlot(p);
+    c->list[0] = col.n ? mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line) : x; return c;
+}
 static Node *parsePostfix(Parser *p, Node *e) {
     for (;;) {
         Tok *t = peek(p, 0);
@@ -3429,19 +3481,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                         x = parseExpr(p); popSlot(p);
                         if (col.n) x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
                     } else {
-                        int inM = 0; for (int i = 0; i < p->nslots; i++) if ((p->slots[i]->kind == 'm' || p->slots[i]->kind == 'd')) inM = 1;
-                        if (inM) x = parseExpr(p);
-                        else {
-                            Slot col; pushSlot(p, &col, 'p');
-                            x = parseExpr(p); popSlot(p);
-                            if (col.n) {
-                                if (x->type == N_IDENT && x->name->s[0] == '_' && x->name->len > 1 && isdigit((unsigned char)x->name->s[1])) {
-                                    Slot *up = p->nslots ? p->slots[p->nslots - 1] : NULL;
-                                    if (!up) pfail(p, t, x->name == pi(p, "_1") ? "_ is only valid inside a call argument, a :: body or the right side of x = ..." : "%s has no enclosing function", x->name->s);
-                                    for (int i = 0; i < col.n; i++) slotAdd(up, col.nm[i]);
-                                } else x = mkLambdaFromSlot(p, &col, x, NULL, 0, 0, x->line);
-                            }
-                        }
+                        x = parseArg(p, t);
                     }
                     if (args.n < 64) anm[args.n] = an; else if (anyNamed) pfail(p, NULL, "too many arguments in a call with named arguments");
                     nv_push(p->vm, &args, x);
@@ -3493,7 +3533,9 @@ static Node *parsePostfix(Parser *p, Node *e) {
             }
             if (!strcmp(t->o, ".") || !strcmp(t->o, "?.")) {
                 next(p); skipNl(p); Str *nm = (peek(p, 0)->t == TK_KW && kw_is(peek(p, 0), "or")) ? next(p)->str : expectId(p);
-                Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n; continue;
+                Node *n = mknode(p, N_MEMBER, t->line); n->col = t->col; n->a = e; n->name = nm; n->flag = t->o[0] == '?'; e = n;
+                if (bareArgAhead(p)) { e = bareCall(p, n, t->line); e->flag = 2; }
+                continue;
             }
             if (!strcmp(t->o, "::")) {
                 next(p); skipNl(p);
@@ -3645,6 +3687,7 @@ static Node *parsePrimary(Parser *p) {
             slotAdd(slot, nm);
             Node *n = mknode(p, N_IDENT, t->line); n->name = nm;
             if (slot->nn < 32) slot->nodes[slot->nn++] = n;
+            if (bareArgAhead(p)) return bareCall(p, n, t->line);
             return n;
         }
         next(p);
@@ -3791,7 +3834,7 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
             p->noArrow = sv;
         } else hasElse = 1;
         skipNl(p);
-        if (!isOp(p, "->", 0)) pfail(p, NULL, "expected \"->\" after is condition, got %s", desc(p, peek(p, 0)));
+        if (!isOp(p, "->", 0)) pfail(p, NULL, cond ? "expected \"->\" after is condition, got %s" : "expected \"->\" after else, got %s (write: else -> value)", desc(p, peek(p, 0)));
         next(p); skipNl(p);
         Node *arm = mknode(p, N_ARM, t->line); arm->a = cond;
         p->arm++;
@@ -4341,7 +4384,7 @@ static Value binop(VM *vm, int op, Value a, Value b, int line) {
 
 /* ---------------------------------------------------------------- итерация */
 typedef struct Iter Iter;
-enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_ARR = 100 };
+enum { SK_RANGE, SK_LINES, SK_FROM, SK_MAP, SK_FILTER, SK_TAKE, SK_SKIP, SK_TAKEW, SK_SKIPW, SK_ENUM, SK_FLAT, SK_ZIP, SK_PAR, SK_UNIQUE, SK_CHUNK, SK_WINDOW, SK_WORDS, SK_INTS, SK_EXPAND, SK_EXPANDB, SK_SCAN, SK_FLATMAP, SK_CYCLE, SK_REPEAT, SK_SERVE, SK_WATCH, SK_BRANGE, SK_ARR = 100 };
 static void srv_foreach(VM *vm, Value f, int line, int inl);
 static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line);
 static int srv_is_stream(Value v);
@@ -4349,7 +4392,7 @@ struct Iter { int kind, line, done, flag, hasE; Iter *up, *o; Value f, x; int64_
 static Iter *iter_new(VM *vm, Value v, int line);
 static int iter_next(VM *vm, Iter *it, Value *out);
 static Value stream_materialize(VM *vm, Value v);
-static int range_contains(Value st, Value a, int *known);
+static int range_contains(VM *vm, Value st, Value a, int *known);
 static Value spawn_task(VM *vm, Clause *c, Env *env, int line);
 static Value await_value(VM *vm, Value v, int line);
 static int stream_stateful(Value v);
@@ -4964,8 +5007,19 @@ static int slice_bound(VM *vm, Node *nd, Env *env, int dflt, int line) {
     if (v.u.i < -1000000000) return -1000000000;
     return (int)v.u.i;
 }
+static Value stream_slice(VM *vm, Value src, int skip, int take, int line);
+static Arr *stream_to_arr(VM *vm, Value v);
 static Value ev_slice(VM *vm, Node *n, Env *env) {
     Value o = ev(vm, n->a, env);
+    if (o.t == T_STREAM) {   /* s[a..b] у потока: без отрицательных границ и шага — ленивые skip/take, иначе через массив */
+        int a = slice_bound(vm, n->b, env, 0, n->line), b = slice_bound(vm, n->c, env, -1, n->line);
+        if (!n->n && a >= 0 && (!n->c || b >= 0)) return stream_slice(vm, o, a, n->c ? (b > a ? b - a : 0) : -1, n->line);
+        o = V_arr(stream_to_arr(vm, o));
+        int isA = 1; (void)isA;
+        Node *cp = (Node *)amalloc(vm, sizeof(Node)); *cp = *n;
+        Node *k = (Node *)amalloc(vm, sizeof(Node)); k->type = N_STR; k->v = o; k->line = n->line; cp->a = k;
+        return ev_slice(vm, cp, env);
+    }
     int isS = o.t == T_STR, isB = o.t == T_BYTES;
     if (!isS && !isB && o.t != T_ARR) rtn(vm, n, "slice requires an array, string or bytes, got %s", type_of(o));
     int L = isS ? str_nchars(o.u.s) : isB ? o.u.s->len : o.u.a->n;
@@ -5036,7 +5090,7 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
     }
     if (b.t == T_OBJ) return obj_find(b.u.o, key_str(vm, a)) >= 0;
     if (b.t == T_STREAM) {
-        int known = 0; int r = range_contains(b, a, &known);
+        int known = 0; int r = range_contains(vm, b, a, &known);
         if (known) return r;
         Iter *it = iter_new(vm, b, line); Value y;
         while (iter_next(vm, it, &y)) if (val_eq(y, a)) return 1;
@@ -5555,10 +5609,17 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
     }
     vm->rtcol = n->col; { Value ir = ev_index(vm, o, i, n->line); vm->rtcol = -1; return ir; }
 }
+static Value auto_nat(VM *vm, Value v, int line) {
+    if (v.t != T_NAT) return v;
+    const char *nm = NATNAMES[v.u.nat]; if (!nm) return v;
+    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", NULL };
+    for (int i = 0; z[i]; i++) if (!strcmp(nm, z[i])) return call_fn(vm, v, NULL, 0, 0, line, NULL);
+    return v;
+}
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
     if (__builtin_expect(n->name->len == 7 && !memcmp(n->name->s, "changes", 7), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
-    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? o.u.o->v[j] : V_none(); }
+    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : V_none(); }
     if (n->flag && o.t == T_NONE) return V_none();
     return get_member(vm, o, n->name, n, env);
 }
@@ -5793,7 +5854,8 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
         case N_MEMBER: {
             Value o = ev(vm, n->a, env);
             if (n->flag && o.t == T_NONE) return V_none();
-            return get_member(vm, o, n->name, n, env);
+            Value mv = get_member(vm, o, n->name, n, env);
+            return o.t == T_OBJ ? auto_nat(vm, mv, n->line) : mv;
         }
         case N_INDEX: { Value o = evq(vm, n->a, env); Value i = evq(vm, n->b, env); return ev_index(vm, o, i, n->line); }
         case N_BLOCK: { Env *e = env_new(vm, env, 0); Value r = exec_block(vm, n->list, n->n, e); env_release(vm, e); if (vm->ctl == 3) { vm->ctl = 0; r = vm->retv; } return r; }
@@ -10424,11 +10486,33 @@ static Value nat_putln(VM *vm, Value *a, int n) { return nat_put_impl(vm, a, n, 
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
 static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
+/* диапазон с границами за пределами int64 (SK_BRANGE): other — начало, f — конец, st — шаг */
+static Value mk_brange(VM *vm, Value lo, Value hi, int64_t st, int hasE);
+static int brange_next(VM *vm, Iter *it, Value *out) {
+    if (it->hasE) { int c = big_cmp(vm, it->x, it->f); if (it->st > 0 ? c >= 0 : c <= 0) return 0; }
+    *out = it->x; it->x = vadd(vm, it->x, V_int(it->st)); return 1;
+}
+static Value brange_len(VM *vm, Value v);
+static int stream_kind(Value v);
 static Value nat_range(VM *vm, Value *a, int n) {
     int64_t v[3] = { 0, 0, 1 }; int hasE = 1;
+    int big = 0;
+    for (int i = 0; i < n && i < 2; i++) if (a[i].t == T_BIG) big = 1;
+    if (big && n >= 1 && n <= 3) {
+        for (int i = 0; i < n; i++) {
+            if (i == 1 && a[1].t == T_NONE) continue;
+            coerce_int(&a[i]);
+            if (a[i].t != T_INT && a[i].t != T_BIG) rt(vm, 0, "range: expected int, got %s", type_of(a[i]));
+        }
+        if (n == 3 && a[2].t != T_INT) rt(vm, 0, "range: step is too large");
+        int64_t st = n == 3 ? a[2].u.i : 1;
+        if (st == 0) rt(vm, 0, "range: step cannot be 0");
+        if (st == INT64_MIN) rt(vm, 0, "range: step is too large");
+        return mk_brange(vm, n == 1 ? V_int(0) : a[0], n == 1 ? a[0] : a[1], st, n == 1 || a[1].t != T_NONE);
+    }
     for (int i = 0; i < n && i < 3; i++) {
         if (i == 1 && n >= 2 && a[1].t == T_NONE) continue;
-        if ((coerce_int(&a[i]), a[i].t != T_INT)) rt(vm, 0, "range: expected int, got %s%s", type_of(a[i]), a[i].t == T_FLT ? "" : "");
+        { coerce_int(&a[i]); if (a[i].t == T_BIG) rt(vm, 0, "range: step is too large"); if (a[i].t != T_INT) rt(vm, 0, "range: expected int, got %s", type_of(a[i])); }
     }
     if (n == 1) v[1] = a[0].u.i;
     else if (n == 2 || n == 3) { v[0] = a[0].u.i; if (a[1].t == T_NONE) hasE = 0; else v[1] = a[1].u.i; if (n == 3) v[2] = a[2].u.i; }
@@ -10439,7 +10523,15 @@ static Value nat_range(VM *vm, Value *a, int n) {
 static Value nat_desc(VM *vm, Value *a, int n) { rt(vm, 0, "desc is only a marker: use it as .sort(desc) or .sort(key, desc)"); return V_none(); }
 static Value nat_crange(VM *vm, Value *a, int n) {   /* закрытый диапазон: crange(b) = 1..b, crange(a, b), crange(a, b, step) — включая конец */
     Value v[3]; if (n < 1 || n > 3) rt(vm, 0, "crange takes 1 to 3 arguments");
-    for (int i = 0; i < n; i++) { v[i] = a[i]; coerce_int(&v[i]); if (v[i].t != T_INT) rt(vm, 0, "crange: expected int, got %s", type_of(a[i])); }
+    int big = 0;
+    for (int i = 0; i < n; i++) { v[i] = a[i]; coerce_int(&v[i]); if (v[i].t == T_BIG && i < 2) big = 1; else if (v[i].t != T_INT) rt(vm, 0, v[i].t == T_BIG ? "crange: step is too large" : "crange: expected int, got %s", type_of(a[i])); }
+    if (big) {
+        int64_t st = n == 3 ? v[2].u.i : 1;
+        if (st == 0) rt(vm, 0, "crange: step cannot be 0");
+        if (st == INT64_MIN) rt(vm, 0, "crange: step is too large");
+        Value lo = n == 1 ? V_int(1) : v[0], hi = n == 1 ? v[0] : v[1];
+        return mk_brange(vm, lo, vadd(vm, hi, V_int(st > 0 ? 1 : -1)), st, 1);
+    }
     int64_t lo = n == 1 ? 1 : v[0].u.i, hi = n == 1 ? v[0].u.i : v[1].u.i, st = n == 3 ? v[2].u.i : 1;
     if (st == 0) rt(vm, 0, "crange: step cannot be 0");
     Value r[3] = { V_int(lo), V_int(st > 0 ? hi + 1 : hi - 1), V_int(st) };
@@ -10453,6 +10545,7 @@ static Value nat_len(VM *vm, Value *a, int n) {
     if (v.t == T_STR) return V_int(str_nchars(v.u.s));
     if (v.t == T_BYTES) return V_int(v.u.s->len);
     if (v.t == T_ARR) return V_int(v.u.a->n);
+    if (v.t == T_STREAM && stream_kind(v) == SK_BRANGE) return brange_len(vm, v);
     if (v.t == T_STREAM) { Value jr; if (closed_term_try(vm, v, "count", NULL, 0, &jr)) return jr; if (jit_term_try(vm, v, "count", NULL, 0, &jr)) return jr; return V_int(stream_materialize(vm, v).u.a->n); }
     if (v.t == T_OBJ) return V_int(v.u.o->n);
     rt(vm, 0, "len: not supported for %s", type_of(v));
@@ -10473,9 +10566,16 @@ static Value nat_type(VM *vm, Value *a, int n) { return V_str(cstr(vm, type_of(n
 static Value nat_error(VM *vm, Value *a, int n) {
     Value v = V_none(); v.t = T_ERR; v.u.s = n ? to_str(vm, a[0], 1) : cstr(vm, "error"); return v;
 }
+/* дробное число за пределами int64 — точное целое: мантисса * 2^порядок */
+static Value float_to_big(VM *vm, double x) {
+    int ex; double m = frexp(x, &ex);
+    Value r = V_int((int64_t)ldexp(m, 53)); ex -= 53;
+    while (ex > 0) { int k = ex > 30 ? 30 : ex; r = vmul(vm, r, V_int((int64_t)1 << k)); ex -= k; }
+    return r;
+}
 static Value to_int_checked(VM *vm, double x) {
     if (!isfinite(x)) { char b[64]; fmt_float(x, b, sizeof b); char m[120]; snprintf(m, sizeof m, "cannot convert %s to int", b); return V_err(vm, m); }
-    if (x >= 9.3e18 || x <= -9.3e18) rt(vm, 0, "integer out of range");
+    if (x >= 9.2e18 || x <= -9.2e18) return float_to_big(vm, x);
     return V_int((int64_t)x);
 }
 static Value m1(VM *vm, Value *a, int n, const char *name, int kind) {
@@ -11110,6 +11210,25 @@ static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE) {
     Value v = mk_stream(vm, SK_RANGE, V_none(), V_none(), 0, 0, 0);
     v.u.sm->s = s; v.u.sm->e = e; v.u.sm->st = st; v.u.sm->hasE = hasE; return v;
 }
+static Value mk_brange(VM *vm, Value lo, Value hi, int64_t st, int hasE) {
+    Value v = mk_stream(vm, SK_BRANGE, V_none(), hi, 0, 0, 0);
+    v.u.sm->other = lo; v.u.sm->st = st; v.u.sm->hasE = hasE; return v;
+}
+static Value brange_len(VM *vm, Value v) {
+    Stream *d = v.u.sm;
+    if (!d->hasE) rt(vm, 0, "len: range has no end");
+    if (d->st > 0 ? big_cmp(vm, d->other, d->f) >= 0 : big_cmp(vm, d->other, d->f) <= 0) return V_int(0);
+    Value span = d->st > 0 ? vsub(vm, d->f, d->other) : vsub(vm, d->other, d->f);
+    Value up = vadd(vm, span, V_int((d->st > 0 ? d->st : -d->st) - 1));
+    return big_arith(vm, 5, up, V_int(d->st > 0 ? d->st : -d->st), 0);
+}
+static int stream_kind(Value v) { return v.u.sm->kind; }
+static Value chain(VM *vm, Value src, int kind, Value f, int64_t k, int line);
+static Value stream_slice(VM *vm, Value src, int skip, int take, int line) {
+    if (skip) src = chain(vm, src, SK_SKIP, V_none(), skip, line);
+    if (take >= 0) src = chain(vm, src, SK_TAKE, V_none(), take, line);
+    return src;
+}
 static int stream_stateful(Value v) { return v.t == T_STREAM && v.u.sm->stateful; }
 static int stream_arrchain(Value v) { return v.t == T_STREAM && v.u.sm->arrchain; }
 
@@ -11128,6 +11247,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
         case SK_LINES: case SK_WORDS: case SK_INTS: case SK_SERVE: break;
         case SK_WATCH: it->st = d->st; it->flag = 0; break;
         case SK_FROM: it->x = d->other; it->flag = 0; break;
+        case SK_BRANGE: it->x = d->other; it->st = d->st; break;
         case SK_ZIP: it->up = iter_new(vm, d->up, line); it->o = iter_new(vm, d->other, line); break;
         case SK_EXPAND: case SK_EXPANDB: it->up = iter_new(vm, d->up, line); it->x = d->other; it->st = d->st; if (d->st) it->vis = obj_new(vm); break;
         case SK_SCAN: it->up = iter_new(vm, d->up, line); it->x = d->other; it->flag = (int)d->k; break;
@@ -11157,8 +11277,15 @@ static Arr *stream_to_arr(VM *vm, Value v) {
 }
 static Value stream_materialize(VM *vm, Value v) { return V_arr(stream_to_arr(vm, v)); }
 
-static int range_contains(Value st, Value a, int *known) {
+static int range_contains(VM *vm, Value st, Value a, int *known) {
     Stream *d = st.u.sm;
+    if (d->kind == SK_BRANGE && (a.t == T_INT || a.t == T_BIG)) {
+        *known = 1;
+        int lo = big_cmp(vm, a, d->other), hi = d->hasE ? big_cmp(vm, a, d->f) : (d->st > 0 ? -1 : 1);
+        if (d->st > 0 ? (lo < 0 || hi >= 0) : (lo > 0 || hi <= 0)) return 0;
+        Value r = big_arith(vm, 5, vsub(vm, a, d->other), V_int(d->st), 0);
+        return big_cmp(vm, vadd(vm, d->other, vmul(vm, r, V_int(d->st))), a) == 0;
+    }
     if (d->kind != SK_RANGE) return 0;
     *known = 1;
     if (a.t != T_INT) return 0;
@@ -11185,6 +11312,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
             *out = V_int(it->i);
             if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
             return 1;
+        case SK_BRANGE: return brange_next(vm, it, out);
         case SK_WATCH: if (it->flag) { it->flag = 0; *out = it->x; return 1; } return 0;   /* источник событий: значение подкладывает watch_fire */
         case SK_LINES: { Str *s; if (!read_line(vm, &s)) return 0; *out = V_str(s); return 1; }
         case SK_SERVE: { Value v; if (!srv_next(vm, &v)) return 0; *out = v; return 1; }
@@ -11978,6 +12106,7 @@ static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NU
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
     (void)env;
+    if (!strcmp(name, "reduce")) rt(vm, line, "%s has no method .reduce (it is now .fold(init, f))", what);
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
@@ -12253,7 +12382,7 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
     if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) {   /* x.f без скобок = f(x) */
         int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found);
         if (found) return r;
-        rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s);
+        { if (!strcmp(name->s, "reduce")) rtc(vm, gc, line, "%s has no method .reduce (it is now .fold(init, f))", type_of(o)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
     }
     if (o.t == T_FN || o.t == T_NAT) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));

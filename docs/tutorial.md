@@ -820,7 +820,7 @@ The handler receives an error with the fields `.message`, `.kind` (`"RuntimeErro
 
 ## Input, output and modules
 
-`putln(a, b, ...)` prints the values separated by spaces and ends the line. `put(a, b, ...)` prints them without a line break and shows the partial line at once, so `put("\r" + i)` redraws one console line (a progress counter; end it with a plain `putln()`). Both return their single argument (and `none` for any other number of arguments), so `x = putln(f(1))` prints and keeps the value. At the start of a line, a call may drop its parentheses: `putln a, b`; chains read right to left, `f g x` is `f(g(x))`, and commas belong to the innermost call. In the browser playground output is line-based: `put` text is added to the next `putln` line. Input goes through the `request` object. `request.line()` reads one line, and `request.lines()` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
+`putln(a, b, ...)` prints the values separated by spaces and ends the line. `put(a, b, ...)` prints them without a line break and shows the partial line at once, so `put("\r" + i)` redraws one console line (a progress counter; end it with a plain `putln()`). Both return their single argument (and `none` for any other number of arguments), so `x = putln(f(1))` prints and keeps the value. At the start of a line, a call may drop its parentheses: `putln a, b`; chains read right to left, `f g x` is `f(g(x))`, and commas belong to the innermost call. The browser playground shows the partial line and handles `\r` the same way. Input goes through the `request` object. `request.line()` reads one line, and `request.lines()` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
 
 ```
 putln("What is your name?")
@@ -1638,7 +1638,10 @@ Version 0.20 renames most of the library and changes a few pieces of syntax. The
 - `#x` is the length (it applies to the whole chain on its right: `#xs.keep(f)`, and `(#xs).str` for a method on the number). `len`, `.len`, `.count()` are gone.
 - Output is `put` and `putln` only; they return their single argument.
 - `x ~= f` means `x := f(x)`.
-- A call may drop its parentheses at the start of a line: `putln a, b`, `f g x` is `f(g(x))`.
+- A call may drop its parentheses at the start of a line and on the right of `x = …`: `putln a, b`, `f g x` is `f(g(x))`.
+- A method or a hole takes an argument the same way: `2.div 3`, `_1 _2` is `_1(_2)`. Inside another call it takes one argument (commas belong to the outer call); at the start of a line `xs.ins 0, 5` takes them all.
+- `put (a).b` (space before the parenthesis) prints `a.b`; `put(a).b` calls `.b` on what `put` returns.
+- Module functions without arguments need no parentheses: `req.line`, `req.ints`, `time.program`.
 - Consecutive lines that hold only one string each are joined with `\n` (instead of `"""`).
 - `x.f` without parentheses is a call `f(x)`; there are no bound method references (use `_.f` or a lambda).
 - One name per operation (see the table in "One name per operation" above), `where` / `select` as words are gone.

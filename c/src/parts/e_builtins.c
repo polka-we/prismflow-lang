@@ -47,11 +47,33 @@ static Value nat_putln(VM *vm, Value *a, int n) { return nat_put_impl(vm, a, n, 
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
 static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
+/* диапазон с границами за пределами int64 (SK_BRANGE): other — начало, f — конец, st — шаг */
+static Value mk_brange(VM *vm, Value lo, Value hi, int64_t st, int hasE);
+static int brange_next(VM *vm, Iter *it, Value *out) {
+    if (it->hasE) { int c = big_cmp(vm, it->x, it->f); if (it->st > 0 ? c >= 0 : c <= 0) return 0; }
+    *out = it->x; it->x = vadd(vm, it->x, V_int(it->st)); return 1;
+}
+static Value brange_len(VM *vm, Value v);
+static int stream_kind(Value v);
 static Value nat_range(VM *vm, Value *a, int n) {
     int64_t v[3] = { 0, 0, 1 }; int hasE = 1;
+    int big = 0;
+    for (int i = 0; i < n && i < 2; i++) if (a[i].t == T_BIG) big = 1;
+    if (big && n >= 1 && n <= 3) {
+        for (int i = 0; i < n; i++) {
+            if (i == 1 && a[1].t == T_NONE) continue;
+            coerce_int(&a[i]);
+            if (a[i].t != T_INT && a[i].t != T_BIG) rt(vm, 0, "range: expected int, got %s", type_of(a[i]));
+        }
+        if (n == 3 && a[2].t != T_INT) rt(vm, 0, "range: step is too large");
+        int64_t st = n == 3 ? a[2].u.i : 1;
+        if (st == 0) rt(vm, 0, "range: step cannot be 0");
+        if (st == INT64_MIN) rt(vm, 0, "range: step is too large");
+        return mk_brange(vm, n == 1 ? V_int(0) : a[0], n == 1 ? a[0] : a[1], st, n == 1 || a[1].t != T_NONE);
+    }
     for (int i = 0; i < n && i < 3; i++) {
         if (i == 1 && n >= 2 && a[1].t == T_NONE) continue;
-        if ((coerce_int(&a[i]), a[i].t != T_INT)) rt(vm, 0, "range: expected int, got %s%s", type_of(a[i]), a[i].t == T_FLT ? "" : "");
+        { coerce_int(&a[i]); if (a[i].t == T_BIG) rt(vm, 0, "range: step is too large"); if (a[i].t != T_INT) rt(vm, 0, "range: expected int, got %s", type_of(a[i])); }
     }
     if (n == 1) v[1] = a[0].u.i;
     else if (n == 2 || n == 3) { v[0] = a[0].u.i; if (a[1].t == T_NONE) hasE = 0; else v[1] = a[1].u.i; if (n == 3) v[2] = a[2].u.i; }
@@ -62,7 +84,15 @@ static Value nat_range(VM *vm, Value *a, int n) {
 static Value nat_desc(VM *vm, Value *a, int n) { rt(vm, 0, "desc is only a marker: use it as .sort(desc) or .sort(key, desc)"); return V_none(); }
 static Value nat_crange(VM *vm, Value *a, int n) {   /* закрытый диапазон: crange(b) = 1..b, crange(a, b), crange(a, b, step) — включая конец */
     Value v[3]; if (n < 1 || n > 3) rt(vm, 0, "crange takes 1 to 3 arguments");
-    for (int i = 0; i < n; i++) { v[i] = a[i]; coerce_int(&v[i]); if (v[i].t != T_INT) rt(vm, 0, "crange: expected int, got %s", type_of(a[i])); }
+    int big = 0;
+    for (int i = 0; i < n; i++) { v[i] = a[i]; coerce_int(&v[i]); if (v[i].t == T_BIG && i < 2) big = 1; else if (v[i].t != T_INT) rt(vm, 0, v[i].t == T_BIG ? "crange: step is too large" : "crange: expected int, got %s", type_of(a[i])); }
+    if (big) {
+        int64_t st = n == 3 ? v[2].u.i : 1;
+        if (st == 0) rt(vm, 0, "crange: step cannot be 0");
+        if (st == INT64_MIN) rt(vm, 0, "crange: step is too large");
+        Value lo = n == 1 ? V_int(1) : v[0], hi = n == 1 ? v[0] : v[1];
+        return mk_brange(vm, lo, vadd(vm, hi, V_int(st > 0 ? 1 : -1)), st, 1);
+    }
     int64_t lo = n == 1 ? 1 : v[0].u.i, hi = n == 1 ? v[0].u.i : v[1].u.i, st = n == 3 ? v[2].u.i : 1;
     if (st == 0) rt(vm, 0, "crange: step cannot be 0");
     Value r[3] = { V_int(lo), V_int(st > 0 ? hi + 1 : hi - 1), V_int(st) };
@@ -76,6 +106,7 @@ static Value nat_len(VM *vm, Value *a, int n) {
     if (v.t == T_STR) return V_int(str_nchars(v.u.s));
     if (v.t == T_BYTES) return V_int(v.u.s->len);
     if (v.t == T_ARR) return V_int(v.u.a->n);
+    if (v.t == T_STREAM && stream_kind(v) == SK_BRANGE) return brange_len(vm, v);
     if (v.t == T_STREAM) { Value jr; if (closed_term_try(vm, v, "count", NULL, 0, &jr)) return jr; if (jit_term_try(vm, v, "count", NULL, 0, &jr)) return jr; return V_int(stream_materialize(vm, v).u.a->n); }
     if (v.t == T_OBJ) return V_int(v.u.o->n);
     rt(vm, 0, "len: not supported for %s", type_of(v));
@@ -96,9 +127,16 @@ static Value nat_type(VM *vm, Value *a, int n) { return V_str(cstr(vm, type_of(n
 static Value nat_error(VM *vm, Value *a, int n) {
     Value v = V_none(); v.t = T_ERR; v.u.s = n ? to_str(vm, a[0], 1) : cstr(vm, "error"); return v;
 }
+/* дробное число за пределами int64 — точное целое: мантисса * 2^порядок */
+static Value float_to_big(VM *vm, double x) {
+    int ex; double m = frexp(x, &ex);
+    Value r = V_int((int64_t)ldexp(m, 53)); ex -= 53;
+    while (ex > 0) { int k = ex > 30 ? 30 : ex; r = vmul(vm, r, V_int((int64_t)1 << k)); ex -= k; }
+    return r;
+}
 static Value to_int_checked(VM *vm, double x) {
     if (!isfinite(x)) { char b[64]; fmt_float(x, b, sizeof b); char m[120]; snprintf(m, sizeof m, "cannot convert %s to int", b); return V_err(vm, m); }
-    if (x >= 9.3e18 || x <= -9.3e18) rt(vm, 0, "integer out of range");
+    if (x >= 9.2e18 || x <= -9.2e18) return float_to_big(vm, x);
     return V_int((int64_t)x);
 }
 static Value m1(VM *vm, Value *a, int n, const char *name, int kind) {
@@ -733,6 +771,25 @@ static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE) {
     Value v = mk_stream(vm, SK_RANGE, V_none(), V_none(), 0, 0, 0);
     v.u.sm->s = s; v.u.sm->e = e; v.u.sm->st = st; v.u.sm->hasE = hasE; return v;
 }
+static Value mk_brange(VM *vm, Value lo, Value hi, int64_t st, int hasE) {
+    Value v = mk_stream(vm, SK_BRANGE, V_none(), hi, 0, 0, 0);
+    v.u.sm->other = lo; v.u.sm->st = st; v.u.sm->hasE = hasE; return v;
+}
+static Value brange_len(VM *vm, Value v) {
+    Stream *d = v.u.sm;
+    if (!d->hasE) rt(vm, 0, "len: range has no end");
+    if (d->st > 0 ? big_cmp(vm, d->other, d->f) >= 0 : big_cmp(vm, d->other, d->f) <= 0) return V_int(0);
+    Value span = d->st > 0 ? vsub(vm, d->f, d->other) : vsub(vm, d->other, d->f);
+    Value up = vadd(vm, span, V_int((d->st > 0 ? d->st : -d->st) - 1));
+    return big_arith(vm, 5, up, V_int(d->st > 0 ? d->st : -d->st), 0);
+}
+static int stream_kind(Value v) { return v.u.sm->kind; }
+static Value chain(VM *vm, Value src, int kind, Value f, int64_t k, int line);
+static Value stream_slice(VM *vm, Value src, int skip, int take, int line) {
+    if (skip) src = chain(vm, src, SK_SKIP, V_none(), skip, line);
+    if (take >= 0) src = chain(vm, src, SK_TAKE, V_none(), take, line);
+    return src;
+}
 static int stream_stateful(Value v) { return v.t == T_STREAM && v.u.sm->stateful; }
 static int stream_arrchain(Value v) { return v.t == T_STREAM && v.u.sm->arrchain; }
 
@@ -751,6 +808,7 @@ static Iter *iter_new(VM *vm, Value v, int line) {
         case SK_LINES: case SK_WORDS: case SK_INTS: case SK_SERVE: break;
         case SK_WATCH: it->st = d->st; it->flag = 0; break;
         case SK_FROM: it->x = d->other; it->flag = 0; break;
+        case SK_BRANGE: it->x = d->other; it->st = d->st; break;
         case SK_ZIP: it->up = iter_new(vm, d->up, line); it->o = iter_new(vm, d->other, line); break;
         case SK_EXPAND: case SK_EXPANDB: it->up = iter_new(vm, d->up, line); it->x = d->other; it->st = d->st; if (d->st) it->vis = obj_new(vm); break;
         case SK_SCAN: it->up = iter_new(vm, d->up, line); it->x = d->other; it->flag = (int)d->k; break;
@@ -780,8 +838,15 @@ static Arr *stream_to_arr(VM *vm, Value v) {
 }
 static Value stream_materialize(VM *vm, Value v) { return V_arr(stream_to_arr(vm, v)); }
 
-static int range_contains(Value st, Value a, int *known) {
+static int range_contains(VM *vm, Value st, Value a, int *known) {
     Stream *d = st.u.sm;
+    if (d->kind == SK_BRANGE && (a.t == T_INT || a.t == T_BIG)) {
+        *known = 1;
+        int lo = big_cmp(vm, a, d->other), hi = d->hasE ? big_cmp(vm, a, d->f) : (d->st > 0 ? -1 : 1);
+        if (d->st > 0 ? (lo < 0 || hi >= 0) : (lo > 0 || hi <= 0)) return 0;
+        Value r = big_arith(vm, 5, vsub(vm, a, d->other), V_int(d->st), 0);
+        return big_cmp(vm, vadd(vm, d->other, vmul(vm, r, V_int(d->st))), a) == 0;
+    }
     if (d->kind != SK_RANGE) return 0;
     *known = 1;
     if (a.t != T_INT) return 0;
@@ -808,6 +873,7 @@ __attribute__((noinline)) static int iter_next_slow(VM *vm, Iter *it, Value *out
             *out = V_int(it->i);
             if (__builtin_add_overflow(it->i, it->st, &it->i)) it->done = 1;
             return 1;
+        case SK_BRANGE: return brange_next(vm, it, out);
         case SK_WATCH: if (it->flag) { it->flag = 0; *out = it->x; return 1; } return 0;   /* источник событий: значение подкладывает watch_fire */
         case SK_LINES: { Str *s; if (!read_line(vm, &s)) return 0; *out = V_str(s); return 1; }
         case SK_SERVE: { Value v; if (!srv_next(vm, &v)) return 0; *out = v; return 1; }
@@ -1601,6 +1667,7 @@ static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NU
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
     (void)env;
+    if (!strcmp(name, "reduce")) rt(vm, line, "%s has no method .reduce (it is now .fold(init, f))", what);
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
@@ -1876,7 +1943,7 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
     if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) {   /* x.f без скобок = f(x) */
         int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found);
         if (found) return r;
-        rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s);
+        { if (!strcmp(name->s, "reduce")) rtc(vm, gc, line, "%s has no method .reduce (it is now .fold(init, f))", type_of(o)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
     }
     if (o.t == T_FN || o.t == T_NAT) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));
