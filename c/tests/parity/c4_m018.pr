@@ -1,1 +1,1 @@
-print(range(5).copy())
+putln(range(5).copy())

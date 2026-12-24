@@ -1,1 +1,1 @@
-print(range(5).sort(_ > _))
+putln(range(5).sort(_ > _))

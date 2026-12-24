@@ -35,4 +35,4 @@ K = "K = %s\n" % lit() if r.random() < 0.3 else ""
 if K: body = "(%s) + K" % body
 print(K + "f n x = n match\n    is <= 0 -> %s\n    is == 1 -> %s\n    else -> %s" % (base, ex(2, ["x"], None), body))
 for _ in range(3):
-    print("print(f(%d, %s))" % (r.randint(0, 11), lit()))
+    print("putln(f(%d, %s))" % (r.randint(0, 11), lit()))

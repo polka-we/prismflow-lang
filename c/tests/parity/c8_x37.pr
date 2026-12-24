@@ -1,2 +1,2 @@
 request.words() :: w ->
-    print(w.upper())
+    putln(w.upper())

@@ -1,1 +1,1 @@
-print(int(1e30))
+putln(int(1e30))

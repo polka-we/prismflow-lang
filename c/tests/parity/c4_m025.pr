@@ -1,1 +1,1 @@
-print([].count(3))
+putln(#[].keep(3))

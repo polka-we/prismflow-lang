@@ -2,4 +2,4 @@ k := 3
 f x =
     k = x
     k
-print(f(1))
+putln(f(1))

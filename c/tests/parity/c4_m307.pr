@@ -1,1 +1,1 @@
-print(min(1, 2.5))
+putln(min(1, 2.5))

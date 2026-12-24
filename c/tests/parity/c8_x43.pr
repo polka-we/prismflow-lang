@@ -1,4 +1,4 @@
 o = [[a: 1]] * 2
 o2 := o
 o2[0].a := 9
-print(o, o2)
+putln(o, o2)

@@ -1,1 +1,1 @@
-print(range(5).len())
+putln(#range(5))

@@ -1,1 +1,1 @@
-print("12".chars())
+putln("12".chars())

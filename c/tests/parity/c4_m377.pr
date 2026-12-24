@@ -1,1 +1,1 @@
-print("abc" - 1, "abc" - 5)
+putln("abc" - 1, "abc" - 5)

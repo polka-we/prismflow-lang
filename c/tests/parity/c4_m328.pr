@@ -1,1 +1,1 @@
-print(type(2 ** 70))
+putln(type(2 ** 70))

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.20.0 — 2026-12-23
+**Breaking release: a new naming scheme and a few syntax changes. There is no compatibility mode (the bot and old programs stay on 0.19.x); `tools/prismmigrate.py` converts programs.**
+
+Syntax:
+- `xs has x` replaces `x in xs` (arrays, strings, object keys; `not xs has x`; the hole form `xs has _`).
+- `#x` is the length and applies to the whole postfix chain on its right (`#xs.keep(f)`, `(#xs).str`). `len`, `.len`, `.cnt`, `.count()` are gone.
+- Output is only `put` / `putln` (space-separated arguments). They return their single argument (otherwise `none`). `print` / `write` are gone.
+- `x ~= f` means `x := f(x)`.
+- A call may drop its parentheses at the start of a statement and in one-line `is … ->` arms: `putln a, b`; chains `f g x` = `f(g(x))`.
+- Consecutive lines that each hold one string literal are joined with `\n` (replaces `"""` for multi-line text).
+- `x.f` without parentheses is a call `f(x)` for strings, arrays, streams, numbers and booleans; bound-method references are removed.
+- The words `where` / `select` (`wh`, `sel`, …) are removed.
+- `.or` is allowed as a member name (`x.or(d)`).
+
+Names (one name per operation): `keep`, `fmap`, `part`, `fold`, `has`, `pos`/`rpos`, `rev`, `uniq`, `enum`, `chunks`, `windows`, `by`, `list`, `obj`, `ins`, `padl`/`padr`, `cap`, `cut`, `starts`/`ends`, `unpref`/`unsuf`, `re_full`/`re_has`/`re_find`/`re_all`/`re_sub`/`re_split`, `discard`, `deepcopy`, `del(i)` (strings), `pop(i)` (arrays), `on_error`, `int`/`float`/`str`/`num` (`s.int(16)`, `n.str(16)`), `json`/`unjson`, `binom`, `ords`, `pick`, `cross`, `slot`/`slot_after`, `min(f)`/`max(f)` instead of `min_by`/`max_by`. `repeat`, `sliding`, `request.word`/`request.int` are removed (`req` stays). Old names give an ordinary error.
+
+New:
+- Stages and helpers: `pairs`, `dedupe`, `runs`, `tally`, `index_by`, `top(k, f)`, `at_max` / `at_min`.
+- Text: `s.nums`, `s.parse("move {n} from {a} to {b}")`.
+- Errors as a stream: `.ok`, `.errors`, `.or(default)` (also on a single value).
+- Paths: `at`, `set`, `upd`, `paths`. Objects now accept calls of global functions in method form (`o.at(path)`).
+- Grids: `cells`, `find_all`, `near`, `near8`, `walk`, `dist`.
+- `tools/prismmigrate.py`: converts 0.19 sources (checked on the 0.19.6 test suite: 553 of 562 programs with plain output migrate to identical output; the rest use removed features). It guesses the receiver of `.remove`/`.rem`, rewrites `.repeat`, multi-argument `write`, `request.word/int`; reports what it cannot decide as `MANUAL:`.
+
+Checks: tests 836/836 at JIT 0/1/2, GC=2, POISON; server, concurrency, native, sandbox, CLI, prismcheck suites; JIT and closed-form fuzzers; JS parity; speed unchanged (collatz 1.2 s without JIT, 0.18 s with).
+
 ## 0.19.6 — 2026-12-21
 Speed (C engine, interpreter without JIT):
 - The register bytecode now also compiles functions that pass **variables as call arguments** (`clen(cnext(n), k + 1)`, `mit(x, y, cx, cy, k + 1)`, `div(n, 2)`); before, any such function fell back to the slow tree walk. The "constant argument" rules are kept exactly (a frozen parameter passed on stays frozen; checked against `PRISM_NOVM=1`). Measured with `PRISM_JIT=0 PRISM_CLOSED=0`: collatz 2345 → 1218 ms, mandelbrot 663 → 270 ms (x86-64); functions without such calls (fib) are unchanged.

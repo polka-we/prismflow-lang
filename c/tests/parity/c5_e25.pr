@@ -1,2 +1,2 @@
 n = int(request.line())
-print(n * 2)
+putln(n * 2)

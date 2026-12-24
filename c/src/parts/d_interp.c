@@ -183,6 +183,7 @@ static const char *suggest_list(const char *name, const char *const *list) {
 
 static void drain_val(VM *vm, Value v, int line);
 static Value call_method(VM *vm, Value recv, Str *name, Value *args, int nargs, Node *callee, Env *env, int line, int *found);
+static Value call_method_vis(VM *vm, Value recv, Str *name, Value *args, int nargs, Node *callee, Env *env, int line, int *found);
 static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env);
 static Str *S(VM *vm, const char *s) { return intern(vm, s, (int)strlen(s)); }
 
@@ -664,11 +665,11 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
     if (f->target) {
         if (f->mname && f->nb == -1) {   /* несвязанный метод: первый аргумент — получатель */
             if (nargs < 1) rt(vm, line, "method .%s needs a value to call it on", f->mname->s);
-            int found; Value r = call_method(vm, args[0], f->mname, args + 1, nargs - 1, NULL, NULL, line, &found);
+            int found; Value r = call_method_vis(vm, args[0], f->mname, args + 1, nargs - 1, NULL, NULL, line, &found);
             if (!found) rt(vm, line, "%s has no method .%s", type_of(args[0]), f->mname->s);
             return r;
         }
-        if (f->mname) { int found; Value r = call_method(vm, *f->target, f->mname, args, nargs, NULL, NULL, line, &found); if (!found) rt(vm, line, "%s has no method .%s", type_of(*f->target), f->mname->s); return r; }
+        if (f->mname) { int found; Value r = call_method_vis(vm, *f->target, f->mname, args, nargs, NULL, NULL, line, &found); if (!found) rt(vm, line, "%s has no method .%s", type_of(*f->target), f->mname->s); return r; }
         if (nargs) rt(vm, f->bline, "bound call f:(...) takes no arguments, got %d", nargs);
         return call_fn(vm, *f->target, f->bargs, f->nb, 0, f->bline, NULL);
     }
@@ -1525,7 +1526,7 @@ static Value ev_call(VM *vm, Node *n, Env *env) {
         SETLN(vm, n);
         int found = 0;
         vm->rtcol = m->col; vm->rtline = n->line;
-        Value r = call_method(vm, recv, m->name, args, na, m, env, n->line, &found);
+        Value r = call_method_vis(vm, recv, m->name, args, na, m, env, n->line, &found);
         vm->rtcol = -1;
         if (found) return r;
         f = get_member(vm, recv, m->name, m, env);
@@ -1837,6 +1838,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 if (is_typename(nm->s)) return V_bool(match_typename(nm->s, v));
                 rtn(vm, n, "unknown type \"%s\"", nm->s);
             }
+            if (op == OP_HAS) { Value a = ev(vm, n->a, env); Value b = ev(vm, n->b, env); return V_bool(ev_in(vm, b, a, n->line)); }
             if (op == OP_IN) { Value a = ev(vm, n->a, env); Value b = ev(vm, n->b, env); return V_bool(ev_in(vm, a, b, n->line)); }
             if (op == OP_NC) { Value a = ev(vm, n->a, env); return (a.t == T_NONE || a.t == T_ERR) ? ev(vm, n->b, env) : a; }
             Value a = evq(vm, n->a, env); Value b = evq(vm, n->b, env);

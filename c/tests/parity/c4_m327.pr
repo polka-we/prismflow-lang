@@ -1,1 +1,1 @@
-print(type(1 / 2))
+putln(type(1 / 2))

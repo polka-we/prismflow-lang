@@ -1,1 +1,1 @@
-print(range(5).zip(5).to_list())
+putln(range(5).zip(5).list())

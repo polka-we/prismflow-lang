@@ -1,1 +1,1 @@
-print(range(5).unique())
+putln(range(5).uniq())

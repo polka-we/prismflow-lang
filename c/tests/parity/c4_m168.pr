@@ -1,1 +1,1 @@
-print([].take(-1))
+putln([].take(-1))

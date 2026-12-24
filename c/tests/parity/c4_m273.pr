@@ -1,1 +1,1 @@
-print("12".count("и"))
+putln("12".count("и"))

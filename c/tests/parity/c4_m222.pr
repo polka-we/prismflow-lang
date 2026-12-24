@@ -1,1 +1,1 @@
-print("12".split(""))
+putln("12".split(""))

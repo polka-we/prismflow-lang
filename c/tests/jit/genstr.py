@@ -14,8 +14,8 @@ else: out.append('u := "%s"' % rs(R.randrange(1, 50)))
 out += ["a := 0", "b := 0", "c := 0"]
 def idx(v):
     e = idx0(v)
-    return "(%s) %% len(%s)" % (e, v) if R.random() < 0.97 else e
-def idx0(v): return R.choice(["i", "i + 1", "i - 1", "len(%s) - 1 - i" % v, "(i * 3) %% len(%s)" % v, "i % 7"])
+    return "(%s) %% #%s" % (e, v) if R.random() < 0.97 else e
+def idx0(v): return R.choice(["i", "i + 1", "i - 1", "#%s - 1 - i" % v, "(i * 3) %% #%s" % v, "i % 7"])
 def cond(i):
     k = R.random()
     if k < 0.3: return "s[%s] == %s" % (idx("s"), lit())
@@ -24,7 +24,7 @@ def cond(i):
     if k < 0.85: return "ord(s[%s]) %s %d" % (idx("s"), R.choice(["<", ">", "==", ">=", "<="]), R.randrange(30, 125))
     return "ord(t[%s]) + ord(s[%s]) %s %d" % (idx("t"), idx("s"), R.choice(["<", ">"]), R.randrange(100, 240))
 for _ in range(R.randrange(2, 5)):
-    k = R.random(); n = R.choice(["len(s)", "len(t)", "len(u)", "50", "len(s) + 3"])
+    k = R.random(); n = R.choice(["#s", "#t", "#u", "50", "#s + 3"])
     out.append("range(%s)::i ->" % n)
     if k < 0.35:
         out.append("    %s match" % ("s[%s]" % idx("s")))
@@ -37,7 +37,7 @@ for _ in range(R.randrange(2, 5)):
         out.append("        else -> b += 1")
     elif k < 0.85:
         out.append("    a += ord(s[%s]) * (i %% 5)" % idx("s"))
-        out.append("    c := c + len(t)")
+        out.append("    c := c + #t")
     else:
         out.append("    (s[%s] == t[%s]) match" % (idx("s"), idx("t")))
         out.append("        is true -> a += 1")
@@ -48,5 +48,5 @@ if R.random() < 0.5:
     out.append("    ch match")
     out.append("        is %s -> a += 1" % lit())
     out.append("        else -> c += 1")
-out.append("print(a, b, c)")
+out.append("putln(a, b, c)")
 print("\n".join(out))

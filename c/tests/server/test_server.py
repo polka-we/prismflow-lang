@@ -47,14 +47,14 @@ s = Server(r'''
 users := [[id: 1, name: "ann"], [id: 2, name: "bob"]]
 home req = http.html("<h1>home</h1>")
 user req =
-    id = req.params.id.to_int()
+    id = req.params.id.int()
     u = users.find(x -> x.id == id)
     u match
         is none -> http.status(404, "no such user")
         else -> http.json(u)
 add req =
-    users += req.body.json()
-    http.json([count: len(users)], 201)
+    users += req.body.unjson
+    http.json([count: #users], 201)
 cookie req =
     r := http.text("cookie set")
     r.headers.set_cookie := [http.cookie("a", "1", [max_age: 60, http_only: true]), http.cookie("b", "2")]
@@ -62,7 +62,9 @@ cookie req =
 me req = http.json([ip: req.ip, ua: req.headers.user_agent, cookies: req.cookies, q: req.query, f: req.form, m: req.method, v: req.version])
 boom req = 1 + none
 silent req = none
-nothing req = print("handled but no reply")
+nothing req =
+    putln("handled but no reply")
+    none
 direct req = req.reply("direct", 201)
 code req = req.reply(418)
 asfile req = http.file("pub/a.css")
@@ -110,12 +112,12 @@ s = Server(r'''
 n := 0
 http.listen(0, [debug: true, quiet: false]):: req
     n += 1
-    is req.path == "/err" -> print(1 + none)
+    is req.path == "/err" -> putln(1 + none)
     is req.path == "/stop" ->
         req.reply("bye")
         stop
     req.reply(`#{n} {req.method} {req.path}`)
-print("loop ended")
+putln("loop ended")
 ''')
 try:
     st, h, b, _ = s.get("/a");   check("stream reply", st == 200 and b == b"#1 GET /a", b)
@@ -126,7 +128,7 @@ finally: s.close()
 
 # ---------------------------------------------------------------- protocol edge cases
 s = Server(r'''
-h req = http.json([m: req.method, n: len(req.body), p: req.path, ct: req.headers.content_type])
+h req = http.json([m: req.method, n: #req.body, p: req.path, ct: req.headers.content_type])
 http.serve(0, h, [max_body: 1000, timeout: 800])
 ''')
 try:
@@ -193,14 +195,14 @@ on_http ev =
     else -> ev.reply("plain http")
 on_msg ev =
     is ev.data == "bye" -> ev.close(1000)
-    is ev.data == "boom" -> print(1 + none)
-    is ev.data == "count" -> ev.send(`clients: {len(http.clients())}`)
+    is ev.data == "boom" -> putln(1 + none)
+    is ev.data == "count" -> ev.send(`clients: {#http.clients()}`)
     else -> http.broadcast(`[{ev.id}] {ev.data}`)
 http.listen(0):: ev
     ev.kind match
         is "http" -> on_http(ev)
         is "message" -> on_msg(ev)
-        is "close" -> print("closed", ev.id, ev.code)
+        is "close" -> putln("closed", ev.id, ev.code)
         else -> none
 ''')
 try:
@@ -229,14 +231,14 @@ try:
 finally: s.close()
 
 # ---------------------------------------------------------------- off by default, options
-p = subprocess.run([PRISM, "-e", "print(http.listen(0))"], capture_output=True, text=True)
+p = subprocess.run([PRISM, "-e", "putln(http.listen(0))"], capture_output=True, text=True)
 check("disabled by default", "server is disabled" in p.stdout, p.stdout + p.stderr)
 s = Server("http.listen(0, [host: \"0.0.0.0\", cors: true]):: req\n    req.reply(\"x\")\n")
 try:
     st, h, b, _ = s.get("/");  check("cors header", h.get("access-control-allow-origin") == "*")
     r = s.raw(b"OPTIONS /x HTTP/1.1\r\nHost: x\r\nOrigin: o\r\nAccess-Control-Request-Method: POST\r\n\r\n"); check("cors preflight", r.startswith(b"HTTP/1.1 204") and b"Access-Control-Allow-Methods" in r, r)
 finally: s.close()
-p = subprocess.run([PRISM, "--serve", "-e", "print(http.listen(0, [bogus: 1]))"], capture_output=True, text=True)
+p = subprocess.run([PRISM, "--serve", "-e", "putln(http.listen(0, [bogus: 1]))"], capture_output=True, text=True)
 check("bad option", "bad option 'bogus'" in p.stdout, p.stdout)
 print("server tests:", "all passed" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)

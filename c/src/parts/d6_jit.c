@@ -596,7 +596,7 @@ static const char *const JIT_MNAME[] = { "sin", "cos", "tan", "atan", "exp", "lo
 static int jc_native(JC *c, Node *n, int nat) {
     const char *nm = NATNAMES[nat] ? NATNAMES[nat] : "";
     int isabs = !strcmp(nm, "abs"), ismin = !strcmp(nm, "min"), ismax = !strcmp(nm, "max"), isrnd = !strcmp(nm, "random");
-    int issq = !strcmp(nm, "sqrt"), isfl = !strcmp(nm, "floor"), isce = !strcmp(nm, "ceil"), isro = !strcmp(nm, "round"), isdv = !strcmp(nm, "div"), isln = !strcmp(nm, "len"), isord = !strcmp(nm, "ord");
+    int issq = !strcmp(nm, "sqrt"), isfl = !strcmp(nm, "floor"), isce = !strcmp(nm, "ceil"), isro = !strcmp(nm, "round"), isdv = !strcmp(nm, "div"), isln = !strcmp(nm, "len") || !strcmp(nm, "#"), isord = !strcmp(nm, "ord");
     for (int mi = 0; mi < JIT_NMATH; mi++) if (!strcmp(nm, JIT_MNAME[mi])) {
         int two = mi == 8, lg = mi == 7 && n->n == 2;
         if (n->n != (two || lg ? 2 : 1)) { jc_fail(c, "math function arguments"); return 0; }

@@ -5,4 +5,4 @@ range(5) :: i ->
         t2 = [i, j]
         tmp += t2
     res += [tmp]
-print(res)
+putln(res)

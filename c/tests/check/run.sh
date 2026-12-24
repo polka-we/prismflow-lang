@@ -9,10 +9,10 @@ for f in tests/*/*.pr examples/*.pr; do
   fi
 done
 out=$(./prismcheck tests/check/bad1.pr)
-for m in 'undefined variable "z"' 'Did you mean: "print"' 'used before its declaration' 'already declared as a constant' 'cannot be reassigned' 'not a function' 'unreachable code' 'never used'; do
+for m in 'undefined variable "z"' 'Did you mean: "putln"' 'used before its declaration' 'already declared as a constant' 'cannot be reassigned' 'not a function' 'unreachable code' 'never used'; do
   echo "$out" | grep -q "$m" || { echo "MISSING: $m"; bad=$((bad+1)); }
 done
 [ "$(./prismcheck -q -e 'x = 1
-print(x)'; echo $?)" = 0 ] || { echo "clean program flagged"; bad=$((bad+1)); }
+putln(x)'; echo $?)" = 0 ] || { echo "clean program flagged"; bad=$((bad+1)); }
 ./prismcheck -q -e 'x = (' >/dev/null; [ $? = 1 ] || { echo "syntax error not detected"; bad=$((bad+1)); }
 echo "prismcheck tests: bad=$bad"; [ $bad = 0 ]

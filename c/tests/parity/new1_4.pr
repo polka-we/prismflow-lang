@@ -1,1 +1,1 @@
-print("ab".repeat(2), "5".pad_left(3, "0"), "x".pad_right(3, "."), "я".pad_left(3))
+putln("ab" * 2, "5".padl(3, "0"), "x".padr(3, "."), "я".padl(3))

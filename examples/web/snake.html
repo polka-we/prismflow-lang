@@ -22,7 +22,7 @@ alive := true
 
 place_food() =
     p = [int(random() * N), int(random() * N)]
-    is p in snake -> place_food()
+    is snake has p -> place_food()
     else -> p
 
 turn(dx, dy) =
@@ -40,10 +40,10 @@ step() =
     is alive ->
         dir := next_dir
         head = [snake[0][0] + dir[0], snake[0][1] + dir[1]]
-        is head[0] < 0 or head[0] >= N or head[1] < 0 or head[1] >= N or head in snake ->
+        is head[0] < 0 or head[0] >= N or head[1] < 0 or head[1] >= N or snake has head ->
             alive := false
         else ->
-            snake.insert(0, head)
+            snake.ins(0, head)
             is head == food ->
                 score += 1
                 food := place_food()
@@ -60,10 +60,10 @@ draw() =
 
 js.document.on_keydown:: e ->
     k = e.key
-    is k in ["ArrowUp", "w"] -> turn(0, -1)
-    is k in ["ArrowDown", "s"] -> turn(0, 1)
-    is k in ["ArrowLeft", "a"] -> turn(-1, 0)
-    is k in ["ArrowRight", "d"] -> turn(1, 0)
+    is ["ArrowUp", "w"] has k -> turn(0, -1)
+    is ["ArrowDown", "s"] has k -> turn(0, 1)
+    is ["ArrowLeft", "a"] has k -> turn(-1, 0)
+    is ["ArrowRight", "d"] has k -> turn(1, 0)
     is k == " " and not alive -> restart()
 
 tx := 0

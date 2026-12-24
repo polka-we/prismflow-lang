@@ -1,2 +1,2 @@
 f x = x + "a"
-print(f(1))
+putln(f(1))

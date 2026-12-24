@@ -4,10 +4,10 @@ read x =
 twice x =
     a = read(x)?
     a + 1
-print(twice(5), twice(-1))
+putln(twice(5), twice(-1))
 chain x = read(x)? + read(x + 1)?
-print(chain(1), chain(-2))
-print(twice(-3).catch_error(e -> "caught " + e.message))
-r = [1, -2, 3] sel twice(_)
-print(r.to_list())
-print(system.version.len() > 0, system.os.len() > 0, system.env("PRISM_NO_SUCH_VAR_X"))
+putln(chain(1), chain(-2))
+putln(twice(-3).on_error(e -> "caught " + e.message))
+r = [1, -2, 3].map(twice(_))
+putln(r.list())
+putln(#system.version > 0, #system.os > 0, system.env("PRISM_NO_SUCH_VAR_X"))

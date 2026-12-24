@@ -1,1 +1,1 @@
-print([].sort())
+putln([].sort())

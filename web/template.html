@@ -182,27 +182,27 @@ arr.remove(0) // убрать по индексу
 arr.pop()     // убрать и вернуть последний
 arr.pop(1)    // убрать и вернуть по индексу
 b := arr.copy() // независимая копия
-c := arr.dcopy() // глубокая копия
+c := arr.deepcopy() // глубокая копия
 d := arr        // ссылка: оба имени меняют один массив</pre><p>Блоки пишутся <b>отступами</b>, фигурных скобок в языке нет. Типы: int, float, string, bool, none, массив, объект, error. Массивы и объекты передаются по ссылке; <code>b = a</code> для изменяемого <code>a</code> — ошибка: пишите <code>b := a</code> или <code>b = a.copy()</code>.</p></section>
       <section><h3>Числа</h3><pre>5       // int (любой размер)
 5.0     // float
 7 / 2   // 3.5: / всегда float
 div(7, 2) // 3: целое деление
-int(3.9) float(2) "12".to_int()
-"1.5".to_float()
+int(3.9) float(2) "12".int()
+"1.5".float()
 a[2.0]  // ошибка: индекс — int</pre><p><code>is number</code> подходит обоим типам, <code>is int</code> и <code>is float</code> — каждому.</p></section>
       <section><h3>is-выражение и when</h3><pre>s = is n &gt; 9 -&gt; "много" else -&gt; "мало"
 g = is n &gt; 90 -&gt; "A"
     is n &gt; 80 -&gt; "B"
     else -&gt; "C"
 is ready -&gt; start()      // else можно опустить
-job = print:("готово")   // отложенный вызов
+job = putln:("готово")   // отложенный вызов
 job()
-print:(a[i]) when i &lt; n  // колбэк без аргументов</pre><p>Строки <code>is</code> подряд — одна цепочка: срабатывает первая подходящая. Аргументы <code>f:(…)</code> вычисляются сразу, но при <code>when</code> — только если условие истинно.</p></section>
+putln:(a[i]) when i &lt; n  // колбэк без аргументов</pre><p>Строки <code>is</code> подряд — одна цепочка: срабатывает первая подходящая. Аргументы <code>f:(…)</code> вычисляются сразу, но при <code>when</code> — только если условие истинно.</p></section>
       <section><h3>Поток управления без while</h3><pre>range(10)::i
     is i % 2 == 0 -&gt; next   // пропустить элемент
     is i &gt; 7 -&gt; stop        // закончить цикл
-    print(i)
+    putln(i)
 find x =                    // ранний return
     xs::y
         is y &gt; x -&gt; return y
@@ -212,12 +212,12 @@ queue:: v                   // рабочий список: видит допи�
 a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>filter</code>/<code>flat_map</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
       <section><h3>Стандартная библиотека</h3><pre>lcm factorial comb prod bit_count isqrt
 until iterate unfold
-bisect_left bisect_right partition_point
+slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
 transpose rotate product
-combinations(xs, k) permutations(xs)
+pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod
-s.remove(i) s.insert(i, t)   // строки: новая строка</pre><p>Библиотека написана на самом Prismflow. Встроенные имена можно перекрыть своей переменной: <code>sum := 0</code> допустимо.</p></section>
+s.del(i) s.ins(i, t)   // строки: новая строка</pre><p>Библиотека написана на самом Prismflow. Встроенные имена можно перекрыть своей переменной: <code>sum := 0</code> допустимо.</p></section>
       <section><h3>Схемы</h3><pre>t = [
   [18, "Kirill"]
   [19, "Alena"]
@@ -236,17 +236,17 @@ f([age:, name:]) = name // шаблон объекта
 inc = _ + 1             // безымянная: _ , _1 , _2
 twice(_ * 2, 5)         // _ в аргументе вызова
 add(1, _)               // голый _ - частичный вызов</pre><p>Параметры названы в заголовке или это «дырки» <code>_</code>. Одиночный <code>_</code> - один и тот же аргумент, для нескольких <code>_1</code>, <code>_2</code>. В аргументе метода (<code>.map(_ * 2)</code>), в теле <code>::</code> и в правой части <code>x = ...</code> дырки образуют функцию. Лямбда в одну строку: <code>x -> x + 1</code>. Заголовок без параметров: <code>имя =</code> и тело ниже. Если в теле есть <code>_</code>, это функция (<code>k = _</code> называет параметр <code>k</code>), иначе - значение блока. Блочная функция (заголовок кончается на <code>=</code>) возвращает значение последнего выражения в теле либо то, что указано в <code>return</code>; если последняя строка - присваивание, результат <code>none</code>.</p></section>
-      <section><h3>Диапазоны и перебор</h3><pre>range(5)::print          // 0..4
-range(1, 10, 3)::print  // 1 4 7
+      <section><h3>Диапазоны и перебор</h3><pre>range(5)::putln          // 0..4
+range(1, 10, 3)::putln  // 1 4 7
 range(10, 0, -1)        // 10..1
-5 in range(1, 10)       // true
+range(1, 10) has 5       // true
 0 &lt;= x &lt; 10            // цепочка
 s[1..4] s[..3] s[-3..]  // срезы
-arr::i,x -&gt; print(i, x)  // индекс и значение
-obj::k,v -&gt; print(k, v)  // ключ и значение
-users::u -&gt; print(u)     // имя элемента
+arr::i,x -&gt; putln(i, x)  // индекс и значение
+obj::k,v -&gt; putln(k, v)  // ключ и значение
+users::u -&gt; putln(u)     // имя элемента
 users::u                // или строка «::u» и тело с отступом
-    print(u)</pre><p><code>range(начало, конец, шаг)</code>: конец не включается, начало по умолчанию 0. Срез <code>[от..до]</code>: минус считает с конца.</p></section>
+    putln(u)</pre><p><code>range(начало, конец, шаг)</code>: конец не включается, начало по умолчанию 0. Срез <code>[от..до]</code>: минус считает с конца.</p></section>
       <section><h3>Типы и методы</h3><pre>type Point [x, y]
 type User [name, age = 18]
 p = Point(1, 2)
@@ -260,31 +260,31 @@ move(Point p, d) =
 q := Point(0, 0)
 q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.dcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
-    is % 2 == 0 -> print("чётное")
-    is x > 100 ->
-        print("много")   // ветка-блок
-    is [age: 18] -> print("18")
-    is [a, ...rest] -> print(a)
-    is error -> print("ошибка")
-    else -> none</pre><p><code>else</code> обязателен. Условие должно быть bool.</p></section>
-      <section><h3>Потоки</h3><pre>range(5)::print
+    is % 2 == 0 -&gt; putln("чётное")
+    is x &gt; 100 -&gt;
+        putln("много")   // ветка-блок
+    is [age: 18] -&gt; putln("18")
+    is [a, ...rest] -&gt; putln(a)
+    is error -&gt; putln("ошибка")
+    else -&gt; none</pre><p><code>else</code> обязателен. Условие должно быть bool.</p></section>
+      <section><h3>Потоки</h3><pre>range(5)::putln
 range(1, 6).map(_ * _)
 f.from(1).take(5)
 f.from(1).take_while(_ &lt; 9)
 xs::par x -&gt; ...  // без записи во внешние</pre><p>Поток ленивый. Оператор-выражение выполняет его до конца. Цепочки над массивами идут поэлементно.</p></section>
-      <section><h3>Методы</h3><pre>filter map find any all count
-reduce(0, _1 + _2)  sum avg
+      <section><h3>Методы</h3><pre>keep map find any all
+fold(0, _1 + _2)  sum avg
 take skip take_while skip_while
 sort(-_.age) sort([_.a, -_.b])  // ключ-массив: по a, затем по b убыв.
-zip flat enumerate
+zip flat enum pairs dedupe runs
 expand(дети) expand(дети, выход) expand_bfs(дети)  // обход вглубь / вширь
-unique chunk(n) window(n) group_by(f)
-len first last join(разд) lines chars
+uniq chunks(n) windows(n) by(f) tally index_by(f)
+#_ first last join(разд) lines chars
 split()  // по любым пробелам, без пустых
 split(разд)  // по разделителю
-upper lower trim contains replace
-index_of count(f) scan partition flat_map min_by max_by
-to_int to_float interpret
+upper lower trim has replace
+pos scan part fmap min(f) max(f) top(k) at_max
+int float num unjson interpret nums parse(шаблон)
 par copy dcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
 user = [name: "Аня", age: 20]  // объект
@@ -293,30 +293,30 @@ user.name  nums[0]  user.age := 21
 [age:, name:] = user            // распаковка
 [age: years] = user             // с переименованием
 [first, ...rest] = nums</pre><p>Объект — именованный массив: ключи пишутся через <code>:</code>. Смешивать элементы с ключами и без нельзя.</p></section>
-      <section><h3>where и select</h3><pre>users where .age &gt; 17 select .name :: print
-adults = users where _.age &gt; 17
+      <section><h3>keep и map</h3><pre>users.keep(.age &gt; 17).map(.name) :: putln
+adults = users.keep(_.age &gt; 17)
 names = users
-    where .age &gt; 17
-    select .name</pre><p><code>where</code> — фильтр, <code>select</code> — преобразование. Ведущая <code>.имя</code> значит <code>_.имя</code>, а <code>["имя"]</code> — <code>_["имя"]</code> (то же поле: <code>obj.x</code> и <code>obj["x"]</code> равны). Слова ниже по приоритету, чем <code>and</code>/<code>or</code>; пишутся после выражения, поэтому слева стоит целое выражение. Те же действия: <code>.filter(…)</code> и <code>.map(…)</code>.</p></section>
+    .keep(.age &gt; 17)
+    .map(.name)</pre><p><code>keep(f)</code> — фильтр, <code>map(f)</code> — преобразование. Ведущая <code>.имя</code> значит <code>_.имя</code>, а <code>["имя"]</code> — <code>_["имя"]</code> (то же поле: <code>obj.x</code> равно <code>obj["x"]</code>).</p></section>
       <section><h3>Строки</h3><pre>`{x} + 1 = {x + 1}`   // подстановка
-"""многострочная"""
+"многострочная"
 "{x}".interpret()     // из переменной
 a ?? "запасное"       // для none/error
 user?.name            // none, если user none
 [...a, 0, ...b]       // раскрытие
 [...old, age: 19]
 [...a, ...b]          // слияние объектов
-s.find_all_re("""\d+""")   // регулярные выражения: find_re, replace_re, split_re…
+s.re_all("\\d+")   // регулярные выражения: re_find, re_sub, re_split…
 xs.concat(ys)         // склейка массивов, вложенные не раскрываются
 xs[0..9..2]  xs[...-1]    // срез с шагом; "abc".sort() — новая строка
-f.catch_error(e -> 0)       // перехват ошибок
-f:(x).catch_error(e -> e.message)
+f.on_error(e -&gt; 0)       // перехват ошибок
+f:(x).on_error(e -&gt; e.message)
 s.skip(1) s.take(3) s - 1
 "а б  в".split()</pre></section>
       <section><h3>Переносы строк</h3><pre>range(10)
-    .filter(i -&gt; i &gt; 3)
+    .keep(i -&gt; i &gt; 3)
     ::i
-        print(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> или оператора. Старый синтаксис со скобками <code>{}</code>: первая строка <code>// syntax: v1</code>.</p></section>
+        putln(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> или оператора. Старый синтаксис со скобками <code>{}</code>: первая строка <code>// syntax: v1</code>.</p></section>
       <section><h3>Время и ожидание</h3><pre>time.wait(500)        // пауза в мс: программы или функции
 f() =                 // тело с time.wait ждёт только f
     time.wait(100)
@@ -348,14 +348,14 @@ arr.remove(0) // remove by index
 arr.pop()     // remove and return the last
 arr.pop(1)    // remove and return by index
 b := arr.copy() // independent copy
-c := arr.dcopy() // deep copy
+c := arr.deepcopy() // deep copy
 d := arr        // reference: both names change one array</pre><p>Blocks are written with <b>indentation</b>, there are no curly braces. Types: int, float, string, bool, none, array, object, error. Arrays and objects are passed by reference; <code>b = a</code> for a mutable <code>a</code> is an error: write <code>b := a</code> or <code>b = a.copy()</code>.</p></section>
       <section><h3>Numbers</h3><pre>5       // int (any size)
 5.0     // float
 7 / 2   // 3.5: / is always float
 div(7, 2) // 3: integer division
-int(3.9) float(2) "12".to_int()
-"1.5".to_float()
+int(3.9) float(2) "12".int()
+"1.5".float()
 0.1d + 0.2d == 0.3d  // exact decimals
 precision(30)        // all fractions exact
 a[2.0]  // error: an index must be int</pre><p><code>is number</code> matches both types, <code>is int</code> and <code>is float</code> match one each.</p></section>
@@ -364,13 +364,13 @@ g = is n &gt; 90 -&gt; "A"
     is n &gt; 80 -&gt; "B"
     else -&gt; "C"
 is ready -&gt; start()      // else may be omitted
-job = print:("done")     // deferred call
+job = putln:("done")     // deferred call
 job()
-print:(a[i]) when i &lt; n  // callback without arguments</pre><p>Consecutive <code>is</code> lines form one chain: the first match wins. Arguments of <code>f:(…)</code> are evaluated at once, but with <code>when</code> only if the condition is true.</p></section>
+putln:(a[i]) when i &lt; n  // callback without arguments</pre><p>Consecutive <code>is</code> lines form one chain: the first match wins. Arguments of <code>f:(…)</code> are evaluated at once, but with <code>when</code> only if the condition is true.</p></section>
       <section><h3>Control flow without while</h3><pre>range(10)::i
     is i % 2 == 0 -&gt; next   // skip this item
     is i &gt; 7 -&gt; stop        // end the loop
-    print(i)
+    putln(i)
 find x =                    // early return
     xs::y
         is y &gt; x -&gt; return y
@@ -386,7 +386,7 @@ t[0].age   // 18</pre><p>Rows of different length cause an error.</p></section>
       <section><h3>Functions</h3><pre>sum a b = a + b         // expression
 sum(a, b) = a + b       // with parentheses
 greet name =            // "=" at the end of the line and an indented body
-    print(name)
+    putln(name)
 fact 0 = 1              // by cases
 fact &lt; 0 = none         // argument condition: &lt; &gt; &lt;= &gt;= == != %
 fact n = n * fact(n - 1)
@@ -396,17 +396,17 @@ f([age:, name:]) = name // object pattern
 inc = _ + 1             // anonymous: _ , _1 , _2
 twice(_ * 2, 5)         // _ in a call argument
 add(1, _)               // a bare _ is a partial call</pre><p>Parameters are named in the header or are <code>_</code> "holes". A single <code>_</code> is one and the same argument; use <code>_1</code>, <code>_2</code> for several. In a method argument (<code>.map(_ * 2)</code>), in a <code>::</code> body and on the right of <code>x = ...</code> the holes make a function. One-line lambda: <code>x -> x + 1</code>. A header without parameters: <code>name =</code> and a body below. If the body has <code>_</code> it is a function (<code>k = _</code> names the parameter <code>k</code>), otherwise it is a block value. A block function (header ends with <code>=</code>) returns the value of its last expression or what <code>return</code> says; if the last line is an assignment, it returns <code>none</code>.</p></section>
-      <section><h3>Ranges and iteration</h3><pre>range(5)::print          // 0..4
-range(1, 10, 3)::print  // 1 4 7
+      <section><h3>Ranges and iteration</h3><pre>range(5)::putln          // 0..4
+range(1, 10, 3)::putln  // 1 4 7
 range(10, 0, -1)        // 10..1
-5 in range(1, 10)       // true
+range(1, 10) has 5       // true
 0 &lt;= x &lt; 10            // chained comparison
 s[1..4] s[..3] s[-3..]  // slices
-arr::i,x -&gt; print(i, x)  // index and value
-obj::k,v -&gt; print(k, v)  // key and value
-users::u -&gt; print(u)     // name of the item
+arr::i,x -&gt; putln(i, x)  // index and value
+obj::k,v -&gt; putln(k, v)  // key and value
+users::u -&gt; putln(u)     // name of the item
 users::u                // or a "::u" line and an indented body
-    print(u)</pre><p><code>range(start, end, step)</code>: the end is excluded, start defaults to 0. Slice <code>[from..to]</code>: a minus counts from the end.</p></section>
+    putln(u)</pre><p><code>range(start, end, step)</code>: the end is excluded, start defaults to 0. Slice <code>[from..to]</code>: a minus counts from the end.</p></section>
       <section><h3>Types and methods</h3><pre>type Point [x, y]
 type User [name, age = 18]
 p = Point(1, 2)
@@ -420,40 +420,40 @@ move(Point p, d) =
 q := Point(0, 0)
 q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.dcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
-    is % 2 == 0 -&gt; print("even")
+    is % 2 == 0 -&gt; putln("even")
     is x &gt; 100 -&gt;
-        print("big")     // block branch
-    is [age: 18] -&gt; print("18")
-    is [a, ...rest] -&gt; print(a)
-    is error -&gt; print("error")
+        putln("big")     // block branch
+    is [age: 18] -&gt; putln("18")
+    is [a, ...rest] -&gt; putln(a)
+    is error -&gt; putln("error")
     else -&gt; none</pre><p><code>else</code> is required. The condition must be bool.</p></section>
-      <section><h3>Streams</h3><pre>range(5)::print
+      <section><h3>Streams</h3><pre>range(5)::putln
 range(1, 6).map(_ * _)
 f.from(1).take(5)
 f.from(1).take_while(_ &lt; 9)
 s.until(x -&gt; x &gt; 5)          // up to the first match
 xs::par x -&gt; ...  // no writes to outer variables</pre><p>A stream is lazy. A statement-level stream runs to the end; if the last expression of a block is a stream, it is returned as the block value. Chains over arrays run element by element.</p></section>
-      <section><h3>Methods</h3><pre>filter map find any all count
-reduce(0, _1 + _2)  sum avg
+      <section><h3>Methods</h3><pre>keep map find any all
+fold(0, _1 + _2)  sum avg
 take skip take_while skip_while
 sort(-_.age) sort([_.a, -_.b])  // array key: by a, then by b descending
-zip flat enumerate
+zip flat enum pairs dedupe runs
 expand(kids) expand(kids, exit) expand_bfs(kids)  // depth / breadth walk
-unique chunk(n) window(n) group_by(f)
-len first last join(sep) lines chars
+uniq chunks(n) windows(n) by(f) tally index_by(f)
+#_ first last join(sep) lines chars
 split()  // on any whitespace, no empty pieces
 split(sep)  // on the separator
-upper lower trim contains replace
-index_of count(f) scan partition flat_map min_by max_by
-remove(i) insert(i, s)  // strings: return a new string
-to_int to_float interpret
+upper lower trim has replace
+pos scan part fmap min(f) max(f) top(k) at_max
+remove(i) ins(i, s)  // strings: return a new string
+int float num unjson interpret nums parse(шаблон)
 par copy dcopy</pre></section>
       <section><h3>Standard library</h3><pre>lcm factorial comb prod bit_count isqrt
 until iterate unfold
-bisect_left bisect_right partition_point
+slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
 transpose rotate product
-combinations(xs, k) permutations(xs)
+pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod</pre><p>The library is written in Prismflow itself. Built-in names can be shadowed by your own variable: <code>sum := 0</code> is fine.</p></section>
       <section><h3>Arrays and objects</h3><pre>nums = [1, 2, 3]
 user = [name: "Anna", age: 20]  // object
@@ -462,30 +462,30 @@ user.name  nums[0]  user.age := 21
 [age:, name:] = user            // unpacking
 [age: years] = user             // with renaming
 [first, ...rest] = nums</pre><p>An object is a named array: keys are written with <code>:</code>. Mixing items with and without keys is not allowed.</p></section>
-      <section><h3>where and select</h3><pre>users where .age &gt; 17 select .name :: print
-adults = users where _.age &gt; 17
+      <section><h3>keep and map</h3><pre>users.keep(.age &gt; 17).map(.name) :: putln
+adults = users.keep(_.age &gt; 17)
 names = users
-    where .age &gt; 17
-    select .name</pre><p><code>where</code> filters, <code>select</code> transforms. A leading <code>.name</code> means <code>_.name</code>, and <code>["name"]</code> means <code>_["name"]</code> (the same field: <code>obj.x</code> equals <code>obj["x"]</code>). The words bind more loosely than <code>and</code>/<code>or</code>; they follow an expression, so the left side is a whole expression. Same as <code>.filter(…)</code> and <code>.map(…)</code>.</p></section>
+    .keep(.age &gt; 17)
+    .map(.name)</pre><p><code>keep(f)</code> filters, <code>map(f)</code> transforms. A leading <code>.name</code> means <code>_.name</code>, and <code>["name"]</code> means <code>_["name"]</code> (the same field: <code>obj.x</code> equals <code>obj["x"]</code>).</p></section>
       <section><h3>Strings</h3><pre>`{x} + 1 = {x + 1}`   // interpolation
-"""multi-line"""
+"multi-line"
 "{x}".interpret()     // from a variable
 a ?? "fallback"       // for none/error
 user?.name            // none if user is none
 [...a, 0, ...b]       // spread
 [...old, age: 19]
 [...a, ...b]          // merge objects
-s.find_all_re("""\d+""")   // regular expressions: find_re, replace_re, split_re...
+s.re_all("\\d+")   // regular expressions: find_re, replace_re, split_re...
 xs.concat(ys)         // join arrays, inner ones stay
 xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
-f.catch_error(e -> 0)       // catch errors
-f:(x).catch_error(e -> e.message)
+f.on_error(e -&gt; 0)       // catch errors
+f:(x).on_error(e -&gt; e.message)
 s.skip(1) s.take(3) s - 1
 "a b  c".split()</pre></section>
       <section><h3>Line breaks</h3><pre>range(10)
-    .filter(i -&gt; i &gt; 3)
+    .keep(i -&gt; i &gt; 3)
     ::i
-        print(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> or an operator continue the expression. Old brace syntax: put <code>// syntax: v1</code> on the first line.</p></section>
+        putln(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> or an operator continue the expression. Old brace syntax: put <code>// syntax: v1</code> on the first line.</p></section>
       <section><h3>Time and waiting</h3><pre>time.wait(500)        // pause in ms: the program or a function
 f() =                 // a body with time.wait waits only f
     time.wait(100)
@@ -505,7 +505,7 @@ request.ints()   // all integers of the input as a stream
 lib = from("my_lib")
 lib.square(3)
 file.read("a.txt") http.get(url)  // host must allow it
-text.json() json_str(x)</pre></section>
+text.unjson() json(x)</pre></section>
     </div>
   </details>
 </div>

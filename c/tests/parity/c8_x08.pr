@@ -1,1 +1,1 @@
-print([[1], 2].sort(_))
+putln([[1], 2].sort(_))

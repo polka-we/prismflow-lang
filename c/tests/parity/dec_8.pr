@@ -1,1 +1,1 @@
-print(dec([1]))
+putln(dec([1]))

@@ -1,1 +1,1 @@
-print(range(5).index_of(9))
+putln(range(5).pos(9))

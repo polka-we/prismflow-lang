@@ -1,1 +1,1 @@
-print([].avg(1))
+putln([].avg(1))

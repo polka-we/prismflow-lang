@@ -7,14 +7,14 @@ gu s =
     [1, 2, 3, 4, 5]
 confirm acc =
     more = gu(0)
-    is more.len() == 0 -> return acc
+    is #more == 0 -> return acc
     confirm(acc.concat(more))
 last := 0
 tick.from(0):: i
     r = confirm([])
-    last := r.len()
+    last := #r
     is i > 120000 -> stop
-print(last)
+putln(last)
 
 // значения, созданные в итерациях ВНУТРИ функции, возвращаются корректно
 find_first xs =
@@ -25,8 +25,8 @@ find_first xs =
 keep := []
 range(2000):: i
     keep += [find_first([1, 2, 3, 4])]
-    is i == 0 -> print(keep[0])
-print(keep.len(), keep[1999])
+    is i == 0 -> putln(keep[0])
+putln(#keep, keep[1999])
 
 nest n =
     range(n):: a
@@ -36,7 +36,7 @@ nest n =
 out := []
 range(1000):: k
     out += nest(5)
-print(out.len(), out[999])
+putln(#out, out[999])
 
 mkobj i =
     o = [id: i, tags: [`a{i}`, `b{i}`]]
@@ -45,7 +45,7 @@ store := [:]
 range(3000):: i
     o = mkobj(i)
     is i % 500 == 0 -> store[`k{i}`] := o
-print(store.keys().len(), store.k1500.tags)
+putln(#store.keys(), store.k1500.tags)
 
 fib_pair n =
     is n < 2 -> return [n, n]
@@ -54,4 +54,4 @@ fib_pair n =
 res := []
 range(500):: i
     res += [fib_pair(30)]
-print(res[499])
+putln(res[499])

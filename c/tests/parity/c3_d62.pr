@@ -1,4 +1,4 @@
 f(x) =
-    print("a")
-  print("b")
+    putln("a")
+  putln("b")
 f(1)

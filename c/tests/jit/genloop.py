@@ -10,7 +10,7 @@ def iex(vs, d=0):
     if r < 0.8: return '(%s %% %s)' % (iex(vs, d + 1), R.choice(['3', '7', '5', '(%s + 1)' % R.choice(vs)]))
     if r < 0.85: return 'ai[%s]' % R.choice(['(%s) %% 16' % iex(vs, d + 1), '%s %% 16' % R.choice(vs)])
     if r < 0.93: return R.choice(['o.a', 'o.b', 'q.a', 'o.g[%s %% 16]' % R.choice(vs)])
-    if r < 0.96: return R.choice(['pa[(%s) %% len(pa)]' % R.choice(vs), 'len(pa)', 'pa[len(pa) - 1]'])
+    if r < 0.96: return R.choice(['pa[(%s) %% #pa]' % R.choice(vs), '#pa', 'pa[#pa - 1]'])
     return 'mi[%s %% 6][%s %% 8]' % (R.choice(vs), R.choice(vs))
 def fex(vs, d=0):
     r = R.random()
@@ -72,8 +72,8 @@ for L in range(R.randint(1, 3)):
     out.append(body.rstrip('\n'))
     if R.random() < 0.4:   # много записей за итерацию: журнал отката переполняется
         out.append('range(40)::i ->\n    range(3000)::j ->\n        ai[j % 16] += 1\n    b += i')
-out.append("print(a, b, c, x, y)")
-out.append("print(len(pa), pa.sum(), len(pf), pf.sum(), len(pb), pb[len(pb) - 1])")
-out.append("print(o.a, o.b, o.f, o.g.sum(), q.a, q.f)")
-out.append("print(ai.sum(), af.sum(), ab.count(_), mi.map(_.sum()).sum(), mf.map(_.sum()).sum())")
+out.append("putln(a, b, c, x, y)")
+out.append("putln(#pa, pa.sum(), #pf, pf.sum(), #pb, pb[#pb - 1])")
+out.append("putln(o.a, o.b, o.f, o.g.sum(), q.a, q.f)")
+out.append("putln(ai.sum(), af.sum(), #ab.keep(_), mi.map(_.sum()).sum(), mf.map(_.sum()).sum())")
 print("\n".join(out))

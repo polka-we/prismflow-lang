@@ -1,1 +1,1 @@
-print(["bb", "a", "ccc"].sort([len(_), _]))
+putln(["bb", "a", "ccc"].sort([#_, _]))

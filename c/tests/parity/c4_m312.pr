@@ -1,1 +1,1 @@
-print(div(7, 0))
+putln(div(7, 0))

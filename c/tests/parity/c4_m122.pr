@@ -1,1 +1,1 @@
-print(range(5).sort())
+putln(range(5).sort())

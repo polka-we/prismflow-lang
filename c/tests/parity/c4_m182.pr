@@ -1,1 +1,1 @@
-print(range(5).map())
+putln(range(5).map())

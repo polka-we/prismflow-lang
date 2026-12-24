@@ -1,1 +1,1 @@
-print("12".join("-"))
+putln("12".join("-"))

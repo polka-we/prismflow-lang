@@ -1,1 +1,1 @@
-print([].to_list())
+putln([].list())

@@ -1,1 +1,1 @@
-print([].flat())
+putln([].flat())

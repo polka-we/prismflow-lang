@@ -1,1 +1,1 @@
-print(range(3), range(2, 5))
+putln(range(3), range(2, 5))

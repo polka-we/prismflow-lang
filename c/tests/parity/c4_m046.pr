@@ -1,1 +1,1 @@
-print(range(5).first())
+putln(range(5).first())

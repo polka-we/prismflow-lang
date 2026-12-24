@@ -1,1 +1,1 @@
-print(range(5).skip_while(_ > 2).to_list())
+putln(range(5).skip_while(_ > 2).list())

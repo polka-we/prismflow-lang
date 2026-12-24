@@ -1,1 +1,1 @@
-print(range(5).sum(_))
+putln(range(5).sum(_))

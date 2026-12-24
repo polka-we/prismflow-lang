@@ -1,1 +1,1 @@
-print(range(5).find(_ > 9))
+putln(range(5).find(_ > 9))

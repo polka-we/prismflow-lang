@@ -1,1 +1,1 @@
-print([].remove(9))
+putln([].pop(9))

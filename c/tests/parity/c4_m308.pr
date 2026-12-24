@@ -1,1 +1,1 @@
-print(max(1, "a"))
+putln(max(1, "a"))

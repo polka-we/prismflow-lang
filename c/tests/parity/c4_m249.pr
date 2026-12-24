@@ -1,1 +1,1 @@
-print("12".map(_))
+putln("12".map(_))

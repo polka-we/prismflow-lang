@@ -2,25 +2,25 @@
 nums = [1, 2, 3]
 user = [name: "Аня", age: 20, tags: ["a", "b"]]
 empty = [:]
-print(nums, user, empty, [])
-print(user.name, user.tags[1], nums[0])
+putln(nums, user, empty, [])
+putln(user.name, user.tags[1], nums[0])
 
 // изменяемые - только через :=
 u := [name: "Боря"]
 u.age := 30          // поле добавляется на лету
 u.name := "Борис"
-print(u)
+putln(u)
 
 // распаковка: [имя:, имя:] для объекта, [a, b, ...rest] для массива
 [age:, name:] = user
-print(name, age)
+putln(name, age)
 [first, ...rest] = nums
-print(first, rest)
+putln(first, rest)
 [age: years] = user       // переименовать при распаковке
-print(years)
+putln(years)
 
 // раскрытие
-print([...nums, 4], [...user, age: 21])
+putln([...nums, 4], [...user, age: 21])
 
 // проверка структуры
-print("age" in user, 2 in nums)
+putln(user has "age", nums has 2)

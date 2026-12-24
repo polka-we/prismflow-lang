@@ -1,1 +1,1 @@
-print(range("a"))
+putln(range("a"))

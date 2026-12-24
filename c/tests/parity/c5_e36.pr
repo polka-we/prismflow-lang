@@ -1,2 +1,2 @@
 while true
-    print(1)
+    putln(1)

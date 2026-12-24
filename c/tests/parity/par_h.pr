@@ -7,5 +7,5 @@ range(33) ::par k
     t := 0
     a ::x
         t := t + x * k
-    print(k, t, fib(22))
-print("ok")
+    putln(k, t, fib(22))
+putln("ok")

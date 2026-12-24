@@ -1,1 +1,1 @@
-print(int("  7 "))
+putln(int("  7 "))

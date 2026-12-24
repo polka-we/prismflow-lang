@@ -3,8 +3,8 @@ range(1, 301)::a ->
     range(1, 401)::b ->
         is a * b % 7 == 0 -> c += 1
         else -> none
-print(c)
+putln(c)
 s := 0
 range(500)::i ->
     range(-20, 300, 3)::j -> s += i * j - 2 * i + 1
-print(s)
+putln(s)

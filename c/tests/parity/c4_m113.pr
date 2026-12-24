@@ -1,1 +1,1 @@
-print([].skip(1))
+putln([].skip(1))

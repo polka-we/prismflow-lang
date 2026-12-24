@@ -1,1 +1,1 @@
-print(str(-0.0))
+putln(str(-0.0))

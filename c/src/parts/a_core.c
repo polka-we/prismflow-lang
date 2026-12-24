@@ -76,6 +76,7 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
+    void *rentab;   /* таблица переименованных методов (e_builtins.c) */
     struct WTgt **wt; int nwt, cwt;   /* цели слежения */
     Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
     Block *blocks;

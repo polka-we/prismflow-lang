@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------- десятичные числа произвольной точности
    Значение = m / 10^s (m — int или большое int, s >= 0). Тип называется float: с precision(n) все дробные числа такие,
    иначе float — обычный double, а десятичные получаются из литералов 0.1d, 5d и функции dec(). */
-enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_POW, OP_EQ, OP_NE, OP_LT, OP_GT, OP_LE, OP_GE, OP_AND, OP_OR, OP_IN, OP_IS, OP_NC, OP_NEG, OP_NOT, OP_ASSIGN, OP_MUTASSIGN, OP_BAND, OP_BOR, OP_BXOR, OP_SHL, OP_SHR };
+enum { OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_POW, OP_EQ, OP_NE, OP_LT, OP_GT, OP_LE, OP_GE, OP_AND, OP_OR, OP_IN, OP_IS, OP_NC, OP_NEG, OP_NOT, OP_ASSIGN, OP_MUTASSIGN, OP_BAND, OP_BOR, OP_BXOR, OP_SHL, OP_SHR, OP_HAS };
 struct Dec { Value m; int s; };
 
 static Value V_decv(Dec *d) { Value v = V_none(); v.t = T_DEC; v.u.dec = d; return v; }

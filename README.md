@@ -6,7 +6,7 @@
 
 ```
 users = [[name: "Anna", age: 20], [name: "Boris", age: 15], [name: "Vera", age: 31]]
-users where .age > 17 select .name :: print      // Anna, Vera
+users.keep(.age > 17).map(.name) :: putln      // Anna, Vera
 ```
 
 Open the **[online playground](https://polka-we.github.io/prismflow-lang/)** — it runs entirely in your browser
@@ -37,8 +37,8 @@ range(2, 100001):: i
     is sieve[i] and i * i <= 100000 ->
         range(i * i, 100001, i):: j
             sieve[j] := false
-primes = range(100001).filter(i -> sieve[i]).to_list()
-print(len(primes))      // 9592
+primes = range(100001).keep(i -> sieve[i]).list()
+putln(#primes)      // 9592
 ```
 
 More in [`examples/`](examples): FizzBuzz, BFS, Dijkstra, word count, Josephus, types and methods, errors and decimals.

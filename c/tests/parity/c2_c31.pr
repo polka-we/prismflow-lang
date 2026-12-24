@@ -1,2 +1,2 @@
 add3 = _ + _ + _
-print(add3(1, 2, 3))
+putln(add3(1, 2, 3))

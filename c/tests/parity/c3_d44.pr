@@ -1,1 +1,1 @@
-print(range(10) where _ > 5 select _ * 2)
+putln(range(10).keep(_ > 5).map(_ * 2))

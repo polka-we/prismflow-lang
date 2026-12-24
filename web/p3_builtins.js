@@ -2,11 +2,24 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
-const METHOD_ALIAS = { wh: 'filter', where: 'filter', sel: 'map', select: 'map', rev: 'reverse', cnt: 'count', rem: 'remove', rem_val: 'remove_value', ins: 'insert', idx: 'index_of', last_idx: 'last_index_of', has: 'contains', starts: 'starts_with', ends: 'ends_with', repl: 'replace', cap: 'capitalize', padl: 'pad_left', padr: 'pad_right', enum: 'enumerate', group: 'group_by', fmap: 'flat_map', uniq: 'unique', cat: 'concat', list: 'to_list', obj: 'to_obj' };
+const REN_DEFS = {keep: ['filter', 3], fmap: ['flat_map', 3], part: ['partition', 3], fold: ['reduce', 3], has: ['contains', 3], pos: ['index_of', 3], rpos: ['last_index_of', 3], rev: ['reverse', 3], uniq: ['unique', 3], enum: ['enumerate', 3], chunks: ['chunk', 3], windows: ['window', 3], by: ['group_by', 3], list: ['to_list', 3], obj: ['to_obj', 1], ins: ['insert', 3], padl: ['pad_left', 2], padr: ['pad_right', 2], cap: ['capitalize', 2], cut: ['split_once', 2], starts: ['starts_with', 2], ends: ['ends_with', 2], unpref: ['strip_prefix', 2], unsuf: ['strip_suffix', 2], re_full: ['matches_re', 2], re_has: ['contains_re', 2], re_find: ['find_re', 2], re_all: ['find_all_re', 2], re_sub: ['replace_re', 2], re_split: ['split_re', 2], discard: ['remove_value', 1], deepcopy: ['dcopy', 15], del: ['remove', 2], on_error: ['catch_error', 15], unjson: ['json', 2], concat: ['concat', 3]};   // новое имя → [внутреннее имя, маски получателей: 1 массив/поток, 2 строка, 4 объект, 8 прочее]
+const GONE_DEFS = {filter: 3, select: 3, sel: 3, where: 3, wh: 3, whr: 3, reverse: 3, unique: 3, enumerate: 3, chunk: 3, window: 3, group_by: 3, group: 3, to_list: 3, to_obj: 3, insert: 3, pad_left: 2, pad_right: 2, capitalize: 2, split_once: 2, starts_with: 2, ends_with: 2, strip_prefix: 2, strip_suffix: 2, matches_re: 2, contains_re: 2, find_re: 2, find_all_re: 2, replace_re: 2, split_re: 2, remove_value: 3, rem_val: 3, dcopy: 1, contains: 3, index_of: 3, last_index_of: 3, flat_map: 3, partition: 3, reduce: 3, min_by: 3, max_by: 3, count: 1, repeat: 3, len: 3, cnt: 3, idx: 3, last_idx: 3, rem: 7, repl: 3, cat: 3, remove: 3, to_int: 15, to_float: 15, to_string: 15, to_number: 15, json: 2, catch_error: 15};   // старые имена, убранные из языка (остаются функции пользователя и глобальные функции)
+const GONE_ONLY = new Set(Object.keys(GONE_DEFS).filter(k => !Object.prototype.hasOwnProperty.call(REN_DEFS, k)));
 const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
-const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...NUM_METHODS, ...Object.keys(METHOD_ALIAS).filter(k => !['wh', 'where', 'sel', 'select'].includes(k))]);
+const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...Object.keys(REN_DEFS)].filter(k => !GONE_ONLY.has(k)));
+function visName(o, name, env) {   // → [имя для поиска, убрано ли]
+  const rm = (Array.isArray(o) || o instanceof Stream) ? 1 : typeof o === 'string' ? 2 : (o && typeof o === 'object' && !(o instanceof PError) && !(o instanceof Closure) && !(o instanceof Native) && !(o instanceof Uint8Array)) ? 4 : 8;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  if (hasOwn.call(REN_DEFS, name)) {
+    const d = REN_DEFS[name]; if (!(d[1] & rm) || rm === 4) return [name, false];
+    const b = env && env.lookup(name); if (b && b.v instanceof Closure) return [name, false];
+    return [d[0], false];
+  }
+  if (hasOwn.call(GONE_DEFS, name) && (GONE_DEFS[name] & rm) && rm !== 4) return [name, true];
+  return [name, false];
+}
 const ARR_ONLY = new Set(['copy', 'dcopy', 'len', 'last', 'reverse', 'contains', 'index_of', 'join', 'min', 'max', 'pop', 'remove', 'remove_value', 'insert']);
 const LAZY = new Set(['map', 'filter', 'take', 'skip', 'take_while', 'skip_while', 'zip', 'flat', 'enumerate']);
 
@@ -14,18 +27,18 @@ Object.assign(Interp.prototype, {
   setupGlobals() {
     const g = this.globals, self = this;
     const def = (name, fn) => g.vars.set(name, { v: nat(name, fn), mut: false });
-    def('print', a => {
-      const k = ++self.lines;
-      if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
-      if (k <= (self.opts.skip || 0)) return null; // повторный запуск после ввода: уже показанное пропускаем
-      const pre = self.wbuf || ''; self.wbuf = '';
-      self.opts.print(pre + a.map(str).join(' ')); return null;
-    });
-    // write(...): текст без перевода строки; вывод у JS построчный, поэтому он дописывается к следующей строке print (остаток — в конце запуска)
-    def('write', a => {
-      if (self.lines < (self.opts.skip || 0)) return null;
-      self.wbuf = (self.wbuf || '') + a.map(str).join(''); return null;
-    });
+    // put / putln: значения через пробел; возвращают единственный аргумент (удобно посреди цепочки), иначе none
+    const putImpl = (a, nl) => {
+      const txt = a.map(str).join(' ');
+      if (nl) {
+        const k = ++self.lines;
+        if (k > self.maxLines) throw new PrismError('output limit exceeded (' + self.maxLines + ' lines)');
+        if (k > (self.opts.skip || 0)) { const pre = self.wbuf || ''; self.wbuf = ''; self.opts.print(pre + txt); }
+      } else if (self.lines >= (self.opts.skip || 0)) self.wbuf = (self.wbuf || '') + txt;
+      return a.length === 1 ? a[0] : null;
+    };
+    def('put', a => putImpl(a, false));
+    def('putln', a => putImpl(a, true));
     def('assert', a => {
       if (a.length < 1 || a.length > 2) throw new PrismError('assert(cond, message): expected 1 or 2 arguments');
       if (typeof a[0] !== 'boolean') throw new PrismError('assert(cond): cond must be bool, got ' + typeOf(a[0]));
@@ -101,8 +114,18 @@ Object.assign(Interp.prototype, {
       return self.mkRange(lo, st > 0n ? hi + 1n : hi - 1n, st);
     });
     def('desc', () => { throw new PrismError('desc is only a marker: use it as .sort(desc) or .sort(key, desc)'); });
-    def('len', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
-    def('str', a => str(a[0]));
+    def('#', a => { const v = a[0]; if (typeof v === 'string') return BigInt(sLen(v)); if (v instanceof Uint8Array) return BigInt(v.length); if (Array.isArray(v)) return BigInt(v.length); if (v instanceof Stream) return BigInt(Array.from(v).length); if (isPlain(v)) return BigInt(Object.keys(v).length); throw new PrismError('len: not supported for ' + typeOf(v)); });
+    def('str', a => {
+      if (a.length > 1 && typeof a[0] === 'bigint') { if (typeof a[1] !== 'bigint' || a[1] < 2n || a[1] > 36n) throw new PrismError('str(n, base): base must be int in 2..36'); return a[0].toString(Number(a[1])); }
+      return str(a[0]);
+    });
+    def('num', a => {   // строка → целое или дробное по тексту; число остаётся как есть
+      const v = a[0];
+      if (typeof v === 'bigint' || typeof v === 'number' || v instanceof Dec) return v;
+      if (typeof v !== 'string') throw new PrismError('num(): cannot convert ' + typeOf(v));
+      const m = self.getMember0(v, 'to_number', null, self.globals);
+      return m.fn([]);
+    });
     def('type', a => typeOf(a[0]));
     def('error', a => new PError(a.length ? str(a[0]) : 'error'));
     def('from', a => self.loadModule(a[0], null));
@@ -311,7 +334,7 @@ Object.assign(Interp.prototype, {
       if (isPlain(v)) { const ks = Object.keys(v); return '{' + ks.map(k => nl(depth + 1) + JSON.stringify(k) + ':' + (ind ? ' ' : '') + jsonStr(v[k], depth + 1, ind)).join(',') + (ks.length ? nl(depth) : '') + '}'; }
       throw new PError('json_str: cannot encode ' + typeOf(v));
     };
-    def('json_str', a => {
+    def('json', a => {
       if (a.length < 1 || a.length > 2) throw new PrismError('json_str(x[, indent]) takes one or two arguments');
       let ind = 0;
       if (a.length === 2) { if (typeof a[1] !== 'bigint' || a[1] < 0n || a[1] > 8n) throw new PrismError('json_str: indent must be an int 0..8'); ind = Number(a[1]); }
@@ -570,9 +593,7 @@ Object.assign(Interp.prototype, {
             if (v instanceof PError) throw new PrismError('request.ints(): invalid integer "' + w + '"');
             yield v;
           }
-        }, true)),
-        word: nat('word', a => reqMany(a, true)),
-        int: nat('int', a => reqMany(a, false))
+        }, true))
       }, mut: false
     };
     g.vars.set('request', reqBinding); g.vars.set('req', reqBinding);
@@ -580,7 +601,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.19.6', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.20.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -628,20 +649,19 @@ Object.assign(Interp.prototype, {
 
   /* o.f(args) для функции f из области видимости: то же, что f(o, args) */
   ufcs(o, name, n, env) {
-    const b = env && env.lookup(name);
+    const b = env && env.lookup(name === 'or' ? '_or' : name);
     if (!b || !(b.v instanceof Closure || b.v instanceof Native)) return null;
     const recvMut = n && n.obj ? this.isMutPath(n.obj, env) : true;
     return nat(name, a => this.callFn(b.v, [o, ...a], false, n, [recvMut]));
   },
   getMember(o, name, n, env) {
     if (o instanceof WatchStream) return this.watchMember(o, name, n);
-    if (Object.prototype.hasOwnProperty.call(METHOD_ALIAS, name) && !env.lookup(name)) {   // короткие имена методов; функция пользователя главнее
-      if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) name = METHOD_ALIAS[name];
-      else if (name === 'rem' && o && typeof o === 'object' && !(o instanceof PError) && !Object.prototype.hasOwnProperty.call(o, name)) name = 'remove';
-    }
+    { const [vn, gone] = visName(o, name, env);
+      if (gone) { const u = this.ufcs(o, name, n, env); if (u) return u; throw this.noMethod(typeOf(o), name, [], env, n); }
+      name = vn; }
     if (Array.isArray(o) || typeof o === 'string' || o instanceof Stream) {
       const isF = x => x instanceof Closure || x instanceof Native || x instanceof TypeDef;
-      const sub = (v, nm, a) => this.getMember(v, nm, n, env).fn(a);
+      const sub = (v, nm, a) => this.getMember0(v, nm, n, env).fn(a);
       if (typeof o === 'string' && (name === 'min' || name === 'max')) return nat(name, a => (a.length ? sub(o, name === 'min' ? 'min_by' : 'max_by', a) : sub(sub(o, 'chars', []), name, [])));
       if (name === 'min' || name === 'max' || name === 'sum' || name === 'avg' || name === 'count' || name === 'sort') {
         const base = this.getMember0(o, name, n, env);
@@ -811,6 +831,7 @@ Object.assign(Interp.prototype, {
     if (typeof o === 'boolean') { const u = this.ufcs(o, name, n, env); if (u) return u; throw this.noMethod('bool', name, [], env, n); }
     if (o instanceof PError) {
       if (name === 'message') return o.message;
+      if (name === 'or') return nat(name, a => { if (a.length !== 1) throw this.err('.or(default) needs one argument', n); return a[0]; });
       if (name === 'catch_error') return nat(name, a => this.callFn(this.catchHandler(a, n), [o], false, n));
       if (o.ex && Object.prototype.hasOwnProperty.call(o.ex, name)) return o.ex[name];
       return null;
@@ -836,10 +857,10 @@ Object.assign(Interp.prototype, {
         const v = o[k]; delete o[k]; return v;
       });
       case 'copy': return nat(name, () => tagLike(o, Object.assign({}, o)));
-      case 'dcopy': return nat(name, () => deepCopy(o));
+      case 'deepcopy': return nat(name, () => deepCopy(o));
       case 'len': return nat(name, () => BigInt(Object.keys(o).length));
     }
-    if (o[TYPE]) { const u = this.ufcs(o, name, n, env); if (u) return u; }
+    { const u = this.ufcs(o, name, n, env); if (u) return u; }
     return null;
   },
 
@@ -848,16 +869,17 @@ Object.assign(Interp.prototype, {
     const add = (k, g, cn) => new WatchStream(ws.tgt, ws.stages.concat([{ k, g, n: cn }]), ws.withOld);
     const cnt = a => { const k = ci(a[0]); if (typeof k !== 'bigint') throw this.err(name + '(n): n must be int, got ' + typeOf(k), n); return Number(k); };
     switch (name) {
-      case 'map': case 'sel': case 'select': return nat(name, a => add('map', this.fn1(a[0], n)));
-      case 'filter': case 'wh': case 'where': return nat(name, a => add('filter', this.pred1(a[0], n)));
+      case 'map': return nat(name, a => add('map', this.fn1(a[0], n)));
+      case 'keep': return nat(name, a => add('filter', this.pred1(a[0], n)));
       case 'take_while': return nat(name, a => add('take_while', this.pred1(a[0], n)));
       case 'skip_while': return nat(name, a => add('skip_while', this.pred1(a[0], n)));
       case 'take': case 'skip': return nat(name, a => add(name, null, cnt(a)));
-      case 'window': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('window(n): n must be >= 1', n); return add('window', null, k); });
-      case 'enumerate': case 'unique': return nat(name, () => add(name, null, 0));
+      case 'windows': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('windows(n): n must be >= 1', n); return add('window', null, k); });
+      case 'enum': return nat(name, () => add('enumerate', null, 0));
+      case 'uniq': return nat(name, () => add('unique', null, 0));
       case 'with_old': return nat(name, () => { if (ws.stages.length) throw this.err('.with_old works directly on x.changes', n); return new WatchStream(ws.tgt, [], true); });
     }
-    throw this.err('this stage cannot be used on a change stream (supported: wh, sel, take, skip, take_while, skip_while, window, enumerate, unique, with_old)', n);
+    throw this.err('this stage cannot be used on a change stream (supported: keep, map, take, skip, take_while, skip_while, windows, enum, uniq, with_old)', n);
   },
 
   /* методы, общие для массивов и потоков */
@@ -1025,6 +1047,7 @@ Object.assign(Interp.prototype, {
       case 'json': return nat(name, () => this.jsonParse(s));
       case 'trim': return nat(name, () => s.trim());
       case 'chars': return nat(name, () => Array.from(s));
+      case 'to_list': return nat(name, () => Array.from(s));
       case 'lines': return nat(name, () => { const l = s.split(/\r?\n/); if (l.length && l[l.length - 1] === '') l.pop(); return l; });
       case 'split': return nat(name, a => (!a.length ? s.split(/\s+/).filter(x => x !== '') : a[0] === '' ? Array.from(s) : s.split(str(a[0]))));
       case 'contains': return nat(name, a => s.includes(str(a[0])));

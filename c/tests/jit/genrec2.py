@@ -40,4 +40,4 @@ lines.append("    else -> %s" % call())
 print("\n".join(lines))
 def a0(t): return lit(t)
 for _ in range(4):
-    print("print(g(%s))" % ", ".join([str(r.randint(0, 60))] + [a0(types[i]) for i in range(1, k)]))
+    print("putln(g(%s))" % ", ".join([str(r.randint(0, 60))] + [a0(types[i]) for i in range(1, k)]))

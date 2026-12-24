@@ -1,1 +1,1 @@
-print(" 1.5 ".take(3))
+putln(" 1.5 ".take(3))

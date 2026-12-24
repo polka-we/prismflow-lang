@@ -1,1 +1,1 @@
-print([].map(_ * 2))
+putln([].map(_ * 2))

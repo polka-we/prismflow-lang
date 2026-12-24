@@ -1,1 +1,1 @@
-print(range(5).last(2))
+putln(range(5).last(2))

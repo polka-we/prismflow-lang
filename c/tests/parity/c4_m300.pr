@@ -1,1 +1,1 @@
-print(sqrt("a"))
+putln(sqrt("a"))

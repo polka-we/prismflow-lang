@@ -1,1 +1,1 @@
-print(sum)
+putln(sum)

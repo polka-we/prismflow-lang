@@ -1,1 +1,1 @@
-print([].any(_ > 2))
+putln([].any(_ > 2))

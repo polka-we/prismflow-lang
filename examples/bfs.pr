@@ -5,7 +5,7 @@ dist := [-1] * 6
 dist[0] := 0
 queue := [0]
 queue:: v
-    g[v] where dist[_] < 0 :: u
+    g[v].keep(dist[_] < 0) :: u
         dist[u] := dist[v] + 1
         queue += u
-print(dist)                                  // [0, 1, 1, 2, 2, 3]
+putln(dist)                                  // [0, 1, 1, 2, 2, 3]

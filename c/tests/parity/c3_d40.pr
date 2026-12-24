@@ -1,2 +1,2 @@
-print(sqrt(-1))
-print(sqrt(16))
+putln(sqrt(-1))
+putln(sqrt(16))

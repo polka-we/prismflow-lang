@@ -1,1 +1,1 @@
-print("ab" in "cabd", "z" in [a: 1], "a" in [a: 1])
+putln("cabd" has "ab", [a: 1] has "z", [a: 1] has "a")

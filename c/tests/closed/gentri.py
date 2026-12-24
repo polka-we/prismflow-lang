@@ -17,4 +17,4 @@ for _ in range(5):
         v = r.choice(["a", "b"]); op = r.choice(["+=", "-="])
         if r.random() < 0.5: print("        is %s ->\n            %s %s %s\n        else -> none" % (cond(), v, op, poly()))
         else: print("        %s %s %s" % (v, op, poly()))
-print("print(a, b)")
+print("putln(a, b)")

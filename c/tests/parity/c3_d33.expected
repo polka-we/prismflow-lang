@@ -1,3 +1,2 @@
 RuntimeError (line 1): len: not supported for int
-1 | print(len(5))
-  |       ^
+1 | putln(#5)

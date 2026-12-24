@@ -1,1 +1,1 @@
-print(" 1.5 ".trim())
+putln(" 1.5 ".trim())

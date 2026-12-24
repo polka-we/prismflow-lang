@@ -1,1 +1,1 @@
-print(float("x"))
+putln(float("x"))

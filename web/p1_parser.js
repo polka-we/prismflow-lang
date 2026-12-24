@@ -52,7 +52,7 @@ function afterHint(t) {   /* пояснение к «unexpected X after expressi
 }
 const KW = new Set(['return', 'match', 'is', 'else', 'as', 'and', 'or', 'not', 'true', 'false', 'none', 'when', 'in', 'await', 'next', 'stop']);
 const OPS2 = ['..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>'];
-const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$';
+const OPS1 = '+-*/%<>=(){}[],.:@&|^~!?$#';
 const COP_CH = '+-*/%<>=&|^~!?@$.:';
 const COP_BUILTIN = new Set(['+', '-', '*', '/', '%', '<', '>', '=', '&', '|', '^', '.', ':', '..', ':=', '::', '->', '==', '!=', '<=', '>=', '**', '??', '+=', '-=', '*=', '/=', '?.', '<<', '>>', '...']);
 
@@ -153,6 +153,7 @@ function lex(src) {
       push('str', s); i = j; continue;
     }
     if (c === ';') { if (toks.length && toks[toks.length - 1].t !== 'nl') push('nl'); i++; continue; }   /* `;` = конец оператора */
+    if (c === '~' && src[i + 1] === '=' && !COP_CH.includes(src[i + 2] || ' ')) { push('op', '~='); i += 2; continue; }   /* x ~= f: положить f(x) в x */
     if (COP_CH.includes(c)) {   /* пользовательский оператор: серия знаков между пробелами, не встроенная */
       let j = i; while (j < n && COP_CH.includes(src[j])) j++;
       const run = src.slice(i, j);
@@ -177,10 +178,10 @@ function lex(src) {
   return toks;
 }
 
-const ASSIGN_OPS = new Set(['=', ':=', '+=', '-=', '*=', '/=']);
+const ASSIGN_OPS = new Set(['=', ':=', '+=', '-=', '*=', '/=', '~=']);
 const IMPLICIT_OPS = new Set(['%', '+', '*', '/', '**', '==', '!=', '<', '>', '<=', '>=']);
 const CMP = new Set(['<', '>', '<=', '>=']);
-const BIN_PREC = { 'is': 4, 'in': 4, 'or': 1, 'and': 2, '??': 3, '==': 4, '!=': 4, '<': 4, '>': 4, '<=': 4, '>=': 4, '|': 5, '^': 6, '&': 7, '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10, '**': 11 };
+const BIN_PREC = { 'is': 4, 'in': 4, 'has': 4, 'or': 1, 'and': 2, '??': 3, '==': 4, '!=': 4, '<': 4, '>': 4, '<=': 4, '>=': 4, '|': 5, '^': 6, '&': 7, '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10, '**': 11 };
 
 
 /* Документация из кода: строки /// над функцией или type (пустая строка сбрасывает) — то же, что в C-движке */
@@ -544,6 +545,51 @@ class Parser {
     const e2 = this.headParamEnd(e + 1); if (e2 < 0) return 0;
     return (this.isOp('=', e2) || this.isOp('{', e2)) ? 1 : 0;
   }
+  /* вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
+  cmdOperandStart(k) {
+    const x = this.peek(k);
+    if (x.t === 'num' || x.t === 'str' || x.t === 'istr') return true;
+    if (x.t === 'id') return x.v !== 'has';
+    if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not';
+    if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp);
+    return false;
+  }
+  cmdAhead() {
+    const t = this.peek();
+    if (t.t !== 'id' || t.v === 'type' || t.v === 'test') return false;
+    if (!this.cmdOperandStart(1)) return false;
+    let depth = 0;
+    for (let k = 0; ; k++) {
+      const x = this.peek(k);
+      if (x.t === 'nl' || x.t === 'eof') break;
+      if (x.t === 'op') {
+        if ('([{'.includes(x.v)) depth++;
+        else if (')]}'.includes(x.v)) { if (depth === 0) break; depth--; }
+        else if (depth === 0 && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === '::' || x.v === ':')) return false;
+      } else if (x.t === 'cop' && x.comp && depth === 0) return false;
+      else if (depth === 0 && x.t === 'kw' && (x.v === 'is' || x.v === 'match' || x.v === 'when' || x.v === 'else' || x.v === 'as')) return false;
+    }
+    return true;
+  }
+  parseCommand() {
+    const w = [];
+    for (;;) {
+      w.push(this.next());
+      const nx = this.peek();
+      if (w.length < 8 && nx.t === 'id' && nx.v !== 'has' && this.cmdOperandStart(1)) continue;
+      break;
+    }
+    const args = [];
+    for (;;) {
+      if (args.length >= 8) this.fail('too many arguments in a call without parentheses (use parentheses)');
+      args.push(this.parseExpr());
+      if (this.isOp(',')) { this.next(); this.skipNl(); continue; }
+      break;
+    }
+    let cur = null;
+    for (let i = w.length - 1; i >= 0; i--) cur = { type: 'Call', callee: { type: 'Ident', name: w[i].v, line: w[i].line }, args: cur ? [cur] : args, line: w[i].line };
+    return cur;
+  }
   parseStatement() {
     const t = this.peek();
     if (t.t === 'id' && t.v === 'type' && this.peek(1).t === 'id' && this.isOp('{', 2)) return this.parseTypeDecl();
@@ -572,7 +618,7 @@ class Parser {
       }
     }
     if (t.t === 'kw' && t.v === 'is') return { type: 'ExprStmt', expr: this.parseIsExpr(true), line: t.line };
-    const e = this.parseExpr();
+    const e = this.cmdAhead() ? this.parseCommand() : this.parseExpr();
     return { type: 'ExprStmt', expr: e, line: t.line };
   }
 
@@ -604,6 +650,14 @@ class Parser {
     const ak = this.nlCount(), at = this.peek(ak);
     if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (left.type === 'Ident' || left.type === 'Member' || left.type === 'Index')) {
       this.pos += ak; const optok = this.next(), op = optok.v; this.skipNl();
+      if (op === '~=') {   /* x ~= f  =  x := f(x); цель вычисляется дважды, поэтому вызовы в ней запрещены */
+        const col = []; col.kind = 'd'; this.slots.push(col); let fv;
+        try { fv = this.parseExpr(); } finally { this.slots.pop(); }
+        if (col.length) fv = this.mkLambda(col, fv, false, fv.line);
+        const hasCall = x => !!x && (x.type === 'Call' || ((x.type === 'Member' || x.type === 'Index') && (hasCall(x.obj) || (x.type === 'Index' && hasCall(x.index)))));
+        if (hasCall(left)) throw syntaxErr('the target of ~= must not contain calls (it is evaluated twice)', line);
+        return { type: 'Assign', target: left, op: ':=', value: { type: 'Call', callee: fv, args: [left], line }, line };
+      }
       let value;
       if (left.type === 'Ident' && (op === '=' || op === ':=')) { /* x = _ + 1: дырки в правой части делают функцию */
         const col = []; col.kind = "d"; this.slots.push(col);
@@ -646,6 +700,7 @@ class Parser {
       }
       if (t.t === 'op' && BIN_PREC[t.v] !== undefined) op = t.v;
       else if (t.t === 'kw' && (t.v === 'and' || t.v === 'or' || t.v === 'in' || t.v === 'is')) op = t.v;
+      else if (t.t === 'id' && t.v === 'has' && k === 0) op = 'has';   /* xs has x: после операнда */
       if (op === null) break;
       if (k > 0 && (op === '-' || op === 'is')) break;
       const p = BIN_PREC[op];
@@ -674,6 +729,7 @@ class Parser {
     if (t.t === 'kw' && t.v === 'is') return this.parseIsExpr(false);
     if (t.t === 'op' && t.v === '-') { this.next(); this.skipNl(); return { type: 'Un', op: '-', arg: this.parseBinary(11), line: t.line, col: t.col }; }
     if (t.t === 'cop' && !t.comp) { this.next(); this.skipNl(); const a = this.parseBinary(11); return this.mkOpCall(this.copName(t, true), t.line, a, null); }
+    if (t.t === 'op' && t.v === '#') { this.next(); this.skipNl(); return this.mkOpCall('#', t.line, this.parsePostfix(this.parsePrimary()), null); }   /* #x — длина всей цепочки справа */
     if (t.t === 'kw' && t.v === 'await') { this.next(); return { type: 'Await', arg: this.parseUnary(), line: t.line }; }
     if (t.t === 'kw' && t.v === 'not') { this.next(); this.skipNl(); return { type: 'Un', op: 'not', arg: this.parseBinary(4), line: t.line, col: t.col }; }
     return this.parsePostfix(this.parsePrimary());
@@ -757,11 +813,11 @@ class Parser {
           this.next(); this.ntry = (this.ntry || 0) + 1; e = { type: 'Try', arg: e, line: t.line, col: t.col }; continue;
         }
         if (t.v === '.') {
-          this.next(); this.skipNl(); const name = this.expectId();
+          this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
           e = { type: 'Member', obj: e, name, line: t.line, col: t.col }; continue;
         }
         if (t.v === '?.') {
-          this.next(); this.skipNl(); const name = this.expectId();
+          this.next(); this.skipNl(); const name = (this.peek().t === 'kw' && this.peek().v === 'or') ? this.next().v : this.expectId();
           e = { type: 'Member', obj: e, name, opt: true, line: t.line, col: t.col }; continue;
         }
         if (t.v === '::' && !noForeach) {
@@ -1082,7 +1138,7 @@ class Parser {
       this.arm = (this.arm || 0) + 1;
       try {
         if (this.isOp('{')) { arm.body = this.parseBlock(); arm.block = true; }
-        else arm.body = this.withArrows(() => this.parseExpr());
+        else arm.body = this.withArrows(() => (this.cmdAhead() ? this.parseCommand() : this.parseExpr()));
       } finally { this.arm--; }
       arms.push(arm);
       if (hasElse) break;
@@ -1123,7 +1179,7 @@ class Parser {
       try {
         if (this.isOp('{')) { arm.body = this.parseBlock(); arm.block = true; }
         else if (this.isKw('return')) { arm.body = [this.parseStatement()]; arm.block = true; } /* is … -> return x в одну строку */
-        else arm.body = this.parseExpr();
+        else arm.body = this.cmdAhead() ? this.parseCommand() : this.parseExpr();
       } finally { this.arm--; }
       arms.push(arm);
       const e = this.peek();

@@ -1,10 +1,10 @@
 // поле «Заготовленный ввод» пустое: программа ждёт строки в окне вывода
-print("Как вас зовут?")
+putln("Как вас зовут?")
 name = request.line()
-print(`Привет, {name}!`)
+putln(`Привет, {name}!`)
 
-print("Вводите строки (stop или Ctrl+D - конец):")
+putln("Вводите строки (stop или Ctrl+D - конец):")
 request.lines()
     .take_while(_ != "stop")
-    ::x -> print("получено: " + x.upper())
-print("ввод закончен")
+    ::x -> putln("получено: " + x.upper())
+putln("ввод закончен")

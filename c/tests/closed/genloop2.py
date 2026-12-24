@@ -13,4 +13,4 @@ for _ in range(6):
             print("    is %s ->\n        %s %s %s\n    else -> none" % (pred().replace("_", "i"), v, op, e))
         else:
             print("    %s %s %s" % (v, op, e))
-print("print(a, b, c, d)")
+print("putln(a, b, c, d)")

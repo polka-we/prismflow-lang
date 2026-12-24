@@ -1,2 +1,2 @@
 await 5
-print("ok")
+putln("ok")

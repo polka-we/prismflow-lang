@@ -10,7 +10,7 @@ range(40):: py
     range(40):: px
         cx = -2.0 + px * 3.0 / 40
         total += mit(0.0, 0.0, cx, cy, 0)
-print(total)
+putln(total)
 cnext n = is n % 2 == 0 -> div(n, 2) else -> 3 * n + 1
 clen n k = is n == 1 -> k else -> clen(cnext(n), k + 1)
 best := 0
@@ -20,8 +20,8 @@ range(1, 3000):: n
     is l > best ->
         best := l
         arg := n
-print(arg, best)
+putln(arg, best)
 f n k = is n == 0 -> k else -> f(n - 1, k + 2)
-print(f(1000, 0))
+putln(f(1000, 0))
 g n a b c d = is n == 0 -> a + b + c + d else -> g(n - 1, b, c, d, a + 1)
-print(g(77, 1, 2, 3, 4))
+putln(g(77, 1, 2, 3, 4))

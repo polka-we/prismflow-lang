@@ -34,6 +34,16 @@ static Value nat_write(VM *vm, Value *a, int n) {
     out_write(vm, sb.b, (size_t)sb.n);
     return V_none();
 }
+/* put / putln: значения через пробел; возвращают свой единственный аргумент (удобно посреди цепочки), иначе none */
+static Value nat_put_impl(VM *vm, Value *a, int n, int nl) {
+    SB sb; sb_init(vm, &sb);
+    for (int i = 0; i < n; i++) { if (i) sb_c(&sb, ' '); Str *s = to_str(vm, a[i], 1); sb_add(&sb, s->s, s->len); }
+    if (nl) sb_c(&sb, '\n');
+    out_write(vm, sb.b, (size_t)sb.n);
+    return n == 1 ? a[0] : V_none();
+}
+static Value nat_put(VM *vm, Value *a, int n) { return nat_put_impl(vm, a, n, 0); }
+static Value nat_putln(VM *vm, Value *a, int n) { return nat_put_impl(vm, a, n, 1); }
 static Value mk_stream(VM *vm, int kind, Value up, Value f, int line, int stateful, int arrchain);
 static int srv_next(VM *vm, Value *out);
 static Value mk_range(VM *vm, int64_t s, int64_t e, int64_t st, int hasE);
@@ -71,7 +81,17 @@ static Value nat_len(VM *vm, Value *a, int n) {
     rt(vm, 0, "len: not supported for %s", type_of(v));
     return V_none();
 }
-static Value nat_str(VM *vm, Value *a, int n) { return V_str(to_str(vm, n ? a[0] : V_none(), 1)); }
+static Value to_str_base(VM *vm, Value recv, Value base, int line);
+static Value parse_int_str(VM *vm, Str *s0);
+static Value parse_flt_str(VM *vm, Str *s0);
+static Value nat_str(VM *vm, Value *a, int n) { if (n > 1 && a[0].t == T_INT) return to_str_base(vm, a[0], a[1], 0); return V_str(to_str(vm, n ? a[0] : V_none(), 1)); }
+static Value nat_num(VM *vm, Value *a, int n) {   /* строка → целое или дробное по тексту; число остаётся как есть */
+    if (n < 1) rt(vm, 0, "num(): missing argument");
+    Value v = a[0];
+    if (v.t == T_INT || v.t == T_FLT || v.t == T_DEC) return v;
+    if (v.t != T_STR) rt(vm, 0, "num(): cannot convert %s", type_of(v));
+    Value x = parse_int_str(vm, v.u.s); return x.t == T_INT ? x : parse_flt_str(vm, v.u.s);
+}
 static Value nat_type(VM *vm, Value *a, int n) { return V_str(cstr(vm, type_of(n ? a[0] : V_none()))); }
 static Value nat_error(VM *vm, Value *a, int n) {
     Value v = V_none(); v.t = T_ERR; v.u.s = n ? to_str(vm, a[0], 1) : cstr(vm, "error"); return v;
@@ -550,7 +570,7 @@ static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — зн
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"print", nat_print}, {"write", nat_write}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"len", nat_len}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"put", nat_put}, {"putln", nat_putln}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"#", nat_len}, {"num", nat_num}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
         {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
@@ -562,8 +582,6 @@ static void setup_globals(VM *vm) {
     obj_set(vm, rq, S(vm, "lines"), V_nat(reg_nat(vm, "lines", nat_req_lines)));
     obj_set(vm, rq, S(vm, "words"), V_nat(reg_nat(vm, "words", nat_req_words)));
     obj_set(vm, rq, S(vm, "ints"), V_nat(reg_nat(vm, "ints", nat_req_ints)));
-    obj_set(vm, rq, S(vm, "word"), V_nat(reg_nat(vm, "word", nat_req_word)));
-    obj_set(vm, rq, S(vm, "int"), V_nat(reg_nat(vm, "int", nat_req_int)));
     env_def(vm, g, S(vm, "request"), V_obj(rq), 0);
     env_def(vm, g, S(vm, "req"), V_obj(rq), 0);
     {
@@ -1408,6 +1426,7 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         return V_str(sb_str(&sb));
     }
     if (MEQ(m, "chars")) { Value t; iter_of(vm, V_str(s), &t, line); return t; }
+    if (MEQ(m, "to_list")) { Value t; iter_of(vm, V_str(s), &t, line); return V_arr(stream_to_arr(vm, t)); }
     if (MEQ(m, "lines")) {
         r = arr_new(vm, 4); int st = 0;
         for (int i = 0; i <= s->len; i++) if (i == s->len || s->s[i] == '\n') {
@@ -1554,13 +1573,14 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     }
     if (MEQ(m, "has")) { if (n < 1) return V_bool(0); return V_bool(obj_find(o, key_str(vm, a[0])) >= 0); }
     if (MEQ(m, "copy")) return shallow_copy(vm, V_obj(o));
-    if (MEQ(m, "dcopy")) return deep_copy(vm, V_obj(o));
+    if (MEQ(m, "deepcopy")) return deep_copy(vm, V_obj(o));
     if (MEQ(m, "len")) return V_int(o->n);
     *found = 0; return V_none();
 }
 
 /* o.f(args) для пользовательской функции f из области видимости: то же, что f(o, args) */
 static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
+    if (name->len == 2 && !memcmp(name->s, "or", 2)) name = S(vm, "_or");   /* or — слово языка: функция называется _or */
     Var *b = env_find(env, name, NULL);
     if (!b || !(b->v.t == T_FN || b->v.t == T_NAT || b->v.t == T_TYPE)) { *found = 0; return V_none(); }
     *found = 1;
@@ -1588,11 +1608,76 @@ static const char *const METHOD_ALIAS[][2] = {{"rev", "reverse"}, {"cnt", "count
 static unsigned short alias_lens[256];   /* для первой буквы — битовая маска длин коротких имён: большинство вызовов методов не доходит до сравнения строк */
 static int alias_lens_init(void) { for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) alias_lens[(unsigned char)METHOD_ALIAS[i][0][0]] |= (unsigned short)(1u << strlen(METHOD_ALIAS[i][0])); return 1; }
 static int alias_ready = 0;
+/* ---- имена методов, видимые пользователю (0.20): новые имена → внутренние, старые имена убраны ---- */
+#define RM_A 1
+#define RM_S 2
+#define RM_O 4
+#define RM_N 8
+typedef struct { const char *nw, *in; int m; } RenDef;
+static const RenDef REN_DEFS[] = {
+    {"keep", "filter", 3}, {"fmap", "flat_map", 3}, {"part", "partition", 3}, {"fold", "reduce", 3}, {"has", "contains", 3},
+    {"pos", "index_of", 3}, {"rpos", "last_index_of", 3}, {"rev", "reverse", 3}, {"uniq", "unique", 3}, {"enum", "enumerate", 3},
+    {"chunks", "chunk", 3}, {"windows", "window", 3}, {"by", "group_by", 3}, {"list", "to_list", 3}, {"obj", "to_obj", 1},
+    {"ins", "insert", 3}, {"padl", "pad_left", 2}, {"padr", "pad_right", 2}, {"cap", "capitalize", 2}, {"cut", "split_once", 2},
+    {"starts", "starts_with", 2}, {"ends", "ends_with", 2}, {"unpref", "strip_prefix", 2}, {"unsuf", "strip_suffix", 2},
+    {"re_full", "matches_re", 2}, {"re_has", "contains_re", 2}, {"re_find", "find_re", 2}, {"re_all", "find_all_re", 2},
+    {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, {"deepcopy", "dcopy", 15},
+    {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, {"concat", "concat", 3},
+};
+static const RenDef GONE_DEFS[] = {
+    {"filter", 0, 3}, {"select", 0, 3}, {"sel", 0, 3}, {"where", 0, 3}, {"wh", 0, 3}, {"whr", 0, 3}, {"reverse", 0, 3}, {"unique", 0, 3},
+    {"enumerate", 0, 3}, {"chunk", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
+    {"insert", 0, 3}, {"pad_left", 0, 2}, {"pad_right", 0, 2}, {"capitalize", 0, 2}, {"split_once", 0, 2}, {"starts_with", 0, 2},
+    {"ends_with", 0, 2}, {"strip_prefix", 0, 2}, {"strip_suffix", 0, 2}, {"matches_re", 0, 2}, {"contains_re", 0, 2}, {"find_re", 0, 2},
+    {"find_all_re", 0, 2}, {"replace_re", 0, 2}, {"split_re", 0, 2}, {"remove_value", 0, 3}, {"rem_val", 0, 3}, {"dcopy", 0, 1},
+    {"contains", 0, 3}, {"index_of", 0, 3}, {"last_index_of", 0, 3}, {"flat_map", 0, 3}, {"partition", 0, 3}, {"reduce", 0, 3},
+    {"min_by", 0, 3}, {"max_by", 0, 3}, {"count", 0, 1}, {"repeat", 0, 3}, {"len", 0, 3}, {"cnt", 0, 3}, {"idx", 0, 3},
+    {"last_idx", 0, 3}, {"rem", 0, 7}, {"repl", 0, 3}, {"cat", 0, 3}, {"remove", 0, 3}, {"to_int", 0, 15}, {"to_float", 0, 15},
+    {"to_string", 0, 15}, {"to_number", 0, 15}, {"json", 0, 2}, {"catch_error", 0, 15},
+};
+typedef struct { Str *k, *in; int m, gone; } RenEnt;
+#define REN_N 512
+static RenEnt *ren_table(VM *vm) {
+    RenEnt *t = (RenEnt *)__atomic_load_n(&vm->rentab, __ATOMIC_ACQUIRE);
+    if (t) return t;
+    t = (RenEnt *)calloc(REN_N, sizeof(RenEnt));
+    for (int pass = 0; pass < 2; pass++) {
+        const RenDef *d = pass ? GONE_DEFS : REN_DEFS; size_t cnt = pass ? sizeof GONE_DEFS / sizeof GONE_DEFS[0] : sizeof REN_DEFS / sizeof REN_DEFS[0];
+        for (size_t i = 0; i < cnt; i++) {
+            Str *k = S(vm, d[i].nw); unsigned h = (unsigned)(((uintptr_t)k >> 4) * 2654435761u) % REN_N;
+            while (t[h].k && t[h].k != k) h = (h + 1) % REN_N;
+            if (t[h].k == k) { if (pass) continue; }   /* новое имя главнее старого с тем же написанием (rev, uniq, …) */
+            t[h].k = k; t[h].in = pass ? NULL : S(vm, d[i].in); t[h].m = d[i].m; t[h].gone = pass;
+        }
+    }
+    void *exp = NULL;
+    if (!__atomic_compare_exchange_n(&vm->rentab, &exp, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { free(t); t = (RenEnt *)exp; }
+    return t;
+}
+/* *gone = 1 — имя убрано (остаются только функции пользователя и глобальные функции); иначе возвращается внутреннее имя */
+static Str *method_vis(VM *vm, Value recv, Str *name, Env *env, int *gone) {
+    RenEnt *t = ren_table(vm);
+    unsigned h = (unsigned)(((uintptr_t)name >> 4) * 2654435761u) % REN_N;
+    *gone = 0;
+    while (t[h].k) {
+        if (t[h].k == name) {
+            int rm = (recv.t == T_ARR || recv.t == T_STREAM) ? RM_A : recv.t == T_STR ? RM_S : recv.t == T_OBJ ? RM_O : RM_N;
+            if (!(t[h].m & rm)) return name;
+            if (rm == RM_O) return name;                      /* у объектов поля и свои методы главнее */
+            if (t[h].gone) { *gone = 1; return name; }
+            if (env) { int cr = 0; Var *uv = env_find_o(env, name, &cr, vm->own); if (uv && uv->v.t == T_FN) return name; }   /* функция пользователя главнее */
+            return t[h].in;
+        }
+        h = (h + 1) % REN_N;
+    }
+    return name;
+}
+
 static int is_method_name(const char *m) {
-    for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) if (!strcmp(m, METHOD_ALIAS[i][0])) return 1;   /* короткие формы: rev(xs), uniq(xs) */
+    for (size_t i = 0; i < sizeof REN_DEFS / sizeof REN_DEFS[0]; i++) if (!strcmp(m, REN_DEFS[i].nw)) return 1;   /* rev(xs), uniq(xs), keep(xs, f) */
+    for (size_t i = 0; i < sizeof GONE_DEFS / sizeof GONE_DEFS[0]; i++) if (!strcmp(m, GONE_DEFS[i].nw)) return 0;
     for (int i = 0; ARR_METHODS[i]; i++) if (!strcmp(m, ARR_METHODS[i])) return 1;
     for (int i = 0; STR_METHODS[i]; i++) if (!strcmp(m, STR_METHODS[i])) return 1;
-    for (int i = 0; NUM_METHODS[i]; i++) if (!strcmp(m, NUM_METHODS[i])) return 1;
     return 0;
 }
 static int is_arr_only_name(const char *m) {
@@ -1657,20 +1742,16 @@ static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
     Value v = V_none(); v.t = T_FN; v.u.fn = w; return v;
 }
 
+
+static Value call_method_vis(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
+    int gone; Str *vn = method_vis(vm, recv, name, env, &gone);
+    if (gone) { int f = 0; Value r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); *found = f; return r; }
+    if (vn != name && recv.t == T_ARR && vn->len == 6 && !memcmp(vn->s, "remove", 6) && 0) {}
+    return call_method(vm, recv, vn, a, n, callee, env, line, found);
+}
 static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *callee, Env *env, int line, int *found) {
     int f = 0; Value r;
     *found = 1;
-    if (__builtin_expect(!alias_ready, 0)) alias_ready = alias_lens_init();
-    if (recv.t == T_ARR || recv.t == T_STREAM || recv.t == T_STR || recv.t == T_OBJ) {
-        const char *s = name->s;
-        if (name->len <= 8 && (alias_lens[(unsigned char)s[0]] >> name->len & 1)) for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) {
-            if (s[0] != METHOD_ALIAS[i][0][0] || strcmp(s, METHOD_ALIAS[i][0])) continue;
-            if (recv.t == T_OBJ && strcmp(s, "rem")) break;                         /* у объектов только rem */
-            if (recv.t == T_OBJ && obj_find(recv.u.o, name) >= 0) break;            /* поле с таким именем главнее */
-            int cr = 0; if (!env_find_o(env, name, &cr, vm->own)) name = S(vm, METHOD_ALIAS[i][1]);
-            break;
-        }
-    }
     if (recv.t == T_STR && n == 0 && (MEQ(name->s, "min") || MEQ(name->s, "max"))) {   /* символ с наименьшим / наибольшим кодом */
         Value cs = call_method(vm, recv, S(vm, "chars"), a, 0, callee, env, line, found); return call_method(vm, cs, name, a, 0, callee, env, line, found);
     }
@@ -1742,12 +1823,13 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             { static const char *const none_l[] = { NULL }; no_method(vm, line, "bool", name->s, none_l, env); } break;
         case T_ERR:
             if (MEQ(name->s, "message")) return V_str(recv.u.s);
+            if (MEQ(name->s, "or")) { if (n != 1) rt(vm, line, ".or(default) needs one argument"); return a[0]; }
             if (MEQ(name->s, "catch_error")) {   /* значение-ошибка: h(e); так работает и f(x).catch_error(h), если f вернула error */
                 if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function");
                 return call_fn(vm, a[0], &recv, 1, 0, line, NULL);
             }
             { Obj *ex = err_ex(recv); if (ex && obj_find(ex, name) >= 0) { rt(vm, line, "\"%s\" is a field of the error, not a method: write e.%s without ()", name->s, name->s); } }
-            rt(vm, line, "an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)"); break;
+            rt(vm, line, "an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the methods .on_error(h) and .or(default)"); break;
         case T_OBJ:
             if (obj_find(recv.u.o, name) >= 0) { *found = 0; return V_none(); }
             if (MEQ(name->s, "remove")) {   /* o.remove(key): убирает ключ, возвращает его значение (none, если ключа не было) */
@@ -1764,7 +1846,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                 return old;
             }
             r = obj_method(vm, recv.u.o, name, a, n, &f); if (f) return r;
-            if (recv.u.o->type) { r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r; }
+            { r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r; }
             *found = 0; return V_none();
         case T_TYPE: rt(vm, line, "type %s has no member .%s", recv.u.td->name->s, name->s); break;
         default:
@@ -1790,10 +1872,13 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
         Obj *ex = err_ex(o); if (ex) { int j = obj_find(ex, name); if (j >= 0) return ex->v[j]; }
         return V_none();
     }
-    if (o.t == T_ARR && !strcmp(name->s, "len")) return V_int(o.u.a->n);
-    if (o.t == T_STR && !strcmp(name->s, "len")) return V_int(str_nchars(o.u.s));
     if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (strcmp(name->s, "catch_error") && (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT))) rtc(vm, gc, line, "function has only .from(value) and .catch_error(handler)"); }
-    if (o.t == T_FN || o.t == T_NAT || o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
+    if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) {   /* x.f без скобок = f(x) */
+        int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found);
+        if (found) return r;
+        rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s);
+    }
+    if (o.t == T_FN || o.t == T_NAT) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));
         b->name = name; b->mname = name; b->bline = line;
         b->target = (Value *)amalloc(vm, sizeof(Value)); *b->target = o;
@@ -1904,7 +1989,7 @@ static Value watch_register(VM *vm, Node *n, Value src, Value f) {
         base = q;
         switch (q->kind) {
             case SK_SCAN: case SK_CHUNK: case SK_FLAT: case SK_FLATMAP: case SK_ZIP: case SK_CYCLE: case SK_REPEAT: case SK_EXPAND: case SK_EXPANDB:
-                rtn(vm, n, "this stage cannot be used on a change stream (supported: wh, sel, take, skip, take_while, skip_while, window, enumerate, unique, scan)");
+                rtn(vm, n, "this stage cannot be used on a change stream (supported: keep, map, take, skip, take_while, skip_while, windows, enum, uniq, scan)");
         }
         if (q->kind == SK_WATCH) break;
     }

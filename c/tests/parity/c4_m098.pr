@@ -1,1 +1,1 @@
-print([].reduce(_ + _))
+putln([].fold(_ + _))

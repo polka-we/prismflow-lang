@@ -1,2 +1,2 @@
 f(a, a) = a
-print(f(1, 2))
+putln(f(1, 2))

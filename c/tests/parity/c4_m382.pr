@@ -1,1 +1,1 @@
-print(1 < "a")
+putln(1 < "a")

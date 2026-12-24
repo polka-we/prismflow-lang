@@ -1,1 +1,1 @@
-print([].dcopy())
+putln([].deepcopy())

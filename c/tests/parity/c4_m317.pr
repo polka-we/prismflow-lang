@@ -1,1 +1,1 @@
-print(int(true))
+putln(int(true))

@@ -1,1 +1,1 @@
-print(range(5).join(","))
+putln(range(5).join(","))

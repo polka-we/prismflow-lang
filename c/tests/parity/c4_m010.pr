@@ -1,1 +1,1 @@
-print([].chunk(2))
+putln([].chunks(2))

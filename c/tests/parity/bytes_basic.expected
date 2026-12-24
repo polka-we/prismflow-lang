@@ -13,5 +13,5 @@ error("bytes.str(): the bytes are not valid UTF-8")
 true hello
 3 -1 <bytes 61 62> <bytes 62 64>
 RuntimeError (line 19): bytes([...]): item 1 must be an int in 0..255 (got 300)
-19 | print(bytes([1, 300]))
+19 | putln(bytes([1, 300]))
    |       ^

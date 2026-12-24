@@ -1,2 +1,2 @@
-for i in range(3)
-    print(i)
+range(3) has for i
+    putln(i)

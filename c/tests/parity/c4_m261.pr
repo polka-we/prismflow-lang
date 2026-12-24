@@ -1,1 +1,1 @@
-print("12".index_of("м"))
+putln("12".pos("м"))

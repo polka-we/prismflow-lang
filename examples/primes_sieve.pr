@@ -7,6 +7,6 @@ range(2, limit + 1):: i
     is sieve[i] and i * i <= limit ->
         range(i * i, limit + 1, i):: j
             sieve[j] := false
-primes = range(limit + 1).filter(i -> sieve[i]).to_list()
-print(len(primes), primes.take(10))
-print(sieve[99991], sieve[99993])            // true false
+primes = range(limit + 1).keep(i -> sieve[i]).list()
+putln(#primes, primes.take(10))
+putln(sieve[99991], sieve[99993])            // true false

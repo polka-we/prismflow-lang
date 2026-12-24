@@ -1,1 +1,1 @@
-print(len(range(5)))
+putln(#range(5))

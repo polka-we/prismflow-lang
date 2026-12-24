@@ -1,2 +1,2 @@
 RuntimeError (line 1): cannot multiply string and float
-1 | print("a" * 2.5)
+1 | putln("a" * 2.5)

@@ -1,6 +1,6 @@
-print("hello".sort(), "".sort(), "привет".sort(), "bAc a".sort())
+putln("hello".sort(), "".sort(), "привет".sort(), "bAc a".sort())
 s = "dcba"
-print(s.sort(), s)
-print("hello".sort(c -> -c.ord()))
-print("hello".sort().len())
-print("zebra".sort(c -> c), "Hello, World".sort())
+putln(s.sort(), s)
+putln("hello".sort(c -> -c.ord()))
+putln(#"hello".sort())
+putln("zebra".sort(c -> c), "Hello, World".sort())

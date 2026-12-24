@@ -1,1 +1,1 @@
-print(range(3).pop())
+putln(range(3).pop())

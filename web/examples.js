@@ -5,7 +5,7 @@ const EX_RU = [
     files: { main: String.raw`// переменные: = константа, := изменяемая
 x = 0
 y = "Hello"
-print(x + y) // 0Hello
+putln(x + y) // 0Hello
 
 // объект - именованный массив: [ключ: значение]
 p = [age: 18, name: "Kirill"]
@@ -22,16 +22,16 @@ b = [
 ]
 b2 = b as [price, name]
 
-print(p.age)        // 18
-print(a[0].age)     // 18
-print(b2[1].name)   // Bread
-print(a)
+putln(p.age)        // 18
+putln(a[0].age)     // 18
+putln(b2[1].name)   // Bread
+putln(a)
 
 // _ - параметр безымянной функции
-adults = a.filter(_.age > 18)
-print(adults)
-print(a.find(_.name == "Kirill"))
-print(a.any(_.age > 18))
+adults = a.keep(_.age > 18)
+putln(adults)
+putln(a.find(_.name == "Kirill"))
+putln(a.any(_.age > 18))
 ` }
   },
   {
@@ -40,14 +40,14 @@ print(a.any(_.age > 18))
 range(100)::i
     is i % 2 == 0 -> next
     is i > 9 -> stop
-    print(i)
+    putln(i)
 
 // то же внутри стадии потока: next отбрасывает элемент, stop обрывает поток
 squares = range(1, 100).map(n ->
     is n % 3 == 0 -> next
     is n > 10 -> stop
     n * n)
-print(squares.to_list())
+putln(squares.list())
 ` }
   },
   {
@@ -60,10 +60,10 @@ queue := [0]
 
 // очередь растёт прямо во время обхода: :: берёт и новые элементы
 queue:: v
-    g[v] where dist[_] < 0 :: u
+    g[v].keep(dist[_] < 0) :: u
         dist[u] := dist[v] + 1
         queue += u
-print(dist)
+putln(dist)
 ` }
   },
   {
@@ -75,8 +75,8 @@ find_pair target =
             is a * b == target -> return [a, b]
     return none
 
-print(find_pair(6))     // первая пара с произведением 6
-print(find_pair(97))    // none: такой пары нет
+putln(find_pair(6))     // первая пара с произведением 6
+putln(find_pair(97))    // none: такой пары нет
 ` }
   },
   {
@@ -85,18 +85,18 @@ print(find_pair(97))    // none: такой пары нет
 a := 1
 b := 2
 a, b := b, a
-print(a, b)
+putln(a, b)
 
 // Фибоначчи без временной переменной
 x := 0
 y := 1
 range(10)::
-    print(x)
+    putln(x)
     x, y := y, x + y
 
 // имя метода без вызова - ссылка на функцию
-print(["a b", "c d e"].map(split))
-print(["  hi ", " yo"].map(trim))
+putln(["a b", "c d e"].map(split))
+putln(["  hi ", " yo"].map(trim))
 ` }
   },
   {
@@ -105,28 +105,28 @@ print(["  hi ", " yo"].map(trim))
 nums = [1, 2, 3]
 user = [name: "Аня", age: 20, tags: ["a", "b"]]
 empty = [:]
-print(nums, user, empty, [])
-print(user.name, user.tags[1], nums[0])
+putln(nums, user, empty, [])
+putln(user.name, user.tags[1], nums[0])
 
 // изменяемые - только через :=
 u := [name: "Боря"]
 u.age := 30          // поле добавляется на лету
 u.name := "Борис"
-print(u)
+putln(u)
 
 // распаковка: [имя:, имя:] для объекта, [a, b, ...rest] для массива
 [age:, name:] = user
-print(name, age)
+putln(name, age)
 [first, ...rest] = nums
-print(first, rest)
+putln(first, rest)
 [age: years] = user       // переименовать при распаковке
-print(years)
+putln(years)
 
 // раскрытие
-print([...nums, 4], [...user, age: 21])
+putln([...nums, 4], [...user, age: 21])
 
 // проверка структуры
-print("age" in user, 2 in nums)
+putln(user has "age", nums has 2)
 ` }
   },
   {
@@ -138,19 +138,19 @@ print("age" in user, 2 in nums)
 ]
 
 // where - фильтр, select - преобразование; ведущая .имя = _.имя
-users where .age > 17 select .name :: print
+users.keep(.age > 17).map(.name) :: putln
 
-adults = users where _.age > 17
-print(adults.len())
+adults = users.keep(_.age > 17)
+putln(#adults)
 
 // цепочку можно переносить
 names = users
-    where .age > 17
-    select .name.upper()
-print(names)
+    .keep(.age > 17)
+    .map(.name.upper())
+putln(names)
 
 // то же методами
-print(users.filter(_.age > 17).map(_.name))
+putln(users.keep(_.age > 17).map(_.name))
 ` }
   },
   {
@@ -158,73 +158,73 @@ print(users.filter(_.age > 17).map(_.name))
     files: { main: String.raw`// заголовок: имя параметры = выражение
 square n = n ** 2
 add a b = a + b
-print(square(7), add(1, 2))
+putln(square(7), add(1, 2))
 
 // блок: после "=" пустая строка-конец, тело с отступом
 greet name =
     text = "Привет, {name}!"
-    print(text.interpret())
+    putln(text.interpret())
 greet("Kirill")
 
 // безымянные функции: _ , _1, _2
 inc = _ + 1
 sum = _1 + _2
-print(inc(4), sum(2, 3))
-print(range(1, 6).reduce(0, _1 + _2))
+putln(inc(4), sum(2, 3))
+putln(range(1, 6).fold(0, _1 + _2))
 
 // _ в обычном вызове: целое выражение - функция, голый _ - частичный вызов
 twice(f, x) = f(f(x))
-print(twice(_ * 2, 5))        // 20
+putln(twice(_ * 2, 5))        // 20
 add10 = add(10, _)
-print(add10(5))               // 15
+putln(add10(5))               // 15
 
 // функция - значение: имя можно передать
-print(range(1, 5).reduce(0, add))
+putln(range(1, 5).fold(0, add))
 
 // функция по случаям: шаблоны сверху вниз
 fact 0 = 1
 fact n = n * fact(n - 1)
-print(fact(10))
+putln(fact(10))
 
 describe([age: 18]) = "ровно восемнадцать"
 describe([first, ...rest]) = "массив, первый " + first
 describe(v) = "что-то другое"
-print(describe([age: 18, x: 1]), describe([7, 8]), describe(5))
+putln(describe([age: 18, x: 1]), describe([7, 8]), describe(5))
 
 // оценка: is-цепочка как тело
 grade s = is s >= 90 -> "A"
           is s >= 80 -> "B"
           else -> "C"
-print(grade(95), grade(85), grade(10))
+putln(grade(95), grade(85), grade(10))
 ` }
   },
   {
     id: 'ranges', name: 'range, in и срезы',
     files: { main: String.raw`// range(конец), range(начало, конец), range(начало, конец, шаг); конец не включается
-range(5)::print                  // 0 1 2 3 4
-range(1, 10, 3)::print           // 1 4 7
-range(10, 0, -1)::print          // 10 ... 1
-range(0, 100, 2)::print          // чётные до 98
+range(5)::putln                  // 0 1 2 3 4
+range(1, 10, 3)::putln           // 1 4 7
+range(10, 0, -1)::putln          // 10 ... 1
+range(0, 100, 2)::putln          // чётные до 98
 
 // диапазон - поток: массив не создаётся
-print(range(1, 6).map(_ * _).to_list())
+putln(range(1, 6).map(_ * _).list())
 
 // in работает с диапазоном, строкой, массивом, объектом
-print(5 in range(1, 10), 10 in range(1, 10), 4 in range(0, 10, 2))
-print("an" in "banana", 2 in [1, 2, 3], "age" in [age: 18])
+putln(range(1, 10) has 5, range(1, 10) has 10, range(0, 10, 2) has 4)
+putln("banana" has "an", [1, 2, 3] has 2, [age: 18] has "age")
 
 // цепочка сравнений
 x = 7
-print(0 <= x < 10, 0 <= x < 5)
+putln(0 <= x < 10, 0 <= x < 5)
 
 // срезы [от..до]: конец не включается, минус считает с конца
 s = "привет"
-print(s[1..4], s[..3], s[-3..])
-print([1, 2, 3, 4, 5, 6][1..3])
+putln(s[1..4], s[..3], s[-3..])
+putln([1, 2, 3, 4, 5, 6][1..3])
 
 // два имени после :: - индекс и значение (ключ и значение у объекта)
-["a", "b"]::i,x -> print(i, x)
-[name: "Kirill", age: 18]::k,v -> print(k, v)
+["a", "b"]::i,x -> putln(i, x)
+[name: "Kirill", age: 18]::k,v -> putln(k, v)
 ` }
   },
   {
@@ -232,38 +232,38 @@ print([1, 2, 3, 4, 5, 6][1..3])
     files: { main: String.raw`// is-выражение: условие без if
 n = 5
 size = is n > 100 -> "много" else -> "мало"
-print(size)
+putln(size)
 
 // цепочка: строки is подряд работают как else if
 score = 85
 grade = is score >= 90 -> "A"
         is score >= 80 -> "B"
         else -> "C"
-print(grade)
+putln(grade)
 
 // ветка может быть блоком: тело с отступом
 is n > 3 ->
-    print("n больше трёх")
-    print("и это блок")
+    putln("n больше трёх")
+    putln("и это блок")
 
 // в позиции оператора else можно опустить
-is n > 3 -> print("n больше трёх")
+is n > 3 -> putln("n больше трёх")
 
 // f:(...) связывает аргументы и откладывает вызов
-job = print:("отложено")
-print("до вызова")
+job = putln:("отложено")
+putln("до вызова")
 job()
 
 // when: колбэк без аргументов вызывается, если условие истинно
 a = [10, 20]
 i = 5
-print:(a[i].name) when i < 2      // не выполнится: a[i] не вычисляется
-print:("i >= 2") when i >= 2
-(() -> print("лямбда")) when true
+putln:(a[i].name) when i < 2      // не выполнится: a[i] не вычисляется
+putln:("i >= 2") when i >= 2
+(() -> putln("лямбда")) when true
 
 // безопасный доступ: none вместо ошибки
 user = none
-print(user?.name ?? "аноним")
+putln(user?.name ?? "аноним")
 ` }
   },
   {
@@ -273,25 +273,25 @@ type Point [x, y]
 type User [name, age = 18]
 
 p = Point(1, 2)
-print(p, type(p), p is Point)
-print(User("Kirill"), User("Alena", 19))
+putln(p, type(p), p is Point)
+putln(User("Kirill"), User("Alena", 19))
 
 // метод - обычная функция; тип первого параметра выбирает случай
 type Circle [r]
 type Rect [w, h]
 area(Circle c) = 3 * c.r ** 2
 area(Rect [w:, h:]) = w * h
-print(area(Circle(2)), area(Rect(3, 4)))
-print([Circle(1), Rect(2, 5)].map(area))
+putln(area(Circle(2)), area(Rect(3, 4)))
+putln([Circle(1), Rect(2, 5)].map(area))
 
 // вызов через точку: p.f(a) - то же, что f(p, a)
 dist(Point a, Point b) = (a.x - b.x) ** 2 + (a.y - b.y) ** 2
-print(p.dist(Point(4, 6)))
+putln(p.dist(Point(4, 6)))
 
 // методы для встроенных типов
 double n = n * 2
 shout s = s.upper() + "!"
-print(5.double(), "привет".shout())
+putln(5.double(), "привет".shout())
 
 // match по типу
 describe v = v match
@@ -299,7 +299,7 @@ describe v = v match
     is Circle -> "круг"
     is int -> "целое"
     else -> "что-то"
-print(describe(p), describe(Circle(1)), describe(3), describe("s"))
+putln(describe(p), describe(Circle(1)), describe(3), describe("s"))
 
 // менять на месте можно только объект из := ; константу функция менять не может
 move(Point p, dx, dy) =
@@ -307,13 +307,13 @@ move(Point p, dx, dy) =
     p.y += dy
 q := Point(0, 0)
 q.move(2, 3)
-print(q)
+putln(q)
 // p.move(1, 1)   // ошибка: p - константа (объявлена через =)
 
 // новая копия вместо изменения
 c := p.copy()
 c.x := 100
-print(p, c)
+putln(p, c)
 ` }
   },
   {
@@ -321,75 +321,75 @@ print(p, c)
     files: { main: String.raw`l = 4
 // без значения слева: проверяемое значение подставляется само
 l match
-    is % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // условие можно писать полностью
 l match
-    is l % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is l % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // несколько условий, ветка-блок
 x = 2
 x match
-    is x > 2 -> print("3")
+    is x > 2 -> putln("3")
     is x > 1 ->
-        print("2")
-    else -> print("0")
+        putln("2")
+    else -> putln("0")
 
 // match возвращает значение
 is_even n = n match
     is % 2 == 0 -> true
     else -> false
-print(range(10).filter(is_even).to_list())
+putln(range(10).keep(is_even).list())
 
 // проверка по типу и по структуре
 describe v = v match
     is none -> "пусто"
     is error -> "ошибка: " + v.message
     is [age: 18] -> "ровно восемнадцать"
-    is [first, ...rest] -> "массив, первый " + first + ", ещё " + rest.len()
+    is [first, ...rest] -> "массив, первый " + first + ", ещё " + #rest
     is int -> "целое число"
     is float -> "дробное число"
     else -> "что-то другое"
-print(describe(none))
-print(describe(10 / 0))
-print(describe([age: 18, name: "Kirill"]))
-print(describe([7, 8, 9]))
-print(describe(42), describe(4.5))
-print(describe("текст"))
+putln(describe(none))
+putln(describe(10 / 0))
+putln(describe([age: 18, name: "Kirill"]))
+putln(describe([7, 8, 9]))
+putln(describe(42), describe(4.5))
+putln(describe("текст"))
 ` }
   },
   {
     id: 'streams', name: 'Потоки: range, from, take',
     files: { main: String.raw`// :: выполняет действие для каждого элемента
-range(5)::x -> print(x ** 2)
+range(5)::x -> putln(x ** 2)
 
 // диапазон - поток: массив не создаётся
-print(range(10).filter(_ % 2 == 0).map(_ * _).to_list())
+putln(range(10).keep(_ % 2 == 0).map(_ * _).list())
 
 // функция превращается в бесконечный поток через .from(старт)
 double i = i * 2
-double.from(1).take(8)::print
+double.from(1).take(8)::putln
 
 // пока не выполнится условие
-double.from(1).take_while(_ < 100)::print
+double.from(1).take_while(_ < 100)::putln
 
 // функция с побочным эффектом: поток сам вызывает её
 l i =
-    print(i)
+    putln(i)
     return i + 1
 l.from(1).take_while(_ < 10)
 
 // reduce: свернуть поток в одно значение
-print(range(1, 11).reduce(0, _1 + _2))
+putln(range(1, 11).fold(0, _1 + _2))
 
 // enumerate, zip, sort, chunk, window
-["a", "b", "c"]::i,s -> print(i, s)
-print([3, 1, 2].sort(), [3, 1, 2].sort(-_))
-print(range(3).zip(["x", "y", "z"]))
-print(range(7).chunk(3).to_list(), range(4).window(2).to_list())
-print([1, 2, 3, 4].avg(), [1, 1, 2, 2].unique())
+["a", "b", "c"]::i,s -> putln(i, s)
+putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))
+putln(range(3).zip(["x", "y", "z"]))
+putln(range(7).chunks(3).list(), range(4).windows(2).list())
+putln([1, 2, 3, 4].avg(), [1, 1, 2, 2].uniq())
 ` }
   },
   {
@@ -397,32 +397,32 @@ print([1, 2, 3, 4].avg(), [1, 1, 2, 2].unique())
     files: { main: String.raw`// 1. по случаям
 fact 0 = 1
 fact n = n * fact(n - 1)
-print(fact(5))
+putln(fact(5))
 
 // 2. без состояния: reduce
-fact2 n = range(1, n + 1).reduce(1, _1 * _2)
-print(fact2(10))
+fact2 n = range(1, n + 1).fold(1, _1 * _2)
+putln(fact2(10))
 
 // 3. через изменяемое состояние
 fact3 num =
     result := 1
     range(1, num + 1)::k -> result *= k
     return result
-print(fact3(5))
+putln(fact3(5))
 
 // Фибоначчи через := и ::
 x := 0
 y := 1
 range(10)::
-    print(x)
+    putln(x)
     nx = x + y
     x := y
     y := nx
 
-print("--- поток ---")
+putln("--- поток ---")
 // Фибоначчи как поток пар
 step([a, b]) = [b, a + b]
-step.from([0, 1]).take(10).map(_[0])::print
+step.from([0, 1]).take(10).map(_[0])::putln
 ` }
   },
   {
@@ -431,14 +431,14 @@ step.from([0, 1]).take(10).map(_[0])::print
                is n % 3 == 0 -> "Fizz"
                is n % 5 == 0 -> "Buzz"
                else -> n
-range(1, 21).map(fizz_buzz)::print
+range(1, 21).map(fizz_buzz)::putln
 
 limit = 5000
 
 // простая версия: перебор делителей для каждого числа
 is_prime_slow n = is n < 2 -> false
                   else -> not range(2, n).any(n % _ == 0)
-print(range(100).filter(is_prime_slow).to_list())
+putln(range(100).keep(is_prime_slow).list())
 
 // быстрее: один раз строим решето Эратосфена, дальше только проверяем
 sieve := [true] * (limit + 1)
@@ -448,32 +448,32 @@ range(2, limit + 1):: i
     is sieve[i] and i * i <= limit ->
         range(i * i, limit + 1, i):: j
             sieve[j] := false
-primes = range(limit + 1).filter(i -> sieve[i]).to_list()
-is_prime n = n in primes
-print(primes.len(), primes.take(10).to_list())
+primes = range(limit + 1).keep(i -> sieve[i]).list()
+is_prime n = primes has n
+putln(#primes, primes.take(10).list())
 
 // ещё быстрее: спрашиваем решето напрямую (одно обращение к массиву)
 is_prime_fast n = sieve[n]
-print(range(100).filter(is_prime_fast).to_list() == range(100).filter(is_prime_slow).to_list())
+putln(range(100).keep(is_prime_fast).list() == range(100).keep(is_prime_slow).list())
 
 // time.test(f, повторы) = среднее время одного запуска в мс
-print(round(time.test(() -> range(limit).filter(is_prime_slow).to_list(), 3), 1), "мс: перебор делителей")
-print(round(time.test(() -> range(limit).filter(is_prime).to_list(), 3), 1), "мс: n in primes")
-print(round(time.test(() -> range(limit).filter(is_prime_fast).to_list(), 3), 1), "мс: sieve[n]")
+putln(round(time.test(() -> range(limit).keep(is_prime_slow).list(), 3), 1), "мс: перебор делителей")
+putln(round(time.test(() -> range(limit).keep(is_prime).list(), 3), 1), "мс: n in primes")
+putln(round(time.test(() -> range(limit).keep(is_prime_fast).list(), 3), 1), "мс: sieve[n]")
 ` }
   },
   {
     id: 'console', name: 'Консольный ввод',
     files: { main: String.raw`// поле «Заготовленный ввод» пустое: программа ждёт строки в окне вывода
-print("Как вас зовут?")
+putln("Как вас зовут?")
 name = request.line()
-print(${BT}Привет, {name}!${BT})
+putln(${BT}Привет, {name}!${BT})
 
-print("Вводите строки (stop или Ctrl+D - конец):")
+putln("Вводите строки (stop или Ctrl+D - конец):")
 request.lines()
     .take_while(_ != "stop")
-    ::x -> print("получено: " + x.upper())
-print("ввод закончен")
+    ::x -> putln("получено: " + x.upper())
+putln("ввод закончен")
 ` }
   },
   {
@@ -482,98 +482,97 @@ print("ввод закончен")
     files: { main: String.raw`// сумма чисел до слова stop
 total = request.lines()
     .take_while(_ != "stop")
-    .map(_.to_int())
-    .reduce(0, _1 + _2)
-print("сумма: " + total)
+    .map(_.int())
+    .fold(0, _1 + _2)
+putln("сумма: " + total)
 
 // одна следующая строка
 rest = request.line()
-print("после stop: " + rest)
+putln("после stop: " + rest)
 ` }
   },
   {
     id: 'arrays', name: 'Массивы, строки и *',
     files: { main: String.raw`arr := [1, 2, 3, 4, 5]
 arr += 6            // добавить элемент в конец
-print(arr)
+putln(arr)
 arr -= 2            // убрать 2 элемента с конца
-print(arr)
-gone = arr.remove(0) // убрать по индексу
-print(arr, "убрали", gone)
+putln(arr)
+gone = arr.pop(0) // убрать по индексу
+putln(arr, "убрали", gone)
 
 // без := исходный массив не меняется: получается новый
-print(arr - 1, arr + 9, arr)
-print([...arr, 0, ...arr])    // раскрытие
+putln(arr - 1, arr + 9, arr)
+putln([...arr, 0, ...arr])    // раскрытие
 
-print("ab" * 3)     // ababab
-print([0] * 5)      // [0, 0, 0, 0, 0]
+putln("ab" * 3)     // ababab
+putln([0] * 5)      // [0, 0, 0, 0, 0]
 
 // деструктуризация
 [age:, name:] = [age: 18, name: "Kirill"]
-print(name, age)
+putln(name, age)
 [q, w] = [1, 2]
-print(q + w)
+putln(q + w)
 
 users = [[18, "Kirill"], [19, "Alena"]] as [age, name]
-users::u -> print(u.name + " " + u.age)
-users::u -> print(u.name)
-print([...users[0], age: 20])
+users::u -> putln(u.name + " " + u.age)
+users::u -> putln(u.name)
+putln([...users[0], age: 20])
 
 // строки
 s = "  Hello, Prism  ".trim()
-print(s.upper(), s.len(), s.split(", "))
-print("a\nb".lines())
+putln(s.upper(), #s, s.split(", "))
+putln("a\nb".lines())
 
 // split() без аргументов делит по пробельным символам
-print("  много   пробелов  ".split())
+putln("  много   пробелов  ".split())
 
 // копии
 x := [[1], [2]]
 shallow := x.copy()
-deep := x.dcopy()
+deep := x.deepcopy()
 x[0][0] := 99
-print(shallow, deep)
+putln(shallow, deep)
 ` }
   },
   {
     id: 'interpret', name: 'Строки и .interpret()',
     files: { main: String.raw`x = 0
 l = "{x} = 0"
-print(l)                 // {x} = 0
-print(l.interpret())     // 0 = 0
-print("\{x\} = 0".interpret())   // {x} = 0
+putln(l)                 // {x} = 0
+putln(l.interpret())     // 0 = 0
+putln("\{x\} = 0".interpret())   // {x} = 0
 
 // обратные кавычки: подстановка сразу (то же, что "...".interpret())
 name = "Alena"
 age = 19
-print(${BT}{name} - {age + 1} через год${BT})
-print(${BT}{range(4).map(_ * _).to_list()}${BT})
+putln(${BT}{name} - {age + 1} через год${BT})
+putln(${BT}{range(4).map(_ * _).list()}${BT})
 
 // многострочная строка
-text = """первая
-вторая"""
-print(text.lines())
+text = "первая\nвторая"
+putln(text.lines())
 ` }
   },
   {
     id: 'numbers', name: 'int и float',
-    files: { main: String.raw`print(5, 5.0, type(5), type(5.0))
-print(7 / 2, 10 / 2)         // / всегда float
-print(div(7, 2), div(-7, 2)) // целое деление
-print(7 % 3, 2 ** 10, 2 ** 0.5)
-print(1 == 1.0)               // true
+    files: { main: String.raw`putln(5, 5.0, type(5), type(5.0))
+putln(7 / 2, 10 / 2)         // / всегда float
+putln(div(7, 2), div(-7, 2)) // целое деление
+putln(7 % 3, 2 ** 10, 2 ** 0.5)
+putln(1 == 1.0)               // true
 
 // int не ограничен: большие числа точные
-print(range(1, 26).reduce(1, _1 * _2))
-print(2 ** 100)
+putln(range(1, 26).fold(1, _1 * _2))
+putln(2 ** 100)
 
 // преобразования
-print(int(3.9), float(2), "12".to_int(), "1.5".to_float())
-print("abc".to_int() ?? "не int")
+putln(int(3.9), float(2), "12".int(), "1.5".float())
+putln("abc".int() ?? "не int")
 
 // индексы и диапазоны требуют int
 a = [10, 20, 30]
-print(a[1])
+putln(a[1])
 // print(a[1.0])   // ошибка: индекс - int; используйте a[int(1.0)]
 ` }
   },
@@ -583,37 +582,37 @@ print(a[1])
 // Внутри функции ждёт только она, остальное продолжает работать.
 worker name ms =
     time.wait(ms)
-    print(name + " готов")
+    putln(name + " готов")
     return ms
 
 a = worker("медленный", 300)   // сразу вернул задачу
 b = worker("быстрый", 100)
-print("запущено, ждём...")
+putln("запущено, ждём...")
 
 // await ждёт завершения функции и даёт её результат
-print("итого:", await a + await b)
+putln("итого:", await a + await b)
 
 // тело ::-блока с ожиданием — часть цикла: итерации идут по очереди
 [1, 2, 3]::
     time.wait(50)
-    print("шаг", _)
+    putln("шаг", _)
 
 // именованная функция запускается параллельно для каждого элемента;
 // await [..] ждёт их все
 tick n =
     time.wait(90 - n * 30)
-    print("tick", n)
+    putln("tick", n)
 await [1, 2, 3].map(tick)
 
 // часы
-print("с начала программы, мс:", int(time.program()))
+putln("с начала программы, мс:", int(time.program()))
 t = time.world()
-print("мировое время:", t.text, "| unix:", t.unix)
-print("местное время:", time.time().text)
+putln("мировое время:", t.text, "| unix:", t.unix)
+putln("местное время:", time.time().text)
 
 // бенчмарк: среднее время по повторам (в мс), по умолчанию 1 повтор
-print("сумма 1000 чисел:", time.test(() -> range(1000).reduce(0, _1 + _2), 20), "мс")
-print("ожидание 40 мс:", int(time.test(() -> time.wait(40))))
+putln("сумма 1000 чисел:", time.test(() -> range(1000).fold(0, _1 + _2), 20), "мс")
+putln("ожидание 40 мс:", int(time.test(() -> time.wait(40))))
 ` }
   },
   {
@@ -621,29 +620,29 @@ print("ожидание 40 мс:", int(time.test(() -> time.wait(40))))
     stdin: '12\nabc\n7\nstop',
     files: { main: String.raw`// деление на ноль, неверное число и т.п. возвращают значение типа error
 r = 10 / 0
-print(r)
-print(r ?? "по умолчанию")   // ?? подменяет none и error
+putln(r)
+putln(r ?? "по умолчанию")   // ?? подменяет none и error
 
 parsed = request.lines()
     .take_while(_ != "stop")
-    .map(_.to_int())
+    .map(_.int())
 
 parsed::v
     v match
-        is error -> print("пропуск: " + v.message)
-        else -> print("число " + v)
+        is error -> putln("пропуск: " + v.message)
+        else -> putln("число " + v)
 
 // find ничего не нашёл -> none
-print([1, 2, 3].find(_ > 5) ?? "не найдено")
+putln([1, 2, 3].find(_ > 5) ?? "не найдено")
 ` }
   },
   {
     id: 'modules', name: 'Модули: from("my_lib")',
     files: {
       main: String.raw`lib = from("my_lib")
-print(lib.greet("Kirill"))
-print(lib.square(7))
-print(lib.pi)
+putln(lib.greet("Kirill"))
+putln(lib.square(7))
+putln(lib.pi)
 `,
       my_lib: String.raw`// всё, что объявлено на верхнем уровне, доступно снаружи
 // (имена с _ в начале остаются приватными)
@@ -659,32 +658,32 @@ square n = n ** 2
     id: 'graph', name: 'Обход дерева: expand, pop',
     stdin: '5 4\n1 2\n1 3\n2 4\n3 5',
     files: { main: String.raw`// ввод: n m, затем m рёбер
-[n, m] = request.ints().take(2).to_list()
-edges = request.ints().take(2 * m).chunk(2).to_list()
+[n, m] = request.ints().take(2).list()
+edges = request.ints().take(2 * m).chunks(2).list()
 adj := [[]] * (n + 1)          // [x] * n копирует элементы: строки независимы
 edges :: e ->
     adj[e[0]] += e[1]
     adj[e[1]] += e[0]
 
 // узел - пара [вершина, родитель]: так обход дерева не возвращается назад
-kids = p -> adj[p[0]] where _ != p[1] select [_, p[0]]
-print("вглубь: ", [[1, 0]].expand(kids).map(_[0]).to_list())
-print("вширь:  ", [[1, 0]].expand_bfs(kids).map(_[0]).to_list())
-print("вход/выход (выход со знаком -):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).to_list())
+kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
+putln("вглубь: ", [[1, 0]].expand(kids).map(_[0]).list())
+putln("вширь:  ", [[1, 0]].expand_bfs(kids).map(_[0]).list())
+putln("вход/выход (выход со знаком -):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).list())
 
 // сортировка по составному ключу: сначала по длине, потом по алфавиту
 words = ["слон", "кот", "ёж", "лиса", "рысь"]
-print(words.sort([len(_), _]))
+putln(words.sort([#_, _]))
 
 // стек
 st := [1, 2, 3]
 top = st.pop()
-print(top, st)
+putln(top, st)
 ` }
   },
   {
     id: 'pascal', name: 'Треугольник Паскаля',
-    files: { main: String.raw`fact n = range(1, n + 1).reduce(1, _1 * _2)
+    files: { main: String.raw`fact n = range(1, n + 1).fold(1, _1 * _2)
 choose n k = div(fact(n), fact(k) * fact(n - k))
 
 // после :: имя элемента, затем блок с отступом
@@ -692,7 +691,7 @@ range(8)::n
     row = range(n + 1)
         .map(choose(n, _))
         .join(" ")
-    print(" " * (8 - n) + row)
+    putln(" " * (8 - n) + row)
 ` }
   },
   {
@@ -704,7 +703,7 @@ x = 1
 
 y := 1
 y += 1                   // можно: y изменяемая
-print(y)
+putln(y)
 
 // y = 5                 // ошибка: y уже изменяемая, нужно :=
 
@@ -722,40 +721,40 @@ print(y)
 
 // print(_)                     // ошибка: у _ нет функции вокруг
 
-print("всё в порядке")
+putln("всё в порядке")
 ` }
   },
   {
     id: 'numbers2', name: 'Биты, математика, потоки',
     files: { main: String.raw`// побитовые операции: & | ^ << >>
-print(5 & 3, 5 | 3, 5 ^ 3, 1 << 10, 1024 >> 3)
+putln(5 & 3, 5 | 3, 5 ^ 3, 1 << 10, 1024 >> 3)
 
 // математика
-print(pow(2, 100), pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))
-print(sin(pi / 2), log2(1024), round(3.14159, 2))
-print((255).to_string(2), int("ff", 16), ord("a"), chr(100))
+putln(pow(2, 100), pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))
+putln(sin(pi / 2), log2(1024), round(3.14159, 2))
+putln((255).str(2), int("ff", 16), ord("a"), chr(100))
 
 // строки
-print("ab".repeat(3), "7".pad_left(3, "0"), "x".pad_right(4, "."))
+putln("ab" * 3, "7".padl(3, "0"), "x".padr(4, "."))
 
 // новые методы потоков
-print(range(1, 6).scan(_1 + _2).to_list())            // нарастающий итог
-print(range(3).flat_map(n -> [n, n * 10]).to_list())
-print(range(10).partition(_ % 3 == 0))
-print(["ccc", "a", "bb"].min_by(len), ["ccc", "a", "bb"].max_by(len))
-print([1, 2, 3].cycle().take(7).to_list())
+putln(range(1, 6).scan(_1 + _2).list())            // нарастающий итог
+putln(range(3).fmap(n -> [n, n * 10]).list())
+putln(range(10).part(_ % 3 == 0))
+putln(["ccc", "a", "bb"].min(#_), ["ccc", "a", "bb"].max(#_))
+putln([1, 2, 3].cycle().take(7).list())
 
 // граф с циклами: expand_once не заходит в вершину дважды
 nbrs = n -> [n % 5 + 1, (n * 2) % 5 + 1]
-print([1].expand_once(nbrs).to_list())
+putln([1].expand_once(nbrs).list())
 
 // присваивание возвращает значение
 inc = i -> i += 1
-print(inc(41))
+putln(inc(41))
 
 // массив в заголовке функции
 swap [a, b] = [b, a]
-print(swap([1, 2]))
+putln(swap([1, 2]))
 ` }
   }
 ];
@@ -766,7 +765,7 @@ const EX_EN = [
     files: { main: String.raw`// variables: = constant, := mutable
 x = 0
 y = "Hello"
-print(x + y) // 0Hello
+putln(x + y) // 0Hello
 
 // an object is a named array: [key: value]
 p = [age: 18, name: "Kirill"]
@@ -783,16 +782,16 @@ b = [
 ]
 b2 = b as [price, name]
 
-print(p.age)        // 18
-print(a[0].age)     // 18
-print(b2[1].name)   // Bread
-print(a)
+putln(p.age)        // 18
+putln(a[0].age)     // 18
+putln(b2[1].name)   // Bread
+putln(a)
 
 // _ is the parameter of an anonymous function
-adults = a.filter(_.age > 18)
-print(adults)
-print(a.find(_.name == "Kirill"))
-print(a.any(_.age > 18))
+adults = a.keep(_.age > 18)
+putln(adults)
+putln(a.find(_.name == "Kirill"))
+putln(a.any(_.age > 18))
 ` }
   },
   {
@@ -801,14 +800,14 @@ print(a.any(_.age > 18))
 range(100)::i
     is i % 2 == 0 -> next
     is i > 9 -> stop
-    print(i)
+    putln(i)
 
 // the same inside a stream stage: next drops the element, stop ends the stream
 squares = range(1, 100).map(n ->
     is n % 3 == 0 -> next
     is n > 10 -> stop
     n * n)
-print(squares.to_list())
+putln(squares.list())
 ` }
   },
   {
@@ -821,10 +820,10 @@ queue := [0]
 
 // the queue grows during the walk: :: also picks up new elements
 queue:: v
-    g[v] where dist[_] < 0 :: u
+    g[v].keep(dist[_] < 0) :: u
         dist[u] := dist[v] + 1
         queue += u
-print(dist)
+putln(dist)
 ` }
   },
   {
@@ -836,8 +835,8 @@ find_pair target =
             is a * b == target -> return [a, b]
     return none
 
-print(find_pair(6))     // the first pair with product 6
-print(find_pair(97))    // none: there is no such pair
+putln(find_pair(6))     // the first pair with product 6
+putln(find_pair(97))    // none: there is no such pair
 ` }
   },
   {
@@ -846,18 +845,18 @@ print(find_pair(97))    // none: there is no such pair
 a := 1
 b := 2
 a, b := b, a
-print(a, b)
+putln(a, b)
 
 // Fibonacci without a temporary variable
 x := 0
 y := 1
 range(10)::
-    print(x)
+    putln(x)
     x, y := y, x + y
 
 // a method name without a call is a function reference
-print(["a b", "c d e"].map(split))
-print(["  hi ", " yo"].map(trim))
+putln(["a b", "c d e"].map(split))
+putln(["  hi ", " yo"].map(trim))
 ` }
   },
   {
@@ -866,28 +865,28 @@ print(["  hi ", " yo"].map(trim))
 nums = [1, 2, 3]
 user = [name: "Anna", age: 20, tags: ["a", "b"]]
 empty = [:]
-print(nums, user, empty, [])
-print(user.name, user.tags[1], nums[0])
+putln(nums, user, empty, [])
+putln(user.name, user.tags[1], nums[0])
 
 // mutable only through :=
 u := [name: "Boris"]
 u.age := 30          // a field is added on the fly
 u.name := "Bob"
-print(u)
+putln(u)
 
 // unpacking: [name:, name:] for an object, [a, b, ...rest] for an array
 [age:, name:] = user
-print(name, age)
+putln(name, age)
 [first, ...rest] = nums
-print(first, rest)
+putln(first, rest)
 [age: years] = user       // rename while unpacking
-print(years)
+putln(years)
 
 // spread
-print([...nums, 4], [...user, age: 21])
+putln([...nums, 4], [...user, age: 21])
 
 // structure check
-print("age" in user, 2 in nums)
+putln(user has "age", nums has 2)
 ` }
   },
   {
@@ -899,19 +898,19 @@ print("age" in user, 2 in nums)
 ]
 
 // where filters, select transforms; a leading .name means _.name
-users where .age > 17 select .name :: print
+users.keep(.age > 17).map(.name) :: putln
 
-adults = users where _.age > 17
-print(adults.len())
+adults = users.keep(_.age > 17)
+putln(#adults)
 
 // a chain can be wrapped onto new lines
 names = users
-    where .age > 17
-    select .name.upper()
-print(names)
+    .keep(.age > 17)
+    .map(.name.upper())
+putln(names)
 
 // the same with methods
-print(users.filter(_.age > 17).map(_.name))
+putln(users.keep(_.age > 17).map(_.name))
 ` }
   },
   {
@@ -919,73 +918,73 @@ print(users.filter(_.age > 17).map(_.name))
     files: { main: String.raw`// header: name parameters = expression
 square n = n ** 2
 add a b = a + b
-print(square(7), add(1, 2))
+putln(square(7), add(1, 2))
 
 // block: "=" ends the line, the body is indented
 greet name =
     text = "Hello, {name}!"
-    print(text.interpret())
+    putln(text.interpret())
 greet("Kirill")
 
 // anonymous functions: _ , _1, _2
 inc = _ + 1
 sum = _1 + _2
-print(inc(4), sum(2, 3))
-print(range(1, 6).reduce(0, _1 + _2))
+putln(inc(4), sum(2, 3))
+putln(range(1, 6).fold(0, _1 + _2))
 
 // _ in an ordinary call: a whole expression is a function, a bare _ is a partial call
 twice(f, x) = f(f(x))
-print(twice(_ * 2, 5))        // 20
+putln(twice(_ * 2, 5))        // 20
 add10 = add(10, _)
-print(add10(5))               // 15
+putln(add10(5))               // 15
 
 // a function is a value: pass its name
-print(range(1, 5).reduce(0, add))
+putln(range(1, 5).fold(0, add))
 
 // a function by cases: patterns from top to bottom
 fact 0 = 1
 fact n = n * fact(n - 1)
-print(fact(10))
+putln(fact(10))
 
 describe([age: 18]) = "exactly eighteen"
 describe([first, ...rest]) = "an array, first is " + first
 describe(v) = "something else"
-print(describe([age: 18, x: 1]), describe([7, 8]), describe(5))
+putln(describe([age: 18, x: 1]), describe([7, 8]), describe(5))
 
 // grade: an is chain as the body
 grade s = is s >= 90 -> "A"
           is s >= 80 -> "B"
           else -> "C"
-print(grade(95), grade(85), grade(10))
+putln(grade(95), grade(85), grade(10))
 ` }
   },
   {
     id: 'ranges', name: 'range, in and slices',
     files: { main: String.raw`// range(end), range(start, end), range(start, end, step); end is excluded
-range(5)::print                  // 0 1 2 3 4
-range(1, 10, 3)::print           // 1 4 7
-range(10, 0, -1)::print          // 10 ... 1
-range(0, 100, 2)::print          // evens up to 98
+range(5)::putln                  // 0 1 2 3 4
+range(1, 10, 3)::putln           // 1 4 7
+range(10, 0, -1)::putln          // 10 ... 1
+range(0, 100, 2)::putln          // evens up to 98
 
 // a range is a stream: no array is created
-print(range(1, 6).map(_ * _).to_list())
+putln(range(1, 6).map(_ * _).list())
 
 // in works with a range, a string, an array, an object
-print(5 in range(1, 10), 10 in range(1, 10), 4 in range(0, 10, 2))
-print("an" in "banana", 2 in [1, 2, 3], "age" in [age: 18])
+putln(range(1, 10) has 5, range(1, 10) has 10, range(0, 10, 2) has 4)
+putln("banana" has "an", [1, 2, 3] has 2, [age: 18] has "age")
 
 // chained comparison
 x = 7
-print(0 <= x < 10, 0 <= x < 5)
+putln(0 <= x < 10, 0 <= x < 5)
 
 // slices [from..to]: end is excluded, a minus counts from the end
 s = "hello"
-print(s[1..4], s[..3], s[-3..])
-print([1, 2, 3, 4, 5, 6][1..3])
+putln(s[1..4], s[..3], s[-3..])
+putln([1, 2, 3, 4, 5, 6][1..3])
 
 // two names after :: are index and value (key and value for an object)
-["a", "b"]::i,x -> print(i, x)
-[name: "Kirill", age: 18]::k,v -> print(k, v)
+["a", "b"]::i,x -> putln(i, x)
+[name: "Kirill", age: 18]::k,v -> putln(k, v)
 ` }
   },
   {
@@ -993,38 +992,38 @@ print([1, 2, 3, 4, 5, 6][1..3])
     files: { main: String.raw`// an is expression: a condition without if
 n = 5
 size = is n > 100 -> "big" else -> "small"
-print(size)
+putln(size)
 
 // a chain: consecutive is lines work like else if
 score = 85
 grade = is score >= 90 -> "A"
         is score >= 80 -> "B"
         else -> "C"
-print(grade)
+putln(grade)
 
 // a branch can be a block: an indented body
 is n > 3 ->
-    print("n is greater than three")
-    print("and this is a block")
+    putln("n is greater than three")
+    putln("and this is a block")
 
 // in statement position else may be omitted
-is n > 3 -> print("n is greater than three")
+is n > 3 -> putln("n is greater than three")
 
 // f:(...) binds the arguments and defers the call
-job = print:("deferred")
-print("before the call")
+job = putln:("deferred")
+putln("before the call")
 job()
 
 // when: a callback without arguments is called if the condition is true
 a = [10, 20]
 i = 5
-print:(a[i].name) when i < 2      // not executed: a[i] is not evaluated
-print:("i >= 2") when i >= 2
-(() -> print("lambda")) when true
+putln:(a[i].name) when i < 2      // not executed: a[i] is not evaluated
+putln:("i >= 2") when i >= 2
+(() -> putln("lambda")) when true
 
 // safe access: none instead of an error
 user = none
-print(user?.name ?? "anonymous")
+putln(user?.name ?? "anonymous")
 ` }
   },
   {
@@ -1034,25 +1033,25 @@ type Point [x, y]
 type User [name, age = 18]
 
 p = Point(1, 2)
-print(p, type(p), p is Point)
-print(User("Kirill"), User("Alena", 19))
+putln(p, type(p), p is Point)
+putln(User("Kirill"), User("Alena", 19))
 
 // a method is an ordinary function; the type of the first parameter picks the case
 type Circle [r]
 type Rect [w, h]
 area(Circle c) = 3 * c.r ** 2
 area(Rect [w:, h:]) = w * h
-print(area(Circle(2)), area(Rect(3, 4)))
-print([Circle(1), Rect(2, 5)].map(area))
+putln(area(Circle(2)), area(Rect(3, 4)))
+putln([Circle(1), Rect(2, 5)].map(area))
 
 // dot call: p.f(a) is the same as f(p, a)
 dist(Point a, Point b) = (a.x - b.x) ** 2 + (a.y - b.y) ** 2
-print(p.dist(Point(4, 6)))
+putln(p.dist(Point(4, 6)))
 
 // methods for built-in types
 double n = n * 2
 shout s = s.upper() + "!"
-print(5.double(), "hello".shout())
+putln(5.double(), "hello".shout())
 
 // match by type
 describe v = v match
@@ -1060,7 +1059,7 @@ describe v = v match
     is Circle -> "circle"
     is int -> "integer"
     else -> "something"
-print(describe(p), describe(Circle(1)), describe(3), describe("s"))
+putln(describe(p), describe(Circle(1)), describe(3), describe("s"))
 
 // only an object from := can be changed in place; a function cannot change a constant
 move(Point p, dx, dy) =
@@ -1068,13 +1067,13 @@ move(Point p, dx, dy) =
     p.y += dy
 q := Point(0, 0)
 q.move(2, 3)
-print(q)
+putln(q)
 // p.move(1, 1)   // error: p is a constant (declared with =)
 
 // a new copy instead of a change
 c := p.copy()
 c.x := 100
-print(p, c)
+putln(p, c)
 ` }
   },
   {
@@ -1082,75 +1081,75 @@ print(p, c)
     files: { main: String.raw`l = 4
 // no value on the left: the tested value is filled in automatically
 l match
-    is % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // the condition can be written in full
 l match
-    is l % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is l % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // several conditions, a block branch
 x = 2
 x match
-    is x > 2 -> print("3")
+    is x > 2 -> putln("3")
     is x > 1 ->
-        print("2")
-    else -> print("0")
+        putln("2")
+    else -> putln("0")
 
 // match returns a value
 is_even n = n match
     is % 2 == 0 -> true
     else -> false
-print(range(10).filter(is_even).to_list())
+putln(range(10).keep(is_even).list())
 
 // checks by type and by structure
 describe v = v match
     is none -> "empty"
     is error -> "error: " + v.message
     is [age: 18] -> "exactly eighteen"
-    is [first, ...rest] -> "an array, first is " + first + ", " + rest.len() + " more"
+    is [first, ...rest] -> "an array, first is " + first + ", " + #rest + " more"
     is int -> "an integer"
     is float -> "a float"
     else -> "something else"
-print(describe(none))
-print(describe(10 / 0))
-print(describe([age: 18, name: "Kirill"]))
-print(describe([7, 8, 9]))
-print(describe(42), describe(4.5))
-print(describe("text"))
+putln(describe(none))
+putln(describe(10 / 0))
+putln(describe([age: 18, name: "Kirill"]))
+putln(describe([7, 8, 9]))
+putln(describe(42), describe(4.5))
+putln(describe("text"))
 ` }
   },
   {
     id: 'streams', name: 'Streams: range, from, take',
     files: { main: String.raw`// :: runs an action for every element
-range(5)::x -> print(x ** 2)
+range(5)::x -> putln(x ** 2)
 
 // a range is a stream: no array is created
-print(range(10).filter(_ % 2 == 0).map(_ * _).to_list())
+putln(range(10).keep(_ % 2 == 0).map(_ * _).list())
 
 // a function becomes an infinite stream through .from(start)
 double i = i * 2
-double.from(1).take(8)::print
+double.from(1).take(8)::putln
 
 // until a condition holds
-double.from(1).take_while(_ < 100)::print
+double.from(1).take_while(_ < 100)::putln
 
 // a function with a side effect: the stream calls it itself
 l i =
-    print(i)
+    putln(i)
     return i + 1
 l.from(1).take_while(_ < 10)
 
 // reduce: fold a stream into one value
-print(range(1, 11).reduce(0, _1 + _2))
+putln(range(1, 11).fold(0, _1 + _2))
 
 // enumerate, zip, sort, chunk, window
-["a", "b", "c"]::i,s -> print(i, s)
-print([3, 1, 2].sort(), [3, 1, 2].sort(-_))
-print(range(3).zip(["x", "y", "z"]))
-print(range(7).chunk(3).to_list(), range(4).window(2).to_list())
-print([1, 2, 3, 4].avg(), [1, 1, 2, 2].unique())
+["a", "b", "c"]::i,s -> putln(i, s)
+putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))
+putln(range(3).zip(["x", "y", "z"]))
+putln(range(7).chunks(3).list(), range(4).windows(2).list())
+putln([1, 2, 3, 4].avg(), [1, 1, 2, 2].uniq())
 ` }
   },
   {
@@ -1158,32 +1157,32 @@ print([1, 2, 3, 4].avg(), [1, 1, 2, 2].unique())
     files: { main: String.raw`// 1. by cases
 fact 0 = 1
 fact n = n * fact(n - 1)
-print(fact(5))
+putln(fact(5))
 
 // 2. stateless: reduce
-fact2 n = range(1, n + 1).reduce(1, _1 * _2)
-print(fact2(10))
+fact2 n = range(1, n + 1).fold(1, _1 * _2)
+putln(fact2(10))
 
 // 3. with mutable state
 fact3 num =
     result := 1
     range(1, num + 1)::k -> result *= k
     return result
-print(fact3(5))
+putln(fact3(5))
 
 // Fibonacci with := and ::
 x := 0
 y := 1
 range(10)::
-    print(x)
+    putln(x)
     nx = x + y
     x := y
     y := nx
 
-print("--- stream ---")
+putln("--- stream ---")
 // Fibonacci as a stream of pairs
 step([a, b]) = [b, a + b]
-step.from([0, 1]).take(10).map(_[0])::print
+step.from([0, 1]).take(10).map(_[0])::putln
 ` }
   },
   {
@@ -1192,14 +1191,14 @@ step.from([0, 1]).take(10).map(_[0])::print
                is n % 3 == 0 -> "Fizz"
                is n % 5 == 0 -> "Buzz"
                else -> n
-range(1, 21).map(fizz_buzz)::print
+range(1, 21).map(fizz_buzz)::putln
 
 limit = 5000
 
 // simple version: trial division of every candidate
 is_prime_slow n = is n < 2 -> false
                   else -> not range(2, n).any(n % _ == 0)
-print(range(100).filter(is_prime_slow).to_list())
+putln(range(100).keep(is_prime_slow).list())
 
 // faster: build the sieve of Eratosthenes once, then only look numbers up
 sieve := [true] * (limit + 1)
@@ -1209,32 +1208,32 @@ range(2, limit + 1):: i
     is sieve[i] and i * i <= limit ->
         range(i * i, limit + 1, i):: j
             sieve[j] := false
-primes = range(limit + 1).filter(i -> sieve[i]).to_list()
-is_prime n = n in primes
-print(primes.len(), primes.take(10).to_list())
+primes = range(limit + 1).keep(i -> sieve[i]).list()
+is_prime n = primes has n
+putln(#primes, primes.take(10).list())
 
 // even faster: ask the sieve directly (one array access)
 is_prime_fast n = sieve[n]
-print(range(100).filter(is_prime_fast).to_list() == range(100).filter(is_prime_slow).to_list())
+putln(range(100).keep(is_prime_fast).list() == range(100).keep(is_prime_slow).list())
 
 // time.test(f, repeats) = average time of one run in ms
-print(round(time.test(() -> range(limit).filter(is_prime_slow).to_list(), 3), 1), "ms for trial division")
-print(round(time.test(() -> range(limit).filter(is_prime).to_list(), 3), 1), "ms for n in primes")
-print(round(time.test(() -> range(limit).filter(is_prime_fast).to_list(), 3), 1), "ms for sieve[n]")
+putln(round(time.test(() -> range(limit).keep(is_prime_slow).list(), 3), 1), "ms for trial division")
+putln(round(time.test(() -> range(limit).keep(is_prime).list(), 3), 1), "ms for n in primes")
+putln(round(time.test(() -> range(limit).keep(is_prime_fast).list(), 3), 1), "ms for sieve[n]")
 ` }
   },
   {
     id: 'console', name: 'Console input',
     files: { main: String.raw`// the "Prepared input" field is empty: the program waits for lines in the output window
-print("What is your name?")
+putln("What is your name?")
 name = request.line()
-print(${BT}Hello, {name}!${BT})
+putln(${BT}Hello, {name}!${BT})
 
-print("Type lines (stop or Ctrl+D ends the input):")
+putln("Type lines (stop or Ctrl+D ends the input):")
 request.lines()
     .take_while(_ != "stop")
-    ::x -> print("received: " + x.upper())
-print("input finished")
+    ::x -> putln("received: " + x.upper())
+putln("input finished")
 ` }
   },
   {
@@ -1243,98 +1242,97 @@ print("input finished")
     files: { main: String.raw`// the sum of numbers up to the word stop
 total = request.lines()
     .take_while(_ != "stop")
-    .map(_.to_int())
-    .reduce(0, _1 + _2)
-print("sum: " + total)
+    .map(_.int())
+    .fold(0, _1 + _2)
+putln("sum: " + total)
 
 // one more line
 rest = request.line()
-print("after stop: " + rest)
+putln("after stop: " + rest)
 ` }
   },
   {
     id: 'arrays', name: 'Arrays, strings and *',
     files: { main: String.raw`arr := [1, 2, 3, 4, 5]
 arr += 6            // append an element
-print(arr)
+putln(arr)
 arr -= 2            // remove 2 elements from the end
-print(arr)
-gone = arr.remove(0) // remove by index
-print(arr, "removed", gone)
+putln(arr)
+gone = arr.pop(0) // remove by index
+putln(arr, "removed", gone)
 
 // without := the original array is not changed: a new one is made
-print(arr - 1, arr + 9, arr)
-print([...arr, 0, ...arr])    // spread
+putln(arr - 1, arr + 9, arr)
+putln([...arr, 0, ...arr])    // spread
 
-print("ab" * 3)     // ababab
-print([0] * 5)      // [0, 0, 0, 0, 0]
+putln("ab" * 3)     // ababab
+putln([0] * 5)      // [0, 0, 0, 0, 0]
 
 // destructuring
 [age:, name:] = [age: 18, name: "Kirill"]
-print(name, age)
+putln(name, age)
 [q, w] = [1, 2]
-print(q + w)
+putln(q + w)
 
 users = [[18, "Kirill"], [19, "Alena"]] as [age, name]
-users::u -> print(u.name + " " + u.age)
-users::u -> print(u.name)
-print([...users[0], age: 20])
+users::u -> putln(u.name + " " + u.age)
+users::u -> putln(u.name)
+putln([...users[0], age: 20])
 
 // strings
 s = "  Hello, Prism  ".trim()
-print(s.upper(), s.len(), s.split(", "))
-print("a\nb".lines())
+putln(s.upper(), #s, s.split(", "))
+putln("a\nb".lines())
 
 // split() without arguments splits on whitespace
-print("  many   spaces  ".split())
+putln("  many   spaces  ".split())
 
 // copies
 x := [[1], [2]]
 shallow := x.copy()
-deep := x.dcopy()
+deep := x.deepcopy()
 x[0][0] := 99
-print(shallow, deep)
+putln(shallow, deep)
 ` }
   },
   {
     id: 'interpret', name: 'Strings and .interpret()',
     files: { main: String.raw`x = 0
 l = "{x} = 0"
-print(l)                 // {x} = 0
-print(l.interpret())     // 0 = 0
-print("\{x\} = 0".interpret())   // {x} = 0
+putln(l)                 // {x} = 0
+putln(l.interpret())     // 0 = 0
+putln("\{x\} = 0".interpret())   // {x} = 0
 
 // backticks: substitution right away (same as "...".interpret())
 name = "Alena"
 age = 19
-print(${BT}{name} - {age + 1} next year${BT})
-print(${BT}{range(4).map(_ * _).to_list()}${BT})
+putln(${BT}{name} - {age + 1} next year${BT})
+putln(${BT}{range(4).map(_ * _).list()}${BT})
 
 // a multi-line string
-text = """first
-second"""
-print(text.lines())
+text = "first\nsecond"
+putln(text.lines())
 ` }
   },
   {
     id: 'numbers', name: 'int and float',
-    files: { main: String.raw`print(5, 5.0, type(5), type(5.0))
-print(7 / 2, 10 / 2)         // / is always float
-print(div(7, 2), div(-7, 2)) // integer division
-print(7 % 3, 2 ** 10, 2 ** 0.5)
-print(1 == 1.0)               // true
+    files: { main: String.raw`putln(5, 5.0, type(5), type(5.0))
+putln(7 / 2, 10 / 2)         // / is always float
+putln(div(7, 2), div(-7, 2)) // integer division
+putln(7 % 3, 2 ** 10, 2 ** 0.5)
+putln(1 == 1.0)               // true
 
 // int is unbounded: big numbers are exact
-print(range(1, 26).reduce(1, _1 * _2))
-print(2 ** 100)
+putln(range(1, 26).fold(1, _1 * _2))
+putln(2 ** 100)
 
 // conversions
-print(int(3.9), float(2), "12".to_int(), "1.5".to_float())
-print("abc".to_int() ?? "not an int")
+putln(int(3.9), float(2), "12".int(), "1.5".float())
+putln("abc".int() ?? "not an int")
 
 // indexes and ranges require int
 a = [10, 20, 30]
-print(a[1])
+putln(a[1])
 // print(a[1.0])   // error: an index is an int; use a[int(1.0)]
 ` }
   },
@@ -1344,37 +1342,37 @@ print(a[1])
 // Inside a function only that function waits, the rest keeps running.
 worker name ms =
     time.wait(ms)
-    print(name + " is ready")
+    putln(name + " is ready")
     return ms
 
 a = worker("slow", 300)   // returned a task at once
 b = worker("fast", 100)
-print("started, waiting...")
+putln("started, waiting...")
 
 // await waits for a function to finish and gives its result
-print("total:", await a + await b)
+putln("total:", await a + await b)
 
 // the body of a ::-block with waiting is part of the loop: iterations go one by one
 [1, 2, 3]::
     time.wait(50)
-    print("step", _)
+    putln("step", _)
 
 // a named function runs in parallel for every element;
 // await [..] waits for all of them
 tick n =
     time.wait(90 - n * 30)
-    print("tick", n)
+    putln("tick", n)
 await [1, 2, 3].map(tick)
 
 // clocks
-print("since program start, ms:", int(time.program()))
+putln("since program start, ms:", int(time.program()))
 t = time.world()
-print("world time:", t.text, "| unix:", t.unix)
-print("local time:", time.time().text)
+putln("world time:", t.text, "| unix:", t.unix)
+putln("local time:", time.time().text)
 
 // benchmark: average time over repeats (in ms), 1 repeat by default
-print("sum of 1000 numbers:", time.test(() -> range(1000).reduce(0, _1 + _2), 20), "ms")
-print("waiting 40 ms:", int(time.test(() -> time.wait(40))))
+putln("sum of 1000 numbers:", time.test(() -> range(1000).fold(0, _1 + _2), 20), "ms")
+putln("waiting 40 ms:", int(time.test(() -> time.wait(40))))
 ` }
   },
   {
@@ -1382,29 +1380,29 @@ print("waiting 40 ms:", int(time.test(() -> time.wait(40))))
     stdin: '12\nabc\n7\nstop',
     files: { main: String.raw`// division by zero, an invalid number etc. return a value of type error
 r = 10 / 0
-print(r)
-print(r ?? "default")   // ?? replaces none and error
+putln(r)
+putln(r ?? "default")   // ?? replaces none and error
 
 parsed = request.lines()
     .take_while(_ != "stop")
-    .map(_.to_int())
+    .map(_.int())
 
 parsed::v
     v match
-        is error -> print("skipped: " + v.message)
-        else -> print("number " + v)
+        is error -> putln("skipped: " + v.message)
+        else -> putln("number " + v)
 
 // find found nothing -> none
-print([1, 2, 3].find(_ > 5) ?? "not found")
+putln([1, 2, 3].find(_ > 5) ?? "not found")
 ` }
   },
   {
     id: 'modules', name: 'Modules: from("my_lib")',
     files: {
       main: String.raw`lib = from("my_lib")
-print(lib.greet("Kirill"))
-print(lib.square(7))
-print(lib.pi)
+putln(lib.greet("Kirill"))
+putln(lib.square(7))
+putln(lib.pi)
 `,
       my_lib: String.raw`// everything declared at the top level is visible outside
 // (names starting with _ stay private)
@@ -1420,32 +1418,32 @@ square n = n ** 2
     id: 'graph', name: 'Tree walk: expand, pop',
     stdin: '5 4\n1 2\n1 3\n2 4\n3 5',
     files: { main: String.raw`// input: n m, then m edges
-[n, m] = request.ints().take(2).to_list()
-edges = request.ints().take(2 * m).chunk(2).to_list()
+[n, m] = request.ints().take(2).list()
+edges = request.ints().take(2 * m).chunks(2).list()
 adj := [[]] * (n + 1)          // [x] * n copies elements: the rows are independent
 edges :: e ->
     adj[e[0]] += e[1]
     adj[e[1]] += e[0]
 
 // a node is a [vertex, parent] pair: so the tree walk never goes back
-kids = p -> adj[p[0]] where _ != p[1] select [_, p[0]]
-print("depth-first: ", [[1, 0]].expand(kids).map(_[0]).to_list())
-print("breadth-first:", [[1, 0]].expand_bfs(kids).map(_[0]).to_list())
-print("enter/exit (exit is negative):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).to_list())
+kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
+putln("depth-first: ", [[1, 0]].expand(kids).map(_[0]).list())
+putln("breadth-first:", [[1, 0]].expand_bfs(kids).map(_[0]).list())
+putln("enter/exit (exit is negative):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).list())
 
 // sorting by a composite key: first by length, then alphabetically
 words = ["moose", "cat", "ox", "lynx", "fox"]
-print(words.sort([len(_), _]))
+putln(words.sort([#_, _]))
 
 // stack
 st := [1, 2, 3]
 top = st.pop()
-print(top, st)
+putln(top, st)
 ` }
   },
   {
     id: 'pascal', name: "Pascal's triangle",
-    files: { main: String.raw`fact n = range(1, n + 1).reduce(1, _1 * _2)
+    files: { main: String.raw`fact n = range(1, n + 1).fold(1, _1 * _2)
 choose n k = div(fact(n), fact(k) * fact(n - k))
 
 // after :: comes the element name, then an indented block
@@ -1453,7 +1451,7 @@ range(8)::n
     row = range(n + 1)
         .map(choose(n, _))
         .join(" ")
-    print(" " * (8 - n) + row)
+    putln(" " * (8 - n) + row)
 ` }
   },
   {
@@ -1465,7 +1463,7 @@ x = 1
 
 y := 1
 y += 1                   // fine: y is mutable
-print(y)
+putln(y)
 
 // y = 5                 // error: y is already mutable, use :=
 
@@ -1483,40 +1481,40 @@ print(y)
 
 // print(_)                     // error: _ has no function around it
 
-print("everything is fine")
+putln("everything is fine")
 ` }
   },
   {
     id: 'numbers2', name: 'Bits, math, streams',
     files: { main: String.raw`// bitwise operations: & | ^ << >>
-print(5 & 3, 5 | 3, 5 ^ 3, 1 << 10, 1024 >> 3)
+putln(5 & 3, 5 | 3, 5 ^ 3, 1 << 10, 1024 >> 3)
 
 // math
-print(pow(2, 100), pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))
-print(sin(pi / 2), log2(1024), round(3.14159, 2))
-print((255).to_string(2), int("ff", 16), ord("a"), chr(100))
+putln(pow(2, 100), pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))
+putln(sin(pi / 2), log2(1024), round(3.14159, 2))
+putln((255).str(2), int("ff", 16), ord("a"), chr(100))
 
 // strings
-print("ab".repeat(3), "7".pad_left(3, "0"), "x".pad_right(4, "."))
+putln("ab" * 3, "7".padl(3, "0"), "x".padr(4, "."))
 
 // newer stream methods
-print(range(1, 6).scan(_1 + _2).to_list())            // running total
-print(range(3).flat_map(n -> [n, n * 10]).to_list())
-print(range(10).partition(_ % 3 == 0))
-print(["ccc", "a", "bb"].min_by(len), ["ccc", "a", "bb"].max_by(len))
-print([1, 2, 3].cycle().take(7).to_list())
+putln(range(1, 6).scan(_1 + _2).list())            // running total
+putln(range(3).fmap(n -> [n, n * 10]).list())
+putln(range(10).part(_ % 3 == 0))
+putln(["ccc", "a", "bb"].min(#_), ["ccc", "a", "bb"].max(#_))
+putln([1, 2, 3].cycle().take(7).list())
 
 // a graph with cycles: expand_once never enters a vertex twice
 nbrs = n -> [n % 5 + 1, (n * 2) % 5 + 1]
-print([1].expand_once(nbrs).to_list())
+putln([1].expand_once(nbrs).list())
 
 // assignment returns a value
 inc = i -> i += 1
-print(inc(41))
+putln(inc(41))
 
 // an array in a function header
 swap [a, b] = [b, a]
-print(swap([1, 2]))
+putln(swap([1, 2]))
 ` }
   }
 ];

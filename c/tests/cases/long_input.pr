@@ -1,4 +1,4 @@
-a := request.line().split(" ").map(_.to_int()).sum()
+a := request.line().split(" ").map(_.int()).sum()
 b := request.line()
-print(a, len(b), b.first(), b.last())
-print(request.ints().sum())
+putln(a, #b, b.first(), b.last())
+putln(request.ints().sum())

@@ -1,1 +1,1 @@
-print(abs(-3.5))
+putln(abs(-3.5))

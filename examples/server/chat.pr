@@ -12,5 +12,5 @@ http.listen(8080):: ev
             is ev.ws -> ev.accept().send("welcome")
             else -> ev.reply(http.html(page))
         is "message" -> http.broadcast(`[{ev.id}] {ev.data}`)
-        is "close" -> print(`client {ev.id} left`)
+        is "close" -> putln(`client {ev.id} left`)
         else -> none

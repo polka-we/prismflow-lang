@@ -1,1 +1,1 @@
-print(type(error("x")))
+putln(type(error("x")))

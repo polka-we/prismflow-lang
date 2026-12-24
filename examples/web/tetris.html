@@ -42,7 +42,7 @@ alive := true
 // чем больше очков, тем чаще шаг; подпись обновляется при каждом изменении счёта
 score.changes:: v -> info.text := `очки: {v}, линий: {lines}`
 
-cells(c, x, y) = c.map(p -> [p[0] + x, p[1] + y]).to_list()
+cells(c, x, y) = c.map(p -> [p[0] + x, p[1] + y]).list()
 
 fits(c, x, y) = cells(c, x, y).all(p -> p[0] >= 0 and p[0] < W and p[1] < H and (p[1] < 0 or board[p[1]][p[0]] == 0))
 
@@ -65,8 +65,8 @@ restart() =
 
 lock() =
     cells(cur, px, py):: p -> board[p[1]][p[0]] := kind + 1
-    keep = board.filter(r -> r.any(v -> v == 0)).to_list()
-    cleared = H - len(keep)
+    keep = board.keep(r -> r.any(v -> v == 0)).list()
+    cleared = H - #keep
     board := [...[[0] * W] * cleared, ...keep]
     lines += cleared
     score += [0, 100, 300, 500, 800][cleared] + 4
@@ -88,10 +88,10 @@ hard_drop() =
 
 rotate() =
     is alive ->
-        r = cur.map(p -> [-p[1], p[0]]).to_list()
+        r = cur.map(p -> [-p[1], p[0]]).list()
         low = r.map(p -> p[1]).min()
         left = r.map(p -> p[0]).min()
-        n = r.map(p -> [p[0] - left, p[1] - low]).to_list()
+        n = r.map(p -> [p[0] - left, p[1] - low]).list()
         [0, -1, 1, -2, 2]:: k ->
             is cur != n and fits(n, px + k, py) ->
                 cur := n.copy()

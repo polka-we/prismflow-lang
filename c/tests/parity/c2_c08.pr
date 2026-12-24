@@ -1,4 +1,4 @@
 p = [1, 2]
 match p
-    [a, b] -> print(a + b)
-    _ -> print("?")
+    [a, b] -> putln(a + b)
+    _ -> putln("?")

@@ -1,1 +1,1 @@
-print("12".chunk(3))
+putln("12".chunks(3))

@@ -418,5 +418,5 @@ static void setup_io(VM *vm) {
     env_def(vm, g, S(vm, "csv_parse"), V_nat(reg_nat(vm, "csv_parse", nat_csv_parse)), 0);
     env_def(vm, g, S(vm, "csv_records"), V_nat(reg_nat(vm, "csv_records", nat_csv_records)), 0);
     env_def(vm, g, S(vm, "csv_str"), V_nat(reg_nat(vm, "csv_str", nat_csv_str)), 0);
-    env_def(vm, g, S(vm, "json_str"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
+    env_def(vm, g, S(vm, "json"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }

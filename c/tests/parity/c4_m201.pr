@@ -1,1 +1,1 @@
-print("12".starts_with("П"))
+putln("12".starts("П"))

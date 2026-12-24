@@ -64,5 +64,5 @@ fdefs=("GK = %d\nh1 u v = u * v + %d\nh2 u v = is u < v -> u\n           else ->
 prog=fdefs+"ai := [0] * 8\nmi := [[0] * 8] * 4\nmf := [[0.0] * 8] * 4\n"+"a := %d\nb := %d\nc := %d\nx := %s\ny := %s\np := %s\nq := %s\nab := [false] * 8\naf := [0.0] * 8\n"%(R.randint(-5,5),R.randint(0,9),R.randint(1,9),R.choice([0.5,1.5]),R.choice([2.0,0.25]),R.choice(['true','false']),R.choice(['true','false']))
 prog+="range(%d):: i\n"%n
 for _ in range(R.randint(2,6)): prog+=stmt(4)
-prog+="print(a, b, c, x, y, p, q)\nprint(ab, ai, af)\n"
+prog+="putln(a, b, c, x, y, p, q)\nputln(ab, ai, af)\n"
 sys.stdout.write(prog)

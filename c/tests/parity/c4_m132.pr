@@ -1,1 +1,1 @@
-print([].take(2))
+putln([].take(2))

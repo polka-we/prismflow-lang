@@ -1,2 +1,3 @@
-RuntimeError (line 1): cannot call "….sum": it is none, not a function (variable or member is not defined, or holds none)
-1 | print([a: 1, b: 2].sum())
+RuntimeError (line 1): sum(xs) requires an array or stream, got object
+1 | putln([a: 1, b: 2].sum())
+  |                   ^

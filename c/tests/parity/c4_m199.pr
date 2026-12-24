@@ -1,1 +1,1 @@
-print(" 1.5 ".ends_with("р"))
+putln(" 1.5 ".ends("р"))

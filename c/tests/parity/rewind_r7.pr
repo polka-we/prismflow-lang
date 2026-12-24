@@ -2,9 +2,9 @@ s := []
 range(8) :: i ->
     st = range(5).map(_ * i)
     s += st
-print(s)
+putln(s)
 last := none
 range(6) :: i ->
-    q = [id: i, tags: ["a" + i.to_string()]]
+    q = [id: i, tags: ["a" + i.str()]]
     last := q
-print(last)
+putln(last)

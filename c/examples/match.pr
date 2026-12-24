@@ -1,40 +1,40 @@
 l = 4
 // без значения слева: проверяемое значение подставляется само
 l match
-    is % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // условие можно писать полностью
 l match
-    is l % 2 == 0 -> print("Yes")
-    else -> print("No")
+    is l % 2 == 0 -> putln("Yes")
+    else -> putln("No")
 
 // несколько условий, ветка-блок
 x = 2
 x match
-    is x > 2 -> print("3")
+    is x > 2 -> putln("3")
     is x > 1 ->
-        print("2")
-    else -> print("0")
+        putln("2")
+    else -> putln("0")
 
 // match возвращает значение
 is_even n = n match
     is % 2 == 0 -> true
     else -> false
-print(range(10).filter(is_even).to_list())
+putln(range(10).keep(is_even).list())
 
 // проверка по типу и по структуре
 describe v = v match
     is none -> "пусто"
     is error -> "ошибка: " + v.message
     is [age: 18] -> "ровно восемнадцать"
-    is [first, ...rest] -> "массив, первый " + first + ", ещё " + rest.len()
+    is [first, ...rest] -> "массив, первый " + first + ", ещё " + #rest
     is int -> "целое число"
     is float -> "дробное число"
     else -> "что-то другое"
-print(describe(none))
-print(describe(10 / 0))
-print(describe([age: 18, name: "Kirill"]))
-print(describe([7, 8, 9]))
-print(describe(42), describe(4.5))
-print(describe("текст"))
+putln(describe(none))
+putln(describe(10 / 0))
+putln(describe([age: 18, name: "Kirill"]))
+putln(describe([7, 8, 9]))
+putln(describe(42), describe(4.5))
+putln(describe("текст"))

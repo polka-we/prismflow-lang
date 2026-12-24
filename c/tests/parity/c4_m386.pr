@@ -1,1 +1,1 @@
-print(type(3 == 3.0))
+putln(type(3 == 3.0))

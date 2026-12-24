@@ -1,2 +1,2 @@
 request.lines() :: l ->
-    print(l)
+    putln(l)

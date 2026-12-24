@@ -1,2 +1,2 @@
 SyntaxError (line 2): unexpected character "{"
-2 |     print({ "k": [1, {}] })
+2 |     putln({ "k": [1, {}] })

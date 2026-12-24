@@ -4,6 +4,6 @@ range(1000):: i
     s += random() * 100 + 1
     n += is random() < 0.5 -> 1
          else -> 0
-print(s)
-print(n)
-print(random())
+putln(s)
+putln(n)
+putln(random())

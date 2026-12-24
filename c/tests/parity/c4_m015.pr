@@ -1,1 +1,1 @@
-print(range(5).contains(3))
+putln(range(5).has(3))

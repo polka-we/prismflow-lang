@@ -1,1 +1,1 @@
-print(sqrt(2))
+putln(sqrt(2))

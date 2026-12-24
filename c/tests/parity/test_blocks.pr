@@ -9,4 +9,4 @@ test "message":
 test "one line": assert(true)
 test "runtime error":
     x = 1 / 0
-print("done")
+putln("done")

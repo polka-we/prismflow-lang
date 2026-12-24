@@ -1,1 +1,1 @@
-print(range(5).window(2))
+putln(range(5).windows(2))

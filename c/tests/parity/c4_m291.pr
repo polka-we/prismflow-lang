@@ -1,1 +1,1 @@
-print([a: 1, b: 2].to_list())
+putln([a: 1, b: 2].list())

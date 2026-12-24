@@ -8,12 +8,12 @@ c := []
 c += true
 c += false
 d := []
-print(a, b, c, d, len(d), d == [], a + 3)
+putln(a, b, c, d, #d, d == [], a + 3)
 e := []
 
 
 f := [] * 3
-print(f, [].sum(), [].map(_ + 1).to_list(), [[]] * 2)
+putln(f, [].sum(), [].map(_ + 1).list(), [[]] * 2)
 g := []
 range(10)::i -> g += i
-print(g, g.sum())
+putln(g, g.sum())

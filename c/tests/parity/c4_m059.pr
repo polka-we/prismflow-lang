@@ -1,1 +1,1 @@
-print([].index_of(3))
+putln([].pos(3))

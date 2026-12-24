@@ -1,1 +1,1 @@
-print([0].expand(_, _, _))
+putln([0].expand(_, _, _))

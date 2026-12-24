@@ -25,4 +25,4 @@ for _ in range(6):
         v = r.choice(["a", "b"]); op = r.choice(["+=", "-="])
         if r.random() < 0.6: print("        is %s ->\n            %s %s %s\n        else -> none" % (pred(), v, op, poly()))
         else: print("        %s %s %s" % (v, op, poly()))
-print("print(a, b)")
+print("putln(a, b)")

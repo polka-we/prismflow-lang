@@ -1,1 +1,1 @@
-print("a".uper())
+putln("a".uper())

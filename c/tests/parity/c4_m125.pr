@@ -1,1 +1,1 @@
-print([].sort(_ > _))
+putln([].sort(_ > _))

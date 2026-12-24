@@ -2,9 +2,9 @@ limit = 10
 total := 0
 greet name = "hi " + nme
 sq(x) = x * x
-print(sq(1, 2), sq())
+putln(sq(1, 2), sq())
 limit := 5
-printt(total)
+putlnn(total)
 y = z + 1
 later = w
 w = 3
@@ -17,11 +17,11 @@ cfg.a = 2
 helper x =
     unused = x
     return x
-    print("dead")
+    putln("dead")
 xs = [1,2,3]
 xs::v -> total += v
-xs.map(_ + q).to_list()
+xs.map(_ + q).list()
 is total > 3 ->
     r = 1
 else -> none
-print(r)
+putln(r)

@@ -18,7 +18,7 @@ range(1, 20000)::i ->
         best := l
         bi := i
     else -> none
-print(bi, best)
+putln(bi, best)
 first_div n k =
     range(2, n)::d ->
         is d * d > n -> return 0
@@ -28,7 +28,7 @@ first_div n k =
     return 0
 t := 0
 range(2, 3000)::i -> t += first_div(i, 0)
-print(t)
+putln(t)
 sum_odd m =
     s := 0
     range(m)::q ->
@@ -38,7 +38,7 @@ sum_odd m =
     return s
 u := 0
 range(300)::i -> u += sum_odd(i) - sum_odd(div(i, 2))
-print(u)
+putln(u)
 tri m =
     s := 0
     range(m)::a ->
@@ -49,7 +49,7 @@ tri m =
     return s
 v := 0
 range(200)::i -> v += tri(i % 40)
-print(v)
+putln(v)
 inner_ret n =
     range(100)::z ->
         is z * z >= n -> return z
@@ -57,4 +57,4 @@ inner_ret n =
     return -1
 w := 0
 range(15000)::i -> w += inner_ret(i)
-print(w)
+putln(w)

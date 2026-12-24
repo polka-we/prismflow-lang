@@ -37,13 +37,13 @@ Prismflow — **не** JavaScript. Привычки из JS, которые ча
 | `"текст " + x`, `` `текст ${x}` `` | `` `текст {x}` `` (обратные кавычки, `{выражение}`) |
 | `null`, `undefined` | `none` |
 | `&&`, `||`, `!` | `and`, `or`, `not` |
-| `xs.length`, `xs.push(x)` | `xs.len()` или `len(xs)`; для `xs := []`: `xs += x` |
+| `xs.length`, `xs.push(x)` | `#xs`; для `xs := []`: `xs += x` |
 | `Object.keys(o)` | `o.keys()`; также `o.values()`, `o.has("k")` |
 | комментарии `//`, `;` | комментарии `//`; точек с запятой нет (`;` — просто перевод строки) |
 | блоки `{ }` | отступ (4 пробела) после строки, оканчивающейся на `=`, `->`, `::` или `match` |
-| `try / catch` | ошибки — значения: `f.catch_error(e -> …)`, `x match is error -> …` |
+| `try / catch` | ошибки — значения: `f.on_error(e -> …)`, `x match is error -> …` |
 
-Операторы: `+ - * / % **`, `== != < <= > >=` (цепочки вида `0 <= n < 10` работают), `a ?? b`, `a?.b`, `x in xs`.
+Операторы: `+ - * / % **`, `== != < <= > >=` (цепочки вида `0 <= n < 10` работают), `a ?? b`, `a?.b`, `xs has x`.
 
 Что полезно знать:
 - `/` всегда даёт дробное число; целое частное — `div(a, b)`.
@@ -56,11 +56,11 @@ Prismflow — **не** JavaScript. Привычки из JS, которые ча
 
 ```
 xs = [3, 1, 2]
-print(xs.sort(), xs.map(_ * 2), xs.filter(_ > 1), xs.sum(), xs.len())
+putln(xs.sort(), xs.map(_ * 2), xs.keep(_ > 1), xs.sum(), #xs)
 o = [name: "Аня", age: 30]
-print(o.keys(), o.values(), o.name, o["age"])
-o.items():: [k, v] -> print(k, v)
-print("a,b,c".split(",").join("-"), "hello".upper(), "  x ".trim(), "abc".contains("b"))
+putln(o.keys(), o.values(), o.name, o["age"])
+o.items():: [k, v] -> putln(k, v)
+putln("a,b,c".split(",").join("-"), "hello".upper(), "  x ".trim(), "abc".has("b"))
 ```
 
 (Всё остальное: полный [учебник](tutorial.ru.md).)
@@ -93,7 +93,7 @@ print("a,b,c".split(",").join("-"), "hello".upper(), "  x ".trim(), "abc".contai
 
 ```
 button.on_click:: e ->
-    print("клик", e.x, e.y)
+    putln("клик", e.x, e.y)
 ```
 
 `on_click::` **подписывается** и сразу возвращается; тело выполняется на каждый клик. Работает любое событие браузера: `on_input`, `on_change`, `on_submit`, `on_keydown`, `on_keyup`, `on_mousemove`, `on_touchstart`, `on_focus` и т. д. (`on_<имя события>`).
@@ -107,13 +107,13 @@ button.on_click:: e ->
 ## 4. Таймеры и ожидание
 
 ```
-every(1000):: _ -> print("каждую секунду")      // поток тиков
-after(3000):: _ -> print("один раз, через 3 с")
+every(1000):: _ -> putln("каждую секунду")      // поток тиков
+after(3000):: _ -> putln("один раз, через 3 с")
 
 countdown() =
     range(5):: i ->
         time.wait(1000)                           // страницу не блокирует
-        print(5 - i)
+        putln(5 - i)
 countdown()
 ```
 
@@ -123,11 +123,11 @@ countdown()
 
 ```
 storage.set("name", "Аня")           // localStorage (только текст)
-print(storage.get("name"))           // none, если нет
+putln(storage.get("name"))           // none, если нет
 storage.remove("name")
 
 js.fetch("https://example.com/data.json")
-  .then(r -> r.json())
+  .then(r -> r.unjson())
   .then(d -> query("#out").text := d.title)
 
 js.console.log("в консоль браузера")
@@ -174,7 +174,7 @@ info = query("#info")
 total := 0
 
 refresh() =
-    left = query_all("li").filter(x -> not x.has_class("done")).len()
+    left = #query_all("li").keep(x -> not x.has_class("done"))
     info.text := `осталось: {left} из {total}`
 
 query("#f").on_submit:: e ->
@@ -206,7 +206,7 @@ counter := 0
     console.log(prism.f(2))        // 3
     prism.counter = 40             // переменной, объявленной через :=, можно присваивать
     console.log(prism.counter)     // 40
-    prism.run('print(f(10))')      // выполнить ещё код Prismflow в той же области
+    prism.run('putln(f(10))')      // выполнить ещё код Prismflow в той же области
   })
 </script>
 ```
@@ -222,7 +222,7 @@ counter := 0
 | `add is not defined` в консоли | HTML-атрибут `onclick="add()"`; см. раздел 3 |
 | при клике ничего не происходит | селектор нашёл `none` (опечатка в id) или скрипт выполнился раньше элемента: ставь скрипт **после** HTML, который он использует |
 | `is condition must be bool, got int` | `is x ->` нужно логическое значение: пиши `is x != 0 ->` |
-| `x.length` / `x.push` не работают | используй `x.len()` и `x += элемент` |
+| `x.length` / `x.push` не работают | используй `#x` и `x += элемент` |
 
 Что читать дальше: [учебник](tutorial.ru.md) (все возможности языка), [плейграунд](https://polka-we.github.io/prismflow-lang/) и `examples/web/` в репозитории (`todo.html`, `canvas.html`).
 

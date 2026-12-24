@@ -1,1 +1,1 @@
-print("12".contains("и"))
+putln("12".has("и"))

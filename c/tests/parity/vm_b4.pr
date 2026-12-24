@@ -2,4 +2,4 @@ f x =
     y = x
     y := 5
     y
-print(f(1))
+putln(f(1))

@@ -5,7 +5,7 @@ dist[0] := 0
 heap := []
 heap_push(heap, [0, 0])
 range(1000000):: _step
-    is len(heap) == 0 -> stop
+    is #heap == 0 -> stop
     top = heap_pop(heap)
     d = top[0]
     v = top[1]
@@ -15,4 +15,4 @@ range(1000000):: _step
         is nd < dist[e[0]] ->
             dist[e[0]] := nd
             heap_push(heap, [nd, e[0]])
-print(dist)                                  // [0, 3, 1, 4]
+putln(dist)                                  // [0, 3, 1, 4]

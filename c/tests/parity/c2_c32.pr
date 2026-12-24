@@ -1,4 +1,4 @@
 nested = [[1, 2], [3, 4]]
 nested :: row ->
     row :: v ->
-        print(v)
+        putln(v)

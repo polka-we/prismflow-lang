@@ -1,1 +1,1 @@
-print(range(1, 6).reduce(1, _ * _))
+putln(range(1, 6).fold(1, _ * _))

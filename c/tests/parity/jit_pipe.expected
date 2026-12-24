@@ -29,4 +29,4 @@ none
 29850.0
 75
 RuntimeError (line 48): cannot add int and error
-48 | print(range(N).map(div(100, _ - 150)).sum())
+48 | putln(range(N).map(div(100, _ - 150)).sum())

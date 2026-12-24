@@ -5,16 +5,16 @@ users = [
 ]
 
 // where - фильтр, select - преобразование; ведущая .имя = _.имя
-users where .age > 17 select .name :: print
+users.keep(.age > 17).map(.name) :: putln
 
-adults = users where _.age > 17
-print(adults.len())
+adults = users.keep(_.age > 17)
+putln(#adults)
 
 // цепочку можно переносить
 names = users
-    where .age > 17
-    select .name.upper()
-print(names)
+    .keep(.age > 17)
+    .map(.name.upper())
+putln(names)
 
 // то же методами
-print(users.filter(_.age > 17).map(_.name))
+putln(users.keep(_.age > 17).map(_.name))

@@ -6,13 +6,13 @@ o.b.x += 1
 o.c := 7
 o.c += 1
 o.a := o.a + 100
-print(o)
+putln(o)
 s := [name: "a"]
 s.name += "b"
-print(s)
+putln(s)
 n := [v: 9223372036854775807]
 n.v += 1
-print(n.v)
+putln(n.v)
 g = [a: 1]
 range(2):: g.a += 1
-print(g)
+putln(g)

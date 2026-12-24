@@ -1,3 +1,3 @@
 parity 0 = "even"
 parity = "odd"
-print(parity(0), parity(3))
+putln(parity(0), parity(3))

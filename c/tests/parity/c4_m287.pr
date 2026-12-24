@@ -1,1 +1,1 @@
-print([a: 1, b: 2].filter(_))
+putln([a: 1, b: 2].keep(_))

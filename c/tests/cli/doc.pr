@@ -14,7 +14,7 @@ type Point [x, y]
 nodoc a = a
 /// Value, not a function.
 k = 5
-print(doc(sq))
-print(doc(add))
-print(doc(Point))
-print(doc(nodoc), doc(print))
+putln(doc(sq))
+putln(doc(add))
+putln(doc(Point))
+putln(doc(nodoc), doc(putln))

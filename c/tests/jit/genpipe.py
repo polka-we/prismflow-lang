@@ -22,20 +22,20 @@ def stage(fl):
     if r.random() < 0.5: return ".map(%s)" % withu(num(fl), lambda: num(fl))
     c = withu(cond(fl), lambda: cond(fl))
     if not fl and r.random() < 0.3: c = "_ %% %d == %d" % (r.randint(2, 7), r.randint(0, 1))
-    return ".filter(%s)" % c
+    return ".keep(%s)" % c
 out = []
 for k in range(8):
     fl = r.random() < 0.4
     n = r.choice([31, 32, 33, 64, 100, 250])
     if r.random() < 0.65: src = "range(%d)" % n if not fl else "range(%d).map(_ * 0.7)" % n
     else:
-        out.append("arr%d := range(%d).map(%s).to_list()" % (k, n, "_ * 1.3" if fl else "_ * 3 - 20"))
+        out.append("arr%d := range(%d).map(%s).list()" % (k, n, "_ * 1.3" if fl else "_ * 3 - 20"))
         src = "arr%d" % k
     chain = src + "".join(stage(fl) for _ in range(r.randint(1, 4)))
     if r.random() < 0.7:
-        out.append("print(%s.%s)" % (chain, r.choice(["sum()", "count()", "avg()", "min()", "max()"])))
+        out.append("putln(%s.%s)" % (chain, r.choice(["sum()", "count()", "avg()", "min()", "max()"])))
     else:
         out.append("s%d := %s" % (k, "0.0" if fl else "0"))
         out.append("%s::v -> s%d += v" % (chain, k))
-        out.append("print(s%d)" % k)
+        out.append("putln(s%d)" % k)
 print("\n".join(out))

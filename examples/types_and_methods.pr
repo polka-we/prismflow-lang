@@ -5,8 +5,8 @@ move(Point p, dx, dy) =
     p.x += dx
     p.y += dy
 p := Point(1, 2)
-print(p.dist(Point(4, 6)))                   // 25
+putln(p.dist(Point(4, 6)))                   // 25
 p.move(10, 10)
-print(p)                                     // Point[x: 11, y: 12]
+putln(p)                                     // Point[x: 11, y: 12]
 shout s = s.upper() + "!"
-print("hello".shout(), ["a b", "c d"].map(split).to_list())
+putln("hello".shout(), ["a b", "c d"].map(split).list())

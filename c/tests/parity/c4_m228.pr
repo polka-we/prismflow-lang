@@ -1,1 +1,1 @@
-print("12".trim())
+putln("12".trim())

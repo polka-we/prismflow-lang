@@ -1,1 +1,1 @@
-print(abs(-3))
+putln(abs(-3))

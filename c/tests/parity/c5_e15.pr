@@ -4,4 +4,4 @@ c :: i ->
     n := n + 1
 c :: i ->
     n := n + 1
-print(n)
+putln(n)

@@ -1,1 +1,1 @@
-print("12".unique())
+putln("12".uniq())

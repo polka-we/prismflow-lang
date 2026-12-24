@@ -1,1 +1,1 @@
-print(floor(-1.5))
+putln(floor(-1.5))

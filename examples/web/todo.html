@@ -14,7 +14,7 @@ info = query("#info")
 total := 0
 
 refresh() =
-    left = query_all("li").filter(x -> not x.has_class("done")).len()
+    left = #query_all("li").keep(x -> not x.has_class("done"))
     info.text := `осталось: {left} из {total}`
 
 query("#f").on_submit:: e ->

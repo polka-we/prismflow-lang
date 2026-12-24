@@ -178,6 +178,9 @@ static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
             i = j; tv_push(vm, tv, t); continue;
         }
         if (c == ';') { if (tv->n && tv->v[tv->n - 1].t != TK_NL) tv_push(vm, tv, mk_tok(TK_NL, NULL, line)); i++; continue; }   /* `;` = конец оператора, как перевод строки */
+        if (c == '~' && i + 1 < n && src[i + 1] == '=' && (i + 2 >= n || !strchr(COP_CH, src[i + 2]))) {   /* x ~= f: «положить f(x) в x» */
+            t.t = TK_OP; t.o[0] = '~'; t.o[1] = '='; t.o[2] = 0; i += 2; tv_push(vm, tv, t); continue;
+        }
         if (c && strchr(COP_CH, c)) {   /* пользовательский оператор: серия знаков, отделённая пробелами, не встроенная */
             int j = i; while (j < n && src[j] && strchr(COP_CH, src[j])) j++;
             int bo = i == 0 || isspace((unsigned char)src[i - 1]) || strchr("([{,", src[i - 1]), ao = j >= n || isspace((unsigned char)src[j]) || strchr(")]},", src[j]);
@@ -194,7 +197,7 @@ static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
         int done = 0;
         for (int k = 0; OPS2[k]; k++) if (i + 1 < n && src[i] == OPS2[k][0] && src[i + 1] == OPS2[k][1]) { memcpy(t.o, OPS2[k], 2); i += 2; done = 1; break; }
         if (!done) {
-            if (c && strchr("+-*/%<>=()[]{},.:@&|^~!?$", c)) { t.o[0] = c; i++; }
+            if (c && strchr("+-*/%<>=()[]{},.:@&|^~!?$#", c)) { t.o[0] = c; i++; }
             else synerr(vm, line, "unexpected character \"%c\"", c);
         }
         if (t.o[0] == ':' && t.o[1] == 0 && i < n && src[i] == '(' && i >= 2 && !isspace((unsigned char)src[i - 2])) t.adj = 1; /* f:(…) без пробела */
@@ -206,7 +209,7 @@ static void lex(VM *vm, const char *src, int n, TokVec *tv, int line0) {
 
 static int is_assign_op(const Tok *t) {
     if (t->t != TK_OP) return 0;
-    return !strcmp(t->o, "=") || !strcmp(t->o, ":=") || !strcmp(t->o, "+=") || !strcmp(t->o, "-=") || !strcmp(t->o, "*=") || !strcmp(t->o, "/=");
+    return !strcmp(t->o, "=") || !strcmp(t->o, ":=") || !strcmp(t->o, "+=") || !strcmp(t->o, "-=") || !strcmp(t->o, "*=") || !strcmp(t->o, "/=") || !strcmp(t->o, "~=");
 }
 static int is_assign_tok(const Tok *t) { return is_assign_op(t) || (t->t == TK_COP && t->i); }
 static int is_open(const Tok *t) { return t->t == TK_OP && t->o[1] == 0 && (t->o[0] == '(' || t->o[0] == '[' || t->o[0] == '{'); }
@@ -544,10 +547,44 @@ static void lambda_block_pass(VM *vm, TokVec *tv) {
     }
 }
 
+
+/* Соседние строки, в каждой из которых только строковый литерал, на одном отступе склеиваются в одну строку через \n.
+   Работает только на уровне операторов (не внутри скобок), чтобы пропущенная запятая не давала молча неверный текст. */
+static void strjoin_pass(VM *vm, TokVec *tv) {
+    int depth = 0, changed = 0;
+    TokVec out = { 0 };
+    depth = 0;
+    int i = 0;
+    while (i < tv->n) {
+        Tok *t = &tv->v[i];
+        if (is_open(t)) depth++; else if (is_close(t)) depth--;
+        int sline = depth == 0 && (t->t == TK_STR || t->t == TK_ISTR) && (i == 0 || tv->v[i - 1].t == TK_NL) && i + 1 < tv->n && tv->v[i + 1].t == TK_NL;
+        if (!sline) { tv_push(vm, &out, *t); i++; continue; }
+        int j = i, last = t->line, cnt = 1, anyi = t->t == TK_ISTR;
+        while (j + 3 < tv->n + 1 && j + 2 < tv->n) {
+            Tok *a = &tv->v[j + 2];
+            if ((a->t == TK_STR || a->t == TK_ISTR) && a->col == t->col && a->line == last + 1 && j + 3 < tv->n && tv->v[j + 3].t == TK_NL) { last = a->line; j += 2; cnt++; if (a->t == TK_ISTR) anyi = 1; } else break;
+        }
+        if (cnt == 1) { tv_push(vm, &out, *t); i++; continue; }
+        SB sb; sb_init(vm, &sb);
+        for (int k = 0, q = i; k < cnt; k++, q += 2) {
+            Tok *a = &tv->v[q];
+            if (k) sb_c(&sb, '\n');
+            if (anyi && a->t == TK_STR) { for (int z = 0; z < a->str->len; z++) { char ch = a->str->s[z]; if (ch == '{' || ch == '}') sb_c(&sb, '\\'); sb_c(&sb, ch); } }
+            else sb_add(&sb, a->str->s, a->str->len);
+        }
+        Tok m = *t; m.t = anyi ? TK_ISTR : TK_STR; m.str = sb_str(&sb);
+        tv_push(vm, &out, m); changed = 1;
+        i = j + 1;   /* дальше идёт NL последней строки */
+    }
+    if (changed) *tv = out;
+}
+
 /* исходный текст -> поток токенов ядра */
 static void lex_src(VM *vm, const char *src, int n, TokVec *out, int with_layout) {
     TokVec raw = { 0 };
     lex(vm, src, n, &raw, 1);
+    strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
     soft_low_pass(vm, &raw);
     where_pass(vm, &raw);

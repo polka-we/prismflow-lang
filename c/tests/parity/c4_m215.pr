@@ -1,1 +1,1 @@
-print("Привет, Мир".replace("","x"))
+putln("Привет, Мир".replace("","x"))

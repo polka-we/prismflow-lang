@@ -1,3 +1,3 @@
 start 0
 RuntimeError (line 7): cannot add int and none
-7 |     print(n, fib(18) + x)
+7 |     putln(n, fib(18) + x)

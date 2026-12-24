@@ -20,6 +20,6 @@ for _ in range(25):
     src = "range(%d, %s, %d)" % (lo, hi, st)
     ch = src
     for _ in range(r.randint(0, 3)):
-        ch += r.choice([".map(%s)" % lin(), ".filter(%s)" % pred(), ".filter(%s)" % pred()])
-    t = r.choice([".sum()", ".count()", ".count(%s)" % pred()])
-    print("print(%s%s)" % (ch, t))
+        ch += r.choice([".map(%s)" % lin(), ".keep(%s)" % pred(), ".keep(%s)" % pred()])
+    t = r.choice([0, 1, 2])
+    print("putln(%s)" % (ch + ".sum()" if t == 0 else "#" + ch if t == 1 else "#" + ch + ".keep(%s)" % pred()))

@@ -1,1 +1,1 @@
-print(range(5).remove(9))
+putln(range(5).pop(9))

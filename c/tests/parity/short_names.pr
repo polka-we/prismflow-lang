@@ -1,17 +1,15 @@
 xs = [1, 2, 3, 4, 5, 6]
-print(xs sel _ * 2)
-print(xs wh _ > 3)
-print(xs wh _ % 2 == 0 sel _ * 10)
-print(xs
-    wh _ > 1
-    sel _ + 100)
-print(xs.rev(), xs.cnt(_ > 2), "abc".rev(), xs.reverse() == xs.rev())
+putln(xs.map(_ * 2))
+putln(xs.keep(_ > 3))
+putln(xs.keep(_ % 2 == 0).map(_ * 10))
+putln(xs
+    .keep(_ > 1)
+    .map(_ + 100))
+putln(xs.rev(), #xs.keep(_ > 2), "abc".rev(), xs.rev() == xs.rev())
 sel = 5
 wh := 6
-print(sel + wh)
-f sel wh = sel * wh
-print(f(3, 4))
+putln(sel + wh)
+f s w = s * w
+putln(f(3, 4))
 o = [sel: 1, wh: 2]
-print(o.sel + o.wh)
-print(req.word(), request.word())
-print(req.int(), req.int(2), request.int())
+putln(o.sel + o.wh)

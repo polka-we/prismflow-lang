@@ -1,1 +1,1 @@
-print(range(5).to_list().to_list())
+putln(range(5).list().list())

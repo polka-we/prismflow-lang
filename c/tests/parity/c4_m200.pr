@@ -1,1 +1,1 @@
-print("Привет, Мир".starts_with("П"))
+putln("Привет, Мир".starts("П"))

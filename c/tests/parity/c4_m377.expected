@@ -1,2 +1,2 @@
 RuntimeError (line 1): cannot remove 5 characters: string length is 3
-1 | print("abc" - 1, "abc" - 5)
+1 | putln("abc" - 1, "abc" - 5)

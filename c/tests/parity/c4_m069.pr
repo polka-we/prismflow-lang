@@ -1,1 +1,1 @@
-print([].insert(9, 9))
+putln([].ins(9, 9))

@@ -1,1 +1,1 @@
-print(str(1e100))
+putln(str(1e100))

@@ -1,1 +1,1 @@
-print(range(5).enumerate())
+putln(range(5).enum())

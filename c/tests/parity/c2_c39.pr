@@ -1,4 +1,4 @@
 r = 5 when
     _ > 3 -> "большое"
     else -> "мелкое"
-print(r)
+putln(r)

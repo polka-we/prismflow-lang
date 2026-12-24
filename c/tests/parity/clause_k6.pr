@@ -2,4 +2,4 @@ size(Int) = 1
 big >= 10 =
     "много"
 big n = "мало"
-print(big(12), big(3))
+putln(big(12), big(3))

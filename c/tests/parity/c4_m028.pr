@@ -1,1 +1,1 @@
-print([].count(_ > 1))
+putln(#[].keep(_ > 1))

@@ -1,1 +1,1 @@
-print([1,2,3] in [[1,2,3]], 2 in [1,2,3], "a" in "abc", 5 in range(10))
+putln([[1,2,3]] has [1,2,3], [1,2,3] has 2, "abc" has "a", range(10) has 5)

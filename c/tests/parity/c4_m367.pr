@@ -1,1 +1,1 @@
-print(range(3).map(_))
+putln(range(3).map(_))

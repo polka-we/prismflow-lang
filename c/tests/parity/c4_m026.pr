@@ -1,1 +1,1 @@
-print(range(5).count(3))
+putln(#range(5).keep(3))

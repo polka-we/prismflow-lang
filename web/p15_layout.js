@@ -250,8 +250,30 @@ function lambdaBlockPass(src) {
   return a;
 }
 
+/* Соседние строки, в каждой из которых только строковый литерал, на одном отступе склеиваются через \n (только на уровне операторов) */
+function strJoinPass(toks) {
+  const out = []; let depth = 0, i = 0;
+  const isS = t => !!t && (t.t === 'str' || t.t === 'istr');
+  while (i < toks.length) {
+    const t = toks[i];
+    if (t.t === 'op') { if (OPEN.includes(t.v)) depth++; else if (CLOSE.includes(t.v)) depth--; }
+    if (depth === 0 && isS(t) && (i === 0 || toks[i - 1].t === 'nl') && toks[i + 1] && toks[i + 1].t === 'nl') {
+      let j = i, last = t.line, cnt = 1, anyI = t.t === 'istr';
+      while (isS(toks[j + 2]) && toks[j + 2].col === t.col && toks[j + 2].line === last + 1 && toks[j + 3] && toks[j + 3].t === 'nl') { j += 2; last = toks[j].line; cnt++; if (toks[j].t === 'istr') anyI = true; }
+      if (cnt > 1) {
+        const parts = [];
+        for (let k = i; k <= j; k += 2) parts.push(anyI && toks[k].t === 'str' ? toks[k].v.replace(/[{}]/g, m => '\\' + m) : toks[k].v);
+        out.push(Object.assign({}, t, { t: anyI ? 'istr' : 'str', v: parts.join('\n') }));
+        i = j + 1; continue;
+      }
+    }
+    out.push(t); i++;
+  }
+  return out;
+}
+
 function toV1(toks, opts) {
-  let t = holePass(wherePass(softLowPass(bracketPass(toks))));
+  let t = holePass(wherePass(softLowPass(bracketPass(strJoinPass(toks)))));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }

@@ -3,4 +3,4 @@ r = n is
     n < 0 -> "отр"
     n == 0 -> "ноль"
     else -> "пол"
-print(r)
+putln(r)

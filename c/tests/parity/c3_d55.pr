@@ -1,1 +1,1 @@
-print(unique([1, 2, 1]), [1, 2, 1].unique())
+putln(uniq([1, 2, 1]), [1, 2, 1].uniq())

@@ -37,13 +37,13 @@ Prismflow is **not** JavaScript. Models and people used to JS most often make th
 | `"text " + x`, `` `text ${x}` `` | `` `text {x}` `` (backticks, `{expr}`) |
 | `null`, `undefined` | `none` |
 | `&&`, `||`, `!` | `and`, `or`, `not` |
-| `xs.length`, `xs.push(x)` | `xs.len()` or `len(xs)`; for `xs := []`: `xs += x` |
+| `xs.length`, `xs.push(x)` | `#xs`; for `xs := []`: `xs += x` |
 | `Object.keys(o)` | `o.keys()`; also `o.values()`, `o.has("k")` |
 | `//` comments, `;` | `//` comments; no semicolons (`;` is just a line break) |
 | `{ }` blocks | indentation (4 spaces) after a line that ends with `=`, `->`, `::` or `match` |
-| `try / catch` | errors are values: `f.catch_error(e -> …)`, `x match is error -> …` |
+| `try / catch` | errors are values: `f.on_error(e -> …)`, `x match is error -> …` |
 
-Operators: `+ - * / % **`, `== != < <= > >=` (chains like `0 <= n < 10` work), `a ?? b`, `a?.b`, `x in xs`.
+Operators: `+ - * / % **`, `== != < <= > >=` (chains like `0 <= n < 10` work), `a ?? b`, `a?.b`, `xs has x`.
 
 A few things to know:
 - `/` on integers gives a float; use `div(a, b)` for an integer quotient.
@@ -56,12 +56,12 @@ Frequently needed:
 
 ```
 xs = [3, 1, 2]
-print(xs.sort(), xs.map(_ * 2), xs.filter(_ > 1), xs.sum(), xs.len())
+putln(xs.sort(), xs.map(_ * 2), xs.keep(_ > 1), xs.sum(), #xs)
 o = [name: "Ann", age: 30]
-print(o.keys(), o.values(), o.name, o["age"])
-o.items():: [k, v] -> print(k, v)
+putln(o.keys(), o.values(), o.name, o["age"])
+o.items():: [k, v] -> putln(k, v)
 "a,b,c".split(",").join("-")
-print("hello".upper(), "  x ".trim(), "abc".contains("b"))
+putln("hello".upper(), "  x ".trim(), "abc".has("b"))
 ```
 
 (Everything else: the full [tutorial](tutorial.md).)
@@ -94,7 +94,7 @@ Assign fields with `:=` (on page elements `=` is accepted too): `el.text := "hi"
 
 ```
 button.on_click:: e ->
-    print("clicked", e.x, e.y)
+    putln("clicked", e.x, e.y)
 ```
 
 `on_click::` **subscribes** and returns at once; the body runs for every click. Any browser event works: `on_input`, `on_change`, `on_submit`, `on_keydown`, `on_keyup`, `on_mousemove`, `on_touchstart`, `on_focus`, … (`on_<event name>`).
@@ -108,13 +108,13 @@ If you need the old style: `el.onclick := handler` also works (one handler at a 
 ## 4. Timers and waiting
 
 ```
-every(1000):: _ -> print("every second")      // a stream of ticks
-after(3000):: _ -> print("once, after 3 s")
+every(1000):: _ -> putln("every second")      // a stream of ticks
+after(3000):: _ -> putln("once, after 3 s")
 
 countdown() =
     range(5):: i ->
         time.wait(1000)                         // does not block the page
-        print(5 - i)
+        putln(5 - i)
 countdown()
 ```
 
@@ -124,11 +124,11 @@ A function that waits with `time.wait` runs as a background task; the page stays
 
 ```
 storage.set("name", "Ann")           // localStorage (text only)
-print(storage.get("name"))           // none if missing
+putln(storage.get("name"))           // none if missing
 storage.remove("name")
 
 js.fetch("https://example.com/data.json")
-  .then(r -> r.json())
+  .then(r -> r.unjson())
   .then(d -> query("#out").text := d.title)
 
 js.console.log("to the browser console")
@@ -175,7 +175,7 @@ info = query("#info")
 total := 0
 
 refresh() =
-    left = query_all("li").filter(x -> not x.has_class("done")).len()
+    left = #query_all("li").keep(x -> not x.has_class("done"))
     info.text := `left: {left} of {total}`
 
 query("#f").on_submit:: e ->
@@ -207,7 +207,7 @@ counter := 0
     console.log(prism.f(2))        // 3
     prism.counter = 40             // variables declared with := can be assigned
     console.log(prism.counter)     // 40
-    prism.run('print(f(10))')      // run more Prismflow code in the same scope
+    prism.run('putln(f(10))')      // run more Prismflow code in the same scope
   })
 </script>
 ```
@@ -223,7 +223,7 @@ Rules: numbers and strings are converted both ways (a whole JS number becomes an
 | `add is not defined` in the console | an HTML `onclick="add()"` attribute; see section 3 |
 | nothing happens on click | the selector found `none` (a typo in the id), or the script runs before the element exists: put the script **after** the HTML it uses |
 | `is condition must be bool, got int` | `is x ->` needs a true/false value: write `is x != 0 ->` |
-| `x.length` / `x.push` fail | use `x.len()` and `x += item` |
+| `x.length` / `x.push` fail | use `#x` and `x += item` |
 
 Where to read further: the [tutorial](tutorial.md) (all language features), the [playground](https://polka-we.github.io/prismflow-lang/), and `examples/web/` in the repository (`todo.html`, `canvas.html`).
 

@@ -1,3 +1,2 @@
 RuntimeError (line 1): len: not supported for none
-1 | print(len(none))
-  |       ^
+1 | putln(#none)

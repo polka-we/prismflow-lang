@@ -1,4 +1,4 @@
 r = [1,2,3,4].map(x ->
     is x == 2 -> next
     else -> x)
-print(r)
+putln(r)

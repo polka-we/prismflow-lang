@@ -1,1 +1,1 @@
-print(range(5).flat())
+putln(range(5).flat())

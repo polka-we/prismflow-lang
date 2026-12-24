@@ -1,1 +1,1 @@
-print(["b", "a", "c"].sort(), [3, 1, 2].sort(_ > _))
+putln(["b", "a", "c"].sort(), [3, 1, 2].sort(_ > _))

@@ -1,1 +1,1 @@
-print(type(request))
+putln(type(request))

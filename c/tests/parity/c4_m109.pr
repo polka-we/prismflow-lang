@@ -1,1 +1,1 @@
-print([].reverse())
+putln([].rev())

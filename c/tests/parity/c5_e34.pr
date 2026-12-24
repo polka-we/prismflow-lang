@@ -1,1 +1,1 @@
-print(range(3) :: i -> i)
+putln(range(3) :: i -> i)

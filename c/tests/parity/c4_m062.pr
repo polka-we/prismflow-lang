@@ -1,1 +1,1 @@
-print([].index_of(9))
+putln([].pos(9))

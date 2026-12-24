@@ -1,1 +1,1 @@
-print(request.ints().to_list())
+putln(request.ints().list())

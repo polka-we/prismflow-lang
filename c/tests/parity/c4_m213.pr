@@ -1,1 +1,1 @@
-print("12".replace("и", "o"))
+putln("12".replace("и", "o"))

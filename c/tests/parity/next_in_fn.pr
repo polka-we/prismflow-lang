@@ -2,5 +2,5 @@ f x =
     is x == 2 -> next
     else -> x
 [1, 2, 3]::x
-    print(f(x))
-    print("after", x)
+    putln(f(x))
+    putln("after", x)

@@ -1,1 +1,1 @@
-print(request.ints().sum())
+putln(request.ints().sum())

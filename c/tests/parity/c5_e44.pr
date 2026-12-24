@@ -1,2 +1,2 @@
 t = type [a, b]
-print(t(1))
+putln(t(1))

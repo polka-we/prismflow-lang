@@ -8,14 +8,14 @@ next_id := 2
 list req = http.json(todos)
 
 show req =
-    id = req.params.id.to_int()
+    id = req.params.id.int()
     t = todos.find(x -> x.id == id)
     t match
         is none -> http.status(404, "no such todo")
         else -> http.json(t)
 
 create req =
-    body = req.body.json()
+    body = req.body.unjson()
     body match
         is error -> http.status(400, "bad json")
         else ->
@@ -25,8 +25,8 @@ create req =
             http.json(t, 201)
 
 remove req =
-    id = req.params.id.to_int()
-    todos := todos.filter(x -> x.id != id)
+    id = req.params.id.int()
+    todos := todos.keep(x -> x.id != id)
     http.status(204)
 
 http.serve(8080, [

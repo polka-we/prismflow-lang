@@ -1,1 +1,1 @@
-print(int("ff", 16), int("-101", 2), (255).to_string(2), (-255).to_string(16))
+putln(int("ff", 16), int("-101", 2), (255).str(2), (-255).str(16))

@@ -1,1 +1,1 @@
-print(abs.name)
+putln(abs.name)

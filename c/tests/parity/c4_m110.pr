@@ -1,1 +1,1 @@
-print(range(5).reverse())
+putln(range(5).rev())

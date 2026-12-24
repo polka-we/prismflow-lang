@@ -1,1 +1,1 @@
-print(["a", "b"].enumerate())
+putln(["a", "b"].enum())

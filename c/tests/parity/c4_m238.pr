@@ -1,1 +1,1 @@
-print(" 1.5 ".to_float())
+putln(" 1.5 ".float())

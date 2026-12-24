@@ -1,1 +1,1 @@
-print([a: "s"])
+putln([a: "s"])

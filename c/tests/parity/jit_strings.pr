@@ -9,12 +9,12 @@ s.chars()::ch ->
         is "b" -> cb += 1
         is "z" -> cz += 1
         else -> co += 1
-print(ca, cb, cz, co)
+putln(ca, cb, cz, co)
 x := 0
 arr = [1,2,3,4,5]*20
 arr::v ->
     x += v
-print(x)
+putln(x)
 // match как значение + builtins
 t := 0
 range(0, 200)::i ->
@@ -22,12 +22,12 @@ range(0, 200)::i ->
         is 0 -> 5
         is 1 -> 7
         else -> 1
-print(t)
+putln(t)
 f := 0.0
 range(1, 100)::i ->
     f += sqrt(i * 1.0) + floor(i / 3.0) + ceil(i / 7.0) + round(i / 2.0)
-print(f)
+putln(f)
 d := 0
 range(1, 100)::i ->
-    d += div(i * 7, 3) + len("ab")
-print(d)
+    d += div(i * 7, 3) + #"ab"
+putln(d)

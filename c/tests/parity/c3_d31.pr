@@ -1,1 +1,1 @@
-print([a: 1].b)
+putln([a: 1].b)

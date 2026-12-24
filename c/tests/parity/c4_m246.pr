@@ -1,1 +1,1 @@
-print("12".last())
+putln("12".last())

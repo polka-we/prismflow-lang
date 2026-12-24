@@ -1,1 +1,1 @@
-print([].unique())
+putln([].uniq())

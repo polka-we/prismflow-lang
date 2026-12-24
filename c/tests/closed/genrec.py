@@ -21,4 +21,4 @@ for _ in range(5):
         if M: e = "(%s) %% %d" % (e, M)
         print("    %s := %s" % (v, e))
     print("    is false -> none\n    else -> none" if False else "")
-print("print(a, b, c)")
+print("putln(a, b, c)")

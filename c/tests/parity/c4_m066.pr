@@ -1,1 +1,1 @@
-print(range(5).insert(0, 9))
+putln(range(5).ins(0, 9))

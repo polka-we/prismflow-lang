@@ -1,1 +1,1 @@
-print(round(-2.5))
+putln(round(-2.5))

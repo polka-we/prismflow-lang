@@ -6,7 +6,7 @@
 
 ```
 users = [[name: "Аня", age: 20], [name: "Боря", age: 15], [name: "Вера", age: 31]]
-users where .age > 17 select .name :: print      // Аня, Вера
+users.keep(.age > 17).map(.name) :: putln      // Аня, Вера
 ```
 
 **[Онлайн-песочница](https://polka-we.github.io/prismflow-lang/)** работает целиком в браузере (один файл

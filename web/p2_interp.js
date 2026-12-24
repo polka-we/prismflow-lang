@@ -555,6 +555,7 @@ class Interp {
         }
         if (n.op === 'is') return this.evIsType(n, env);
         if (n.op === 'in') return this.evIn(this.ev(n.left, env), this.ev(n.right, env), n);
+        if (n.op === 'has') { const l = this.ev(n.left, env), r = this.ev(n.right, env); return this.evIn(r, l, n); }
         if (n.op === '??') { const a = this.ev(n.left, env); return (a === null || a instanceof PError) ? this.ev(n.right, env) : a; }
         return this.binop(n.op, this.ev(n.left, env), this.ev(n.right, env), n);
       }
@@ -566,7 +567,9 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; if (n.name === 'len') { if (Array.isArray(o)) return BigInt(o.length); if (typeof o === 'string') return BigInt(sLen(o)); } const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); } return r; }
+      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native) { markCap(env); }
+        if ((Array.isArray(o) || typeof o === 'string' || o instanceof Stream || typeof o === 'bigint' || typeof o === 'number' || typeof o === 'boolean') && (r instanceof Native || r instanceof Closure)) return this.callFn(r, [], false, n);   /* x.f без скобок = f(x) */
+        return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
       case 'Slice': return this.evSlice(n, env);
       case 'Match': return this.evMatch(n, env);
@@ -656,7 +659,7 @@ class Interp {
       }
       if (recv instanceof PError && !(f instanceof Closure || f instanceof Native)) {
         if (recv.ex && Object.prototype.hasOwnProperty.call(recv.ex, n.callee.name)) throw this.err('"' + n.callee.name + '" is a field of the error, not a method: write e.' + n.callee.name + ' without ()', n);
-        throw this.err('an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the method .catch_error(h)', n);
+        throw this.err('an error value has fields .message, .kind, .line (and .status, .body, .headers for http errors) and the methods .on_error(h) and .or(default)', n);
       }
     } else f = this.ev(n.callee, env);
     const na = n.args, args = new Array(na.length);

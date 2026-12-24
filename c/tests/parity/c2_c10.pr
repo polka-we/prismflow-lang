@@ -1,2 +1,2 @@
 range(5) :: i ->
-    print(i)
+    putln(i)

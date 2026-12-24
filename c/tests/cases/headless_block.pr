@@ -1,19 +1,19 @@
 n = 90
 test =
     _ match
-        is < 90 -> print("Меньше")
-        is 90 -> print("Равно")
-        else -> print("Больш")
+        is < 90 -> putln("Меньше")
+        is 90 -> putln("Равно")
+        else -> putln("Больш")
 test(n)
 test2 =
     k = _
-    print(type(k))
-    is k < 90 -> print("Меньше")
-    is k == 90 -> print("Равно")
-    else -> print("Больш")
+    putln(type(k))
+    is k < 90 -> putln("Меньше")
+    is k == 90 -> putln("Равно")
+    else -> putln("Больш")
 test2(n)
 test2(5)
 x =
     a = 2
     a * 21
-print(x)
+putln(x)

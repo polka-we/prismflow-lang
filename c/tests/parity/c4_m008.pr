@@ -1,1 +1,1 @@
-print(range(5).avg())
+putln(range(5).avg())

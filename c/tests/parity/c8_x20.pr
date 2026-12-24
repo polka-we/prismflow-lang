@@ -1,1 +1,1 @@
-print([0].expand(v -> 5).to_list())
+putln([0].expand(v -> 5).list())
