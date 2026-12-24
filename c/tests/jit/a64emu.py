@@ -246,7 +246,8 @@ def check(path):
         return cells,arrs,p,rd,ans
     c0,a0,p,r0,n0=snap(p); st,di,why=struct.unpack('<3q',d[p:p+24]); p+=24; c1,a1,p,r1,n1=snap(p)
     lines=disasm(code)
-    mem=Mem(); CTX=0x10000000; ctx=bytearray(offd+16); offcap=offn+8*16
+    mem=Mem(); CTX=0x10000000; ctx=bytearray(max(offd+16,offs+216)); offcap=offn+8*16
+    LOG=0x30000000; mem.add(LOG,bytearray(131072*32)); struct.pack_into('<QQ',ctx,offs+200,LOG,LOG+131072*32)   # журнал отката: JCtx.logbase/logend
     struct.pack_into('<q',ctx,offs,start); struct.pack_into('<q',ctx,offs+8,end); struct.pack_into('<q',ctx,offs+16,step)
     for i,f in enumerate(fvs):
         if not f[0]: mem.add(f[5],c0[i]); struct.pack_into('<Q',ctx,offc+8*i,f[5])

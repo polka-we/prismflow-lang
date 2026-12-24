@@ -24,6 +24,11 @@ New:
 - Grids: `cells`, `find_all`, `near`, `near8`, `walk`, `dist`.
 - `tools/prismmigrate.py`: converts 0.19 sources (checked on the 0.19.6 test suite: 553 of 562 programs with plain output migrate to identical output; the rest use removed features). It guesses the receiver of `.remove`/`.rem`, rewrites `.repeat`, multi-argument `write`, `request.word/int`; reports what it cannot decide as `MANUAL:`.
 
+Fixes after an audit:
+- Migrator no longer renames object fields (`user.count`, `[len: 3]`) or the program's own functions and variables (`product`, `comb`, `reverse`, `len`) — the earlier version silently changed what such programs did. If you migrated with it, migrate again from the `.bak` copies.
+- `at_max` / `at_min` of an empty array give `none`; `at` on a path that does not fit gives `none`; `set` / `upd` through a missing path report which key is missing.
+- ARM64 JIT check: the emulator did not provide the rollback log (`JCtx.logbase`), so every nested-loop kernel was reported as bad; fixed (the generated code was fine on a sample of 141 kernels).
+
 Checks: tests 836/836 at JIT 0/1/2, GC=2, POISON; server, concurrency, native, sandbox, CLI, prismcheck suites; JIT and closed-form fuzzers; JS parity; speed unchanged (collatz 1.2 s without JIT, 0.18 s with).
 
 ## 0.19.6 — 2026-12-21

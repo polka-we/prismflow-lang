@@ -181,10 +181,12 @@ top xs k f =
     xs.sort(key, desc).take(k).list()
 at_max xs f =
     key = (is f == none -> (x -> x) else -> f)
-    xs.enum().max(p -> key(p[1]))[0]
+    m = xs.enum().max(p -> key(p[1]))
+    is m == none -> none else -> m[0]
 at_min xs f =
     key = (is f == none -> (x -> x) else -> f)
-    xs.enum().min(p -> key(p[1]))[0]
+    m = xs.enum().min(p -> key(p[1]))
+    is m == none -> none else -> m[0]
 nums s = s.re_all("-?\\d+").map(m -> int(m.text)).list()
 _re_esc s = s.chars().map(c -> (is "\\.^$|()[]{}*+?".has(c) -> "\\" + c else -> c)).join("")
 parse s tpl =
@@ -210,8 +212,11 @@ _or x d =
 at x path =
     cur := x
     path:: k ->
-        is cur == none -> return none
-        is type(cur) == "array" and (k >= #cur or k < -#cur) -> return none
+        is type(cur) == "object" ->
+            is type(k) != "string" and type(k) != "int" -> return none
+        else ->
+            is (type(cur) != "array" and type(cur) != "string") or type(k) != "int" -> return none
+            is k >= #cur or k < -#cur -> return none
         cur := cur[k]
     cur
 set x path v =
@@ -220,6 +225,7 @@ set x path v =
         r := x.deepcopy()
         cur := r
         range(#path - 1):: i ->
+            assert(at(cur, [path[i]]) != none, `set: path {path} does not exist (no {path[i]})`)
             cur := cur[path[i]]
         cur[path[#path - 1]] := v
         r

@@ -189,6 +189,49 @@ def migrate_expr(src):
     return text(migrate_tokens(lex(src)))
 
 
+def scan_names(toks):
+    """Имена, которые программа определяет сама (функции, переменные, параметры), и ключи объектов —
+    их нельзя переименовывать: иначе `product xs = …` и `user.count` молча сменили бы смысл."""
+    lines = [[]]
+    for t in toks:
+        if t.t == 'nl': lines.append([])
+        elif t.t not in ('ws', 'comment'): lines[-1].append(t)
+        elif t.t == 'ws' and lines[-1]: pass
+    defs = set(); keys = set(); funs = set()
+    for ln in lines:
+        d = 0; eq = -1
+        for k, x in enumerate(ln):
+            if x.t == 'op':
+                if x.s in '([{': d += 1
+                elif x.s in ')]}': d -= 1
+                elif d == 0 and x.s in ('=', ':=') and eq < 0: eq = k
+                elif d > 0 and x.s == ':' and k > 0 and ln[k - 1].t in ('id', 'str') and (k < 2 or ln[k - 2].s in ('[', ',', '{')):
+                    keys.add(ln[k - 1].s.strip('"\''))
+        if ln and ln[0].t == 'id':
+            head = ln[:eq] if eq >= 0 else []
+            # name = …, name a b = …, name(a, b) = …, name(a): …, a, b := …
+            if head and (len(head) == 1 or head[1].s in ('(', ',', '[') or head[1].t in ('id', 'num', 'str')):
+                for x in head:
+                    if x.t == 'id': defs.add(x.s)
+            if eq < 0 and len(ln) > 2 and ln[1].s == '(' and ln[-1].s == ':': defs.add(ln[0].s); funs.add(ln[0].s)
+            # функция: есть параметры перед `=` — значит её могут вызывать и как метод
+            if len(head) > 1 and head[1].s != ',' : funs.add(ln[0].s)
+        for k, x in enumerate(ln):
+            if x.t == 'op' and x.s == '->' and k > 0:
+                if ln[k - 1].t == 'id' and (k < 2 or ln[k - 2].s in ('(', ',', '=')): defs.add(ln[k - 1].s)
+                elif ln[k - 1].s == ')':
+                    j = k - 2; ps = []
+                    while j >= 0 and (ln[j].t == 'id' or ln[j].s == ','):
+                        if ln[j].t == 'id': ps.append(ln[j].s)
+                        j -= 1
+                    if j >= 0 and ln[j].s == '(' and (j == 0 or ln[j - 1].t != 'id'): defs.update(ps)
+            if x.s in ('.', '?.') and k + 2 < len(ln) and ln[k + 1].t == 'id' and ln[k + 2].s in (':=', '='): keys.add(ln[k + 1].s)
+    return defs, keys, funs
+
+
+DEFS = set(); KEYS = set(); FUNS = set()
+
+
 def migrate_tokens(toks):
     toks = [Tok(t.t, t.s) for t in toks]
     # 1. строки
@@ -207,9 +250,17 @@ def migrate_tokens(toks):
         if after_dot:
             q = sig(toks, p, -1)
             ns = q >= 0 and toks[q].t == 'id' and toks[q].s in ('http', 'file')
-            if t.s in METHODS and not (ns and t.s in ('json', 'print', 'cat')): t.s = METHODS[t.s]
+            if t.s in METHODS and not (ns and t.s in ('json', 'print', 'cat')):
+                if t.s in KEYS or t.s in FUNS:
+                    if METHODS[t.s] != t.s: warn('.%s kept: the program has its own field or function with this name' % t.s)
+                elif call:
+                    t.s = METHODS[t.s]
+                else:
+                    warn('.%s without parentheses left as is (object field, or a method reference: write _.%s)' % (t.s, METHODS[t.s]))
         else:
-            if t.s in FUNCS and (call or t.s in ('print',)):
+            if t.s in DEFS:
+                pass
+            elif t.s in FUNCS and (call or t.s in ('print',)):
                 if t.s == 'write' and call:
                     c = match_close(toks, nx)
                     parts = split_args(toks[nx + 1:c])
@@ -240,6 +291,14 @@ def migrate_tokens(toks):
             if t.t == 'id' and t.s in ('len',):
                 p = sig(toks, i, -1); nx = sig(toks, i, 1)
                 is_member = p >= 0 and toks[p].t == 'op' and toks[p].s in ('.', '?.')
+                if nx < len(toks) and toks[nx].s == ':' : continue          # ключ объекта [len: 3]
+                if 'len' in DEFS and not is_member: continue                # своя переменная или функция len
+                if is_member and 'len' in KEYS and not (nx < len(toks) and toks[nx].s == '(') and toks[sig(toks, p, -1)].t not in ('str', 'bq'):
+                    if t.t != 'checked': warn('.len left as is: the program has a field named len (use #x where it means length)')
+                    t.t = 'checked'; continue
+                if not is_member and not (nx < len(toks) and toks[nx].s == '('):
+                    # len как значение: только аргумент вида map(len)
+                    if not (p >= 0 and toks[p].s in ('(', ',') and nx < len(toks) and toks[nx].s in (')', ',')): continue
                 if not is_member and nx < len(toks) and toks[nx].t == 'op' and toks[nx].s == '(' and toks[nx - 1].t != 'ws' or (not is_member and nx < len(toks) and toks[nx].s == '('):
                     c = match_close(toks, nx)
                     if c < 0: continue
@@ -270,9 +329,9 @@ def migrate_tokens(toks):
                     st = chain_start(toks, pp)
                     e_txt = text(toks[st:pp + 1])
                     toks[st:end + 1] = [Tok('cooked', wrap_len(toks, st, end, '#' + e_txt))]; changed = True; break
-            if t.t == 'id' and t.s in ('cnt', 'count'):
+            if t.t == 'id' and t.s in ('cnt', 'count') and t.s not in KEYS and t.s not in FUNS:
                 p = sig(toks, i, -1); nx = sig(toks, i, 1)
-                if p >= 0 and toks[p].t == 'op' and toks[p].s in ('.', '?.'):
+                if p >= 0 and toks[p].t == 'op' and toks[p].s in ('.', '?.') and nx < len(toks) and toks[nx].s == '(':
                     if nx < len(toks) and toks[nx].s == '(' and match_close(toks, nx) == sig(toks, nx, 1) or not (nx < len(toks) and toks[nx].s == '('):
                         end = i
                         if nx < len(toks) and toks[nx].s == '(': end = match_close(toks, nx)
@@ -465,6 +524,8 @@ def late(s):
 
 
 def migrate(src):
+    DEFS.clear(); KEYS.clear(); FUNS.clear()
+    d, k, f = scan_names(lex(src)); DEFS.update(d); KEYS.update(k); FUNS.update(f)
     src = re.sub(r'\b(request|req)\.word\(\)', r'\1.line().trim()', src)
     src = re.sub(r'\b(request|req)\.int\(\)', r'\1.line().int', src)
     src = re.sub(r'\b(request|req)\.word\(', r'\1.lines_trimmed(', src)

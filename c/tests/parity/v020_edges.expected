@@ -1,0 +1,4 @@
+none none [] [] [] [] [:]
+none none none b none
+[a: [9, 2]] [a: [1, 2]]
+RuntimeError (line 228): assertion failed: set: path ["b", "c"] does not exist (no b)
