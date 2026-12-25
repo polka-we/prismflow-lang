@@ -526,12 +526,6 @@ def late(s):
 def migrate(src):
     DEFS.clear(); KEYS.clear(); FUNS.clear()
     d, k, f = scan_names(lex(src)); DEFS.update(d); KEYS.update(k); FUNS.update(f)
-    src = re.sub(r'\b(request|req)\.word\(\)', r'\1.line().trim()', src)
-    src = re.sub(r'\b(request|req)\.int\(\)', r'\1.line().int', src)
-    src = re.sub(r'\b(request|req)\.word\(', r'\1.lines_trimmed(', src)
-    src = re.sub(r'\b(request|req)\.int\(', r'\1.lines_ints(', src)
-    src = re.sub(r'\b(request|req)\.lines_trimmed\(([^()]*)\)', r'\1.lines().take(\2).map(_.trim()).list()', src)
-    src = re.sub(r'\b(request|req)\.lines_ints\(([^()]*)\)', r'\1.lines().take(\2).map(int).list()', src)
     toks = migrate_tokens(lex(src))
     s = text(toks)
     return late(s)

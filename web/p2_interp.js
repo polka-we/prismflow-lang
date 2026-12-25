@@ -1,4 +1,4 @@
-const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints']);   /* функции модулей без аргументов: x = req.line */
+const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints', 'req.int', 'req.word']);   /* функции модулей без аргументов: x = req.line */
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);

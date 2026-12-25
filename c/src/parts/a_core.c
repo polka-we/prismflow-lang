@@ -110,7 +110,8 @@ struct VM {
     int curline, curcol, rtcol, rtline;
     Env *freeenv;
     size_t maxrange;
-    int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr; struct HB *hreg; size_t hn, hcap, hbytes, hlive, hnext, hcount;   /* сборщик больших чисел */
+    int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr;   /* сборщик мусора (f_gc.c) */
+    size_t gcnext; unsigned long gcruns, gcallocs; void *freebin[65], *freebig; size_t nfree;
     TypeDef *srv_td[2]; void *srv; int srv_on;   /* HTTP-сервер: состояние и разрешение от хоста (по умолчанию выключено) */
 };
 
@@ -125,6 +126,29 @@ static void fail(VM *vm, int line, const char *fmt, ...) {
 
 /* ---------------------------------------------------------------- память: арена */
 static void gc_collect(VM *vm);
+/* объект в арене: заголовок (размер, флаги) и данные; освобождённые сборщиком куски связаны в списки */
+typedef struct { uint32_t sz, fl; } Hdr;
+#define H_MARK 1u
+#define H_FREE 2u
+static void *free_take(VM *vm, size_t sz) {
+    Hdr *h = NULL;
+    for (size_t i = sz / 8; i <= 64 && !h; i++) if (vm->freebin[i]) {
+        if (i > sz / 8 && i < sz / 8 + 2) continue;   /* остаток меньше заголовка с одним словом не отрезать */
+        h = (Hdr *)vm->freebin[i] - 1; vm->freebin[i] = *(void **)vm->freebin[i];
+    }
+    if (!h) for (void **pp = &vm->freebig; *pp; pp = (void **)*pp) {
+        Hdr *c = (Hdr *)*pp - 1;
+        if (c->sz == sz || c->sz >= sz + 16) { h = c; *pp = *(void **)*pp; break; }
+    }
+    if (!h) return NULL;
+    vm->nfree--;
+    if (h->sz > sz) {
+        Hdr *r = (Hdr *)((char *)(h + 1) + sz); r->sz = (uint32_t)(h->sz - sz - sizeof(Hdr)); r->fl = H_FREE; h->sz = (uint32_t)sz;
+        void **slot = r->sz <= 512 ? &vm->freebin[r->sz / 8] : &vm->freebig;
+        *(void **)(r + 1) = *slot; *slot = r + 1; vm->nfree++;
+    }
+    h->fl = 0; return h + 1;
+}
 static void *amalloc_nz(VM *vm, size_t sz);   /* без обнуления: для буферов, которые тут же целиком заполняются */
 static void *amalloc(VM *vm, size_t sz) {
     void *p = amalloc_nz(vm, sz);
@@ -132,20 +156,53 @@ static void *amalloc(VM *vm, size_t sz) {
     return p;
 }
 static void *amalloc_nz(VM *vm, size_t sz) {
-    sz = (sz + 7u) & ~(size_t)7u;
+    sz = sz ? (sz + 7u) & ~(size_t)7u : 8;
+    if (sz > 0xFFFFFF00u) fail(vm, 0, "out of memory");
+    if (vm->gc_stress && ++vm->gcallocs % 997 == 0) gc_collect(vm);
+    if (vm->nfree) { void *p = free_take(vm, sz); if (p) return p; }
+    size_t need = sz + sizeof(Hdr);
     Block *b = vm->blocks;
-    if (!b || b->used + sz > b->cap) {
-        size_t cap = sz + 64 * 1024;
-        if (vm->total + cap > vm->limit && vm->hn) gc_collect(vm);   /* куча больших чисел может держать мусор */
-        if (vm->total + cap > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
-        b = (Block *)malloc(sizeof(Block) + cap);
-        if (!b) fail(vm, 0, "out of memory");
-        b->cap = cap; b->used = 0; b->next = vm->blocks; vm->blocks = b;
-        vm->total += cap;
+    if (!b || b->used + need > b->cap) {
+        size_t cap = need + 64 * 1024;
+        if (vm->gc && (vm->total + cap > vm->gcnext || vm->total + cap > vm->limit)) {
+            gc_collect(vm);
+            if (vm->nfree) { void *p = free_take(vm, sz); if (p) return p; }
+            b = vm->blocks;
+        }
+        if (!b || b->used + need > b->cap) {
+            if (vm->total + cap > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
+            b = (Block *)malloc(sizeof(Block) + cap);
+            if (!b) fail(vm, 0, "out of memory");
+            b->cap = cap; b->used = 0; b->next = vm->blocks; vm->blocks = b;
+            vm->total += cap;
+        }
     }
-    void *p = (char *)(b + 1) + b->used;
-    b->used += sz;
-    return p;
+    Hdr *h = (Hdr *)((char *)(b + 1) + b->used); h->sz = (uint32_t)sz; h->fl = 0;
+    b->used += need;
+    return h + 1;
+}
+
+/* память вне арены, в которой лежат указатели на объекты (байткод, ядра JIT, мемо): сборщик просматривает её целиком */
+typedef struct GM { struct GM *prev, *next; size_t sz, pad; } GM;
+static GM g_gm = { &g_gm, &g_gm, 0, 0 };
+#ifdef PRISM_THREADS
+static pthread_mutex_t g_gm_mu = PTHREAD_MUTEX_INITIALIZER;
+#define GM_LOCK() pthread_mutex_lock(&g_gm_mu)
+#define GM_UNLOCK() pthread_mutex_unlock(&g_gm_mu)
+#else
+#define GM_LOCK() ((void)0)
+#define GM_UNLOCK() ((void)0)
+#endif
+static void gm_link(GM *m) { GM_LOCK(); m->next = g_gm.next; m->prev = &g_gm; m->next->prev = m; g_gm.next = m; GM_UNLOCK(); }
+static void gm_unlink(GM *m) { GM_LOCK(); m->prev->next = m->next; m->next->prev = m->prev; GM_UNLOCK(); }
+static void *gm_malloc(size_t n) { GM *m = (GM *)malloc(sizeof(GM) + n); if (!m) return NULL; m->sz = n; gm_link(m); return m + 1; }
+static void *gm_calloc(size_t a, size_t b) { void *p = gm_malloc(a * b); if (p) memset(p, 0, a * b); return p; }
+static void gm_free(void *p) { if (!p) return; GM *m = (GM *)p - 1; gm_unlink(m); free(m); }
+static void *gm_realloc(void *p, size_t n) {
+    if (!p) return gm_malloc(n);
+    GM *m = (GM *)p - 1; gm_unlink(m);
+    GM *q = (GM *)realloc(m, sizeof(GM) + n); if (!q) { gm_link(m); return NULL; }
+    q->sz = n; gm_link(q); return q + 1;
 }
 
 static void arena_free(VM *vm) {

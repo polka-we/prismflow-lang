@@ -1,3 +1,7 @@
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* Замкнутые формулы вместо перебора: range(...).map(f)...filter(p)....sum() / .count() считаются без прохода по элементам,
    если f — многочлен степени <= 3 от элемента, а p — набор сравнений многочленов и условий вида (...) % m == r, связанных and/or/not.
    Результат — тот же, что у обычного вычисления (точная арифметика в 128 битах; при любом сомнении возвращается 0 — считает обычный путь).
@@ -938,3 +942,7 @@ static int closed_loop_tri(VM *vm, Clause *c, Env *fenv, Iter *it) {
     if (getenv("PRISM_CLOSEDDEBUG")) fprintf(stderr, "[closed] triangular loops %lld x ~, %d assignments\n", (long long)K0, ni);
     return 1;
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free

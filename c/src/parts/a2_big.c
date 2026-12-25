@@ -4,74 +4,9 @@
 static void rt(VM *vm, int line, const char *fmt, ...);
 #define BIG_BASE 1000000000u
 
-/* ---- большие числа в куче со сборщиком (консервативная разметка и очистка) ----
-   Число от BIG_HEAP_TH разрядов в обычном однопоточном запуске лежит не в арене, а в malloc-куче и учтено в реестре.
-   Откат арены его не освобождает — это делает сборщик: он метит всё, на что указывает хоть одно слово в арене,
-   в структуре VM, в стеке C (с регистрами) — любое слово, попавшее внутрь числа, считается ссылкой (так что ошибиться можно
-   только в сторону «оставить лишнее»). Сборщик работает, только если он видит все ссылки: нет задач, par, серверных
-   потоков и нативных модулей. В остальных случаях числа, как и раньше, лежат в арене. */
-#define BIG_HEAP_TH 64
-typedef struct HB { uint8_t *p; size_t sz; unsigned mark; } HB;
-static int only_task(VM *vm);
-static int gc_ok(VM *vm) {
-    if (!vm->gc || vm->nogc || vm->curtask || vm->prog_hw || vm->srv_on || g_par_active || !vm->gc_base) return 0;
-#ifdef PRISM_THREADS
-    if (vm->gc_thr != (unsigned long)pthread_self()) return 0;
-#endif
-    return only_task(vm);
-}
-static int hb_cmp(const void *a, const void *b) { const HB *x = (const HB *)a, *y = (const HB *)b; return x->p < y->p ? -1 : x->p > y->p; }
-static void gc_word(VM *vm, uintptr_t w) {
-    size_t lo = 0, hi = vm->hn;   /* последняя запись с p <= w */
-    HB *r = (HB *)vm->hreg;
-    while (lo < hi) { size_t mid = (lo + hi) / 2; if ((uintptr_t)r[mid].p <= w) lo = mid + 1; else hi = mid; }
-    if (!lo) return;
-    HB *e = &r[lo - 1];
-    if (w <= (uintptr_t)e->p + e->sz) e->mark = 1;   /* включая адрес «за концом»: так компилятор держит указатель на конец массива */
-}
-static void gc_scan(VM *vm, const void *a, const void *b) {
-    HB *r = (HB *)vm->hreg; if (!vm->hn) return;
-    uintptr_t mn = (uintptr_t)r[0].p, mx = (uintptr_t)r[vm->hn - 1].p + r[vm->hn - 1].sz;
-    for (uintptr_t *w = (uintptr_t *)(((uintptr_t)a + 7) & ~(uintptr_t)7); (const void *)(w + 1) <= b; w++) { uintptr_t x = *w; if (x >= mn && x <= mx) gc_word(vm, x); }
-}
-__attribute__((noinline)) static void gc_collect(VM *vm) {
-    if (!gc_ok(vm) || !vm->hn) return;
-    HB *r = (HB *)vm->hreg;
-    qsort(r, vm->hn, sizeof(HB), hb_cmp);
-    for (size_t i = 0; i < vm->hn; i++) r[i].mark = 0;
-    jmp_buf regs; volatile int dummy = 0; __builtin_unwind_init(); setjmp(regs);
-    for (Block *b = vm->blocks; b; b = b->next) gc_scan(vm, b + 1, (char *)(b + 1) + b->used);
-    gc_scan(vm, vm, (char *)vm + sizeof(VM));
-    gc_scan(vm, &regs, (char *)&regs + sizeof regs);
-    { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(vm, lo, hi); }
-    size_t w = 0, freed = 0;
-    for (size_t i = 0; i < vm->hn; i++) {
-        if (r[i].mark) r[w++] = r[i];
-        else { freed += r[i].sz; if (vm->poison) memset(r[i].p, 0xDD, r[i].sz); free(r[i].p); }
-    }
-    vm->hn = w; vm->hbytes -= freed; vm->total -= freed; vm->hlive = vm->hbytes;
-    vm->hnext = vm->hbytes / 2 > ((size_t)16 << 20) ? vm->hbytes / 2 : ((size_t)16 << 20);
-    if (vm->limit / 4 < vm->hnext) vm->hnext = vm->limit / 4;
-    if (vm->gc_stress) vm->hnext = 0;
-}
-static void gc_free_all(VM *vm) {
-    HB *r = (HB *)vm->hreg; for (size_t i = 0; i < vm->hn; i++) free(r[i].p);
-    free(r); vm->hreg = NULL; vm->hn = vm->hcap = 0; vm->total -= vm->hbytes < vm->total ? vm->hbytes : vm->total; vm->hbytes = vm->hlive = 0;
-}
 static Big *big_alloc(VM *vm, int n) {
-    size_t sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1);
-    if (vm->gc && n >= (vm->gc_stress ? 1 : BIG_HEAP_TH) && gc_ok(vm)) {
-        if (vm->gc_stress || vm->hbytes - vm->hlive >= vm->hnext || vm->total + sz > vm->limit) gc_collect(vm);
-        if (vm->total + sz > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
-        if (vm->hn == vm->hcap) { size_t nc = vm->hcap ? vm->hcap * 2 : 256; HB *nr = (HB *)realloc(vm->hreg, nc * sizeof(HB)); if (!nr) fail(vm, 0, "out of memory"); vm->hreg = nr; vm->hcap = nc; }
-        Big *b = (Big *)malloc(sz); if (!b) fail(vm, 0, "out of memory");
-        HB *r = (HB *)vm->hreg; r[vm->hn].p = (uint8_t *)b; r[vm->hn].sz = sz; r[vm->hn].mark = 0; vm->hn++;
-        vm->hbytes += sz; vm->total += sz;
-        b->n = n; b->sign = 1; b->hp = 1; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
-        return b;
-    }
-    Big *b = (Big *)amalloc(vm, sz);
-    b->n = n; b->sign = 1; b->hp = 0; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
+    Big *b = (Big *)amalloc(vm, sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1));
+    b->n = n; b->sign = 1; b->hp = 0;
     return b;
 }
 static void big_trim(Big *b) { while (b->n > 0 && b->d[b->n - 1] == 0) b->n--; if (b->n == 0) b->sign = 1; }

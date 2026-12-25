@@ -111,7 +111,8 @@ struct VM {
     int curline, curcol, rtcol, rtline;
     Env *freeenv;
     size_t maxrange;
-    int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr; struct HB *hreg; size_t hn, hcap, hbytes, hlive, hnext, hcount;   /* сборщик больших чисел */
+    int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr;   /* сборщик мусора (f_gc.c) */
+    size_t gcnext; unsigned long gcruns, gcallocs; void *freebin[65], *freebig; size_t nfree;
     TypeDef *srv_td[2]; void *srv; int srv_on;   /* HTTP-сервер: состояние и разрешение от хоста (по умолчанию выключено) */
 };
 
@@ -126,6 +127,29 @@ static void fail(VM *vm, int line, const char *fmt, ...) {
 
 /* ---------------------------------------------------------------- память: арена */
 static void gc_collect(VM *vm);
+/* объект в арене: заголовок (размер, флаги) и данные; освобождённые сборщиком куски связаны в списки */
+typedef struct { uint32_t sz, fl; } Hdr;
+#define H_MARK 1u
+#define H_FREE 2u
+static void *free_take(VM *vm, size_t sz) {
+    Hdr *h = NULL;
+    for (size_t i = sz / 8; i <= 64 && !h; i++) if (vm->freebin[i]) {
+        if (i > sz / 8 && i < sz / 8 + 2) continue;   /* остаток меньше заголовка с одним словом не отрезать */
+        h = (Hdr *)vm->freebin[i] - 1; vm->freebin[i] = *(void **)vm->freebin[i];
+    }
+    if (!h) for (void **pp = &vm->freebig; *pp; pp = (void **)*pp) {
+        Hdr *c = (Hdr *)*pp - 1;
+        if (c->sz == sz || c->sz >= sz + 16) { h = c; *pp = *(void **)*pp; break; }
+    }
+    if (!h) return NULL;
+    vm->nfree--;
+    if (h->sz > sz) {
+        Hdr *r = (Hdr *)((char *)(h + 1) + sz); r->sz = (uint32_t)(h->sz - sz - sizeof(Hdr)); r->fl = H_FREE; h->sz = (uint32_t)sz;
+        void **slot = r->sz <= 512 ? &vm->freebin[r->sz / 8] : &vm->freebig;
+        *(void **)(r + 1) = *slot; *slot = r + 1; vm->nfree++;
+    }
+    h->fl = 0; return h + 1;
+}
 static void *amalloc_nz(VM *vm, size_t sz);   /* без обнуления: для буферов, которые тут же целиком заполняются */
 static void *amalloc(VM *vm, size_t sz) {
     void *p = amalloc_nz(vm, sz);
@@ -133,20 +157,53 @@ static void *amalloc(VM *vm, size_t sz) {
     return p;
 }
 static void *amalloc_nz(VM *vm, size_t sz) {
-    sz = (sz + 7u) & ~(size_t)7u;
+    sz = sz ? (sz + 7u) & ~(size_t)7u : 8;
+    if (sz > 0xFFFFFF00u) fail(vm, 0, "out of memory");
+    if (vm->gc_stress && ++vm->gcallocs % 997 == 0) gc_collect(vm);
+    if (vm->nfree) { void *p = free_take(vm, sz); if (p) return p; }
+    size_t need = sz + sizeof(Hdr);
     Block *b = vm->blocks;
-    if (!b || b->used + sz > b->cap) {
-        size_t cap = sz + 64 * 1024;
-        if (vm->total + cap > vm->limit && vm->hn) gc_collect(vm);   /* куча больших чисел может держать мусор */
-        if (vm->total + cap > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
-        b = (Block *)malloc(sizeof(Block) + cap);
-        if (!b) fail(vm, 0, "out of memory");
-        b->cap = cap; b->used = 0; b->next = vm->blocks; vm->blocks = b;
-        vm->total += cap;
+    if (!b || b->used + need > b->cap) {
+        size_t cap = need + 64 * 1024;
+        if (vm->gc && (vm->total + cap > vm->gcnext || vm->total + cap > vm->limit)) {
+            gc_collect(vm);
+            if (vm->nfree) { void *p = free_take(vm, sz); if (p) return p; }
+            b = vm->blocks;
+        }
+        if (!b || b->used + need > b->cap) {
+            if (vm->total + cap > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
+            b = (Block *)malloc(sizeof(Block) + cap);
+            if (!b) fail(vm, 0, "out of memory");
+            b->cap = cap; b->used = 0; b->next = vm->blocks; vm->blocks = b;
+            vm->total += cap;
+        }
     }
-    void *p = (char *)(b + 1) + b->used;
-    b->used += sz;
-    return p;
+    Hdr *h = (Hdr *)((char *)(b + 1) + b->used); h->sz = (uint32_t)sz; h->fl = 0;
+    b->used += need;
+    return h + 1;
+}
+
+/* память вне арены, в которой лежат указатели на объекты (байткод, ядра JIT, мемо): сборщик просматривает её целиком */
+typedef struct GM { struct GM *prev, *next; size_t sz, pad; } GM;
+static GM g_gm = { &g_gm, &g_gm, 0, 0 };
+#ifdef PRISM_THREADS
+static pthread_mutex_t g_gm_mu = PTHREAD_MUTEX_INITIALIZER;
+#define GM_LOCK() pthread_mutex_lock(&g_gm_mu)
+#define GM_UNLOCK() pthread_mutex_unlock(&g_gm_mu)
+#else
+#define GM_LOCK() ((void)0)
+#define GM_UNLOCK() ((void)0)
+#endif
+static void gm_link(GM *m) { GM_LOCK(); m->next = g_gm.next; m->prev = &g_gm; m->next->prev = m; g_gm.next = m; GM_UNLOCK(); }
+static void gm_unlink(GM *m) { GM_LOCK(); m->prev->next = m->next; m->next->prev = m->prev; GM_UNLOCK(); }
+static void *gm_malloc(size_t n) { GM *m = (GM *)malloc(sizeof(GM) + n); if (!m) return NULL; m->sz = n; gm_link(m); return m + 1; }
+static void *gm_calloc(size_t a, size_t b) { void *p = gm_malloc(a * b); if (p) memset(p, 0, a * b); return p; }
+static void gm_free(void *p) { if (!p) return; GM *m = (GM *)p - 1; gm_unlink(m); free(m); }
+static void *gm_realloc(void *p, size_t n) {
+    if (!p) return gm_malloc(n);
+    GM *m = (GM *)p - 1; gm_unlink(m);
+    GM *q = (GM *)realloc(m, sizeof(GM) + n); if (!q) { gm_link(m); return NULL; }
+    q->sz = n; gm_link(q); return q + 1;
 }
 
 static void arena_free(VM *vm) {
@@ -692,74 +749,9 @@ static Value shallow_copy(VM *vm, Value v) {
 static void rt(VM *vm, int line, const char *fmt, ...);
 #define BIG_BASE 1000000000u
 
-/* ---- большие числа в куче со сборщиком (консервативная разметка и очистка) ----
-   Число от BIG_HEAP_TH разрядов в обычном однопоточном запуске лежит не в арене, а в malloc-куче и учтено в реестре.
-   Откат арены его не освобождает — это делает сборщик: он метит всё, на что указывает хоть одно слово в арене,
-   в структуре VM, в стеке C (с регистрами) — любое слово, попавшее внутрь числа, считается ссылкой (так что ошибиться можно
-   только в сторону «оставить лишнее»). Сборщик работает, только если он видит все ссылки: нет задач, par, серверных
-   потоков и нативных модулей. В остальных случаях числа, как и раньше, лежат в арене. */
-#define BIG_HEAP_TH 64
-typedef struct HB { uint8_t *p; size_t sz; unsigned mark; } HB;
-static int only_task(VM *vm);
-static int gc_ok(VM *vm) {
-    if (!vm->gc || vm->nogc || vm->curtask || vm->prog_hw || vm->srv_on || g_par_active || !vm->gc_base) return 0;
-#ifdef PRISM_THREADS
-    if (vm->gc_thr != (unsigned long)pthread_self()) return 0;
-#endif
-    return only_task(vm);
-}
-static int hb_cmp(const void *a, const void *b) { const HB *x = (const HB *)a, *y = (const HB *)b; return x->p < y->p ? -1 : x->p > y->p; }
-static void gc_word(VM *vm, uintptr_t w) {
-    size_t lo = 0, hi = vm->hn;   /* последняя запись с p <= w */
-    HB *r = (HB *)vm->hreg;
-    while (lo < hi) { size_t mid = (lo + hi) / 2; if ((uintptr_t)r[mid].p <= w) lo = mid + 1; else hi = mid; }
-    if (!lo) return;
-    HB *e = &r[lo - 1];
-    if (w <= (uintptr_t)e->p + e->sz) e->mark = 1;   /* включая адрес «за концом»: так компилятор держит указатель на конец массива */
-}
-static void gc_scan(VM *vm, const void *a, const void *b) {
-    HB *r = (HB *)vm->hreg; if (!vm->hn) return;
-    uintptr_t mn = (uintptr_t)r[0].p, mx = (uintptr_t)r[vm->hn - 1].p + r[vm->hn - 1].sz;
-    for (uintptr_t *w = (uintptr_t *)(((uintptr_t)a + 7) & ~(uintptr_t)7); (const void *)(w + 1) <= b; w++) { uintptr_t x = *w; if (x >= mn && x <= mx) gc_word(vm, x); }
-}
-__attribute__((noinline)) static void gc_collect(VM *vm) {
-    if (!gc_ok(vm) || !vm->hn) return;
-    HB *r = (HB *)vm->hreg;
-    qsort(r, vm->hn, sizeof(HB), hb_cmp);
-    for (size_t i = 0; i < vm->hn; i++) r[i].mark = 0;
-    jmp_buf regs; volatile int dummy = 0; __builtin_unwind_init(); setjmp(regs);
-    for (Block *b = vm->blocks; b; b = b->next) gc_scan(vm, b + 1, (char *)(b + 1) + b->used);
-    gc_scan(vm, vm, (char *)vm + sizeof(VM));
-    gc_scan(vm, &regs, (char *)&regs + sizeof regs);
-    { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(vm, lo, hi); }
-    size_t w = 0, freed = 0;
-    for (size_t i = 0; i < vm->hn; i++) {
-        if (r[i].mark) r[w++] = r[i];
-        else { freed += r[i].sz; if (vm->poison) memset(r[i].p, 0xDD, r[i].sz); free(r[i].p); }
-    }
-    vm->hn = w; vm->hbytes -= freed; vm->total -= freed; vm->hlive = vm->hbytes;
-    vm->hnext = vm->hbytes / 2 > ((size_t)16 << 20) ? vm->hbytes / 2 : ((size_t)16 << 20);
-    if (vm->limit / 4 < vm->hnext) vm->hnext = vm->limit / 4;
-    if (vm->gc_stress) vm->hnext = 0;
-}
-static void gc_free_all(VM *vm) {
-    HB *r = (HB *)vm->hreg; for (size_t i = 0; i < vm->hn; i++) free(r[i].p);
-    free(r); vm->hreg = NULL; vm->hn = vm->hcap = 0; vm->total -= vm->hbytes < vm->total ? vm->hbytes : vm->total; vm->hbytes = vm->hlive = 0;
-}
 static Big *big_alloc(VM *vm, int n) {
-    size_t sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1);
-    if (vm->gc && n >= (vm->gc_stress ? 1 : BIG_HEAP_TH) && gc_ok(vm)) {
-        if (vm->gc_stress || vm->hbytes - vm->hlive >= vm->hnext || vm->total + sz > vm->limit) gc_collect(vm);
-        if (vm->total + sz > vm->limit) fail(vm, 0, "out of memory (limit %zu MB)", vm->limit >> 20);
-        if (vm->hn == vm->hcap) { size_t nc = vm->hcap ? vm->hcap * 2 : 256; HB *nr = (HB *)realloc(vm->hreg, nc * sizeof(HB)); if (!nr) fail(vm, 0, "out of memory"); vm->hreg = nr; vm->hcap = nc; }
-        Big *b = (Big *)malloc(sz); if (!b) fail(vm, 0, "out of memory");
-        HB *r = (HB *)vm->hreg; r[vm->hn].p = (uint8_t *)b; r[vm->hn].sz = sz; r[vm->hn].mark = 0; vm->hn++;
-        vm->hbytes += sz; vm->total += sz;
-        b->n = n; b->sign = 1; b->hp = 1; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
-        return b;
-    }
-    Big *b = (Big *)amalloc(vm, sz);
-    b->n = n; b->sign = 1; b->hp = 0; memset(b->d, 0, sizeof(uint32_t) * (size_t)(n + 1));
+    Big *b = (Big *)amalloc(vm, sizeof(Big) + sizeof(uint32_t) * (size_t)(n + 1));
+    b->n = n; b->sign = 1; b->hp = 0;
     return b;
 }
 static void big_trim(Big *b) { while (b->n > 0 && b->d[b->n - 1] == 0) b->n--; if (b->n == 0) b->sign = 1; }
@@ -1373,7 +1365,7 @@ static Value dec_persist(Value d) {
 
 /* Промежуточные вычисления над большими целыми засоряют арену; оставляем в ней только результат: копируем его, откатываем арену и кладём заново */
 static Value dec_compact(VM *vm, Value r, Block *b0, size_t u0) {
-    if (r.t != T_DEC || !b0 || vm->blocks != b0) return r;
+    if (r.t != T_DEC || !b0 || vm->blocks != b0 || vm->gcruns) return r;
     char *base = (char *)(b0 + 1) + u0;
     Dec *x = r.u.dec;
     int dec_above = (char *)x >= base, mant_above = x->m.t == T_BIG && (char *)x->m.u.big >= base;
@@ -2618,7 +2610,7 @@ typedef struct Slot { int kind; Str *nm[24]; int n; int sid; Node *nodes[32]; in
 typedef struct Parser {
     VM *vm;
     Tok *t; int n, pos;
-    int noArrow; int sidN; int arm; int crUser; int ntry;
+    int noArrow, tight; int sidN; int arm; int crUser; int ntry;
     Slot *slots[64]; int nslots;
     char dbuf[160];
     Node *hdefs[64]; int hdefn;
@@ -3000,7 +2992,7 @@ static Node *parseHead(Parser *p, int mode) {
         if (np == 0) pfail(p, w, "\"when\" in a function header needs at least one parameter");
         if (p->hdefn) pfail(p, w, "\"when\" in a function header cannot be combined with default values");
         int sv = p->noArrow; p->noArrow = 1;
-        Pat *g = newPat(p, P_GUARD, w->line); g->sub = params[np - 1]; g->expr = parseBinary(p, 0);
+        Pat *g = newPat(p, P_GUARD, w->line); g->sub = params[np - 1]; int st = p->tight; p->tight = 1; g->expr = parseBinary(p, 0); p->tight = st;
         p->noArrow = sv; params[np - 1] = g;
     }
     return headTail(p, t->str, t->line, params, np, mode);
@@ -3176,7 +3168,7 @@ static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
-    if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not");
+    if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not") || kw_is(x, "await");
     if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp) || (op_is(x, "(") && x->sp && parenArg(p, k));
     return 0;
 }
@@ -3186,7 +3178,7 @@ static int isHoleName(Str *s);
 static Node *parseArg(Parser *p, Tok *t);
 static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
-    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test") || isHoleName(t->str)) return 0;
+    if (t->t != TK_ID || (id_is(t, "type") && (op_is(peek(p, 1), "[") || (peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "{")))) || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
     int depth = 0;
     for (int k = 0; ; k++) {
@@ -3413,7 +3405,10 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
 static Node *parseUnary(Parser *p) {
     Tok *t = peek(p, 0);
     if (kw_is(t, "is")) return parseIsExpr(p, 0);
-    if (kw_is(t, "await")) { next(p); Node *n = mknode(p, N_AWAIT, t->line); n->a = parseUnary(p); return n; }
+    if (kw_is(t, "await")) {
+        next(p); Node *n = mknode(p, N_AWAIT, t->line); if (!p->tight && cmdAhead(p)) { n->a = parseCommand(p); return n; }   /* await f a, b — как обычный вызов без скобок */
+        int st = p->tight; p->tight = 1; n->a = parseUnary(p); p->tight = st; return n;
+    }
     if (op_is(t, "-")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->col = t->col; n->op = OP_NEG; n->a = parseBinary(p, 11); return n; }
     if (t->t == TK_COP && !t->i) { next(p); skipNl(p); Node *a = parseBinary(p, 11); return mkOpCall(p, copName(p, t, 1), t->line, a, NULL); }
     if (op_is(t, "#")) { next(p); skipNl(p); Node *a = parsePostfix(p, parsePrimary(p)); return mkOpCall(p, intern(p->vm, "#", 1), t->line, a, NULL); }   /* #x — длина всей цепочки справа */
@@ -3465,6 +3460,10 @@ static Node *bareCall(Parser *p, Node *f, int line) {
 static Node *parsePostfix(Parser *p, Node *e) {
     for (;;) {
         Tok *t = peek(p, 0);
+        if (p->tight && e->type == N_IDENT && !isHoleName(e->name) && bareArgAhead(p)) {   /* is f x == 1  →  f(x) == 1 */
+            Node *c = mknode(p, N_CALL, e->line); c->col = e->col; c->a = e; c->n = 1; c->flag = 2;
+            c->list = (Node **)amalloc(p->vm, sizeof(Node *)); c->list[0] = parseBinary(p, 5); e = c; continue;
+        }
         if (t->t == TK_OP) {
             if (!strcmp(t->o, "(")) {
                 next(p);
@@ -3574,6 +3573,10 @@ static Node *parsePostfix(Parser *p, Node *e) {
                         Node **body = (Node **)amalloc(p->vm, sizeof(Node *)); body[0] = ex;
                         fn = mkLambdaFromSlot(p, &col, NULL, body, 1, 1, t->line);
                     } else fn = probe;
+                }
+                if (fn->type == N_LAMBDA && fn->ncl == 1 && fn->cl[0].np == 0) {   /* тело без _ и без имени: скрытый параметр, чтобы цикл шёл теми же быстрыми путями (в том числе JIT) */
+                    Clause *c = &fn->cl[0];
+                    c->params = (Pat **)amalloc(p->vm, sizeof(Pat *)); c->params[0] = mkIdPat(p, intern(p->vm, "$it", 3), t->line); c->np = 1;
                 }
                 Node *f = mknode(p, N_FOREACH, t->line); f->a = e; f->b = fn; f->flag = par; f->op = pairs; e = f; continue;
             }
@@ -3829,9 +3832,9 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
         Tok *t = next(p); /* is | else */
         Node *cond = NULL;
         if (kw_is(t, "is")) {
-            int sv = p->noArrow; p->noArrow = 1;
+            int sv = p->noArrow, st = p->tight; p->noArrow = 1; p->tight = 1;
             cond = parseBinary(p, 0);
-            p->noArrow = sv;
+            p->noArrow = sv; p->tight = st;
         } else hasElse = 1;
         skipNl(p);
         if (!isOp(p, "->", 0)) pfail(p, NULL, cond ? "expected \"->\" after is condition, got %s" : "expected \"->\" after else, got %s (write: else -> value)", desc(p, peek(p, 0)));
@@ -3875,7 +3878,7 @@ static Node *parseMatch(Parser *p, Node *subject) {
             } else { arm->op = 0; arm->a = parseBinary(p, 0); }
             p->noArrow = sv;
         } else pfail(p, NULL, "match: expected \"is ...\" or \"else\", got %s", desc(p, t));
-        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; arm->c = parseBinary(p, 0); p->noArrow = sv2; }   /* is шаблон when условие -> … */
+        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; int st2 = p->tight; p->tight = 1; arm->c = parseBinary(p, 0); p->tight = st2; p->noArrow = sv2; }   /* is шаблон when условие -> … */
         skipNl(p); expectOp(p, "->"); skipNl(p);
         p->arm++;
         if (isOp(p, "{", 0)) { arm->list = parseBlock(p, &arm->n); arm->flag = 1; }
@@ -5612,7 +5615,7 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
 static Value auto_nat(VM *vm, Value v, int line) {
     if (v.t != T_NAT) return v;
     const char *nm = NATNAMES[v.u.nat]; if (!nm) return v;
-    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", NULL };
+    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", "req.int", "req.word", NULL };
     for (int i = 0; z[i]; i++) if (!strcmp(nm, z[i])) return call_fn(vm, v, NULL, 0, 0, line, NULL);
     return v;
 }
@@ -5889,6 +5892,10 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
     return V_none();
 }
 /* ===== d6_jit ===== */
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* ------------------------------------------------------------------------------------------------
    JIT для самых внутренних циклов `range(..):: i ...` с числовым телом.
 
@@ -5916,7 +5923,7 @@ typedef char jit_check_value_is_16_bytes[sizeof(Value) == 16 ? 1 : -1];   /* JO_
 #define JIT_MAXNEST 3
 
 typedef struct JI { uint8_t op, cc, ib, g; int d, a, b; int64_t imm; } JI;   /* g: для I2F — проверять |x| < 2^53 */
-typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec; } JFV;   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
+typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec, fresh, direct, oi, on; } JFV;   /* fresh: объект в переменной заменяется целиком (p := [..]); oi/on — номер поля и их число */   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
 typedef struct JBC { Env *e; unsigned gen, ep; Var *v; int cr, ok; } JBC;
 typedef struct JKern {
     JI *code; int n, nslots, nlbl, *lblpos;
@@ -6090,6 +6097,8 @@ static int jc_arr_of(JC *c, Node *a, int wr, int row) {   /* индекс в k->
     if (a->type == N_MEMBER && a->a->type == N_IDENT) { fld = a->name; a = a->a; }   /* p.xs[i] */
     if (a->type != N_IDENT) { jc_fail(c, "indexing a non-variable"); return -1; }
     JScope *al = jc_local(c, a->name);
+    if (al && al->ty == 14) { jc_fail(c, "object used as an array"); return -1; }
+    if (al && al->ty == 13) { jc_fail(c, "function used as an array"); return -1; }
     if (al && al->ty == 10 && !fld) {   /* параметр-массив: ссылка на массив вызывающего */
         int f = al->slot;
         if (wr && !c->k->fv[f].wr) {   /* проверка записи — в окружении вызывающего */
@@ -6152,14 +6161,21 @@ static int jc_expr(JC *c, Node *n) {
         }
         case N_BOOL: { int d = jc_slot(c, JT_B); jc_emit(c, JO_CI, d, 0, 0, n->v.u.b ? 1 : 0, 0, 0, 0); return d; }
         case N_MEMBER: {
-            if (n->a->type != N_IDENT || jc_local(c, n->a->name) || n->a->name == c->pname) { jc_fail(c, "unsupported member access"); return 0; }
-            int f = jc_free2(c, n->a->name, n->name, 0);
+            if (n->a->type != N_IDENT) { jc_fail(c, "unsupported member access"); return 0; }
+            JScope *ol = jc_local(c, n->a->name); int f;
+            if (ol && ol->ty == 14) {
+                Env *fe = c->fenv; int src = c->src; c->fenv = ol->ae; c->src = ol->asrc;
+                f = jc_free2(c, ol->an, n->name, 0); c->fenv = fe; c->src = src;
+            } else {
+                if (ol || n->a->name == c->pname) { jc_fail(c, "unsupported member access"); return 0; }
+                f = jc_free2(c, n->a->name, n->name, 0);
+            }
             if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return 0; }
             if (c->k->fv[f].isarr) { jc_fail(c, "array used as a value"); return 0; }
             return c->k->fv[f].slot;
         }
         case N_IDENT: {
-            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
+            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 14) { jc_fail(c, "object used as a value"); return 0; } if (l->ty == 13) { jc_fail(c, "function used as a value"); return 0; } if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
             if (n->name == c->pname) return 0;
             int f = jc_free(c, n->name, 0);
             if (f < 0) { if (c->ok) jc_fail(c, "undefined name"); return 0; }
@@ -6259,6 +6275,7 @@ static int jc_apply(JC *c, int op, int cur, int val, int ty) {
     if (c->sty[r] != ty) { jc_fail(c, "variable changes type"); return 0; }
     return r;
 }
+static void jc_objassign(JC *c, Str *name, Obj *o, Node *rhs);
 static void jc_assign(JC *c, Node *s) {
     Node *t = s->a; int op = s->op;
     if (op < 0 || op > 4) { jc_fail(c, "unsupported assignment"); return; }
@@ -6266,6 +6283,10 @@ static void jc_assign(JC *c, Node *s) {
         Str *name = t->name;
         if (name == c->pname) { jc_fail(c, "assigning the loop variable"); return; }
         JScope *l = jc_local(c, name);
+        if (op == 1 && !l) {
+            int cr = 0; Var *ov = env_find_o(c->fenv, name, &cr, c->vm->own);
+            if (ov && ov->v.t == T_OBJ) { jc_objassign(c, name, ov->v.u.o, s->b); return; }
+        }
         if (op == 0 && !l && s->b->type == N_INDEX && jc_is_strrow(c, s->b)) {
             { int cr = 0; if (env_find_o(c->fenv, name, &cr, c->vm->own)) { jc_fail(c, "constant shadows an outer name"); return; } }
             jc_absent(c, name);
@@ -6321,6 +6342,8 @@ static void jc_assign(JC *c, Node *s) {
         if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return; }
         JFV *fv = &c->k->fv[f];
         if (fv->isarr) { jc_fail(c, "assigning an array field"); return; }
+        fv->direct = 1;
+        for (int i = 0; i < c->k->nfv; i++) if (c->k->fv[i].fresh && c->k->fv[i].name == fv->name && c->k->fv[i].src == fv->src) { jc_fail(c, "object is both replaced and changed in place"); return; }
         int r = jc_apply(c, op, fv->slot, v, fv->ty); if (!c->ok) return;
         if (r != fv->slot) jc_emit(c, JO_MOV, fv->slot, r, 0, 0, 0, 0, 0);
         return;
@@ -6589,10 +6612,12 @@ static int jc_call(JC *c, Node *n) {
     Node *cal = n->a; int nvflag = c->novalok; c->novalok = 0;
     if (cal->type != N_IDENT) { jc_fail(c, "call of a non-name"); return 0; }
     Str *name = cal->name;
-    if (jc_local(c, name) || name == c->pname) { jc_fail(c, "call of a local"); return 0; }
-    int cr = 0; Var *v = env_find_o(c->fenv, name, &cr, c->vm->own);
+    JScope *fl = jc_local(c, name); Env *cenv = c->fenv; int csrc = c->src;
+    if (fl && fl->ty == 13) { name = fl->an; cenv = fl->ae; csrc = fl->asrc; }   /* вызов параметра-функции: та, что передал вызывающий */
+    else if (fl || name == c->pname) { jc_fail(c, "call of a local"); return 0; }
+    int cr = 0; Var *v = env_find_o(cenv, name, &cr, c->vm->own);
     if (!v) { jc_fail(c, "call of an undefined name"); return 0; }
-    if (v->v.t == T_NAT) return jc_native(c, n, v->v.u.nat);
+    if (v->v.t == T_NAT) { if (fl) { jc_fail(c, "builtin passed as an argument"); return 0; } return jc_native(c, n, v->v.u.nat); }
     if (v->v.t != T_FN) { jc_fail(c, "call of a non-function"); return 0; }
     Fn *f = v->v.u.fn;
     if (f->target || !(f->onlysyn || (!f->multi && f->ncl == 1))) { jc_fail(c, "call of a bound/multi-clause function"); return 0; }
@@ -6616,9 +6641,15 @@ static int jc_call(JC *c, Node *n) {
         Node *an = n->list[i];
         if (an->type == N_IDENT) {   /* массив (или ASCII-строка) переменной передаётся по ссылке */
             JScope *l = jc_local(c, an->name);
-            if (l && l->ty == 10) { alv[i] = *l; hasal[i] = 1; as[i] = 0; continue; }
+            if (l && (l->ty == 10 || l->ty == 13 || l->ty == 14)) { alv[i] = *l; hasal[i] = 1; as[i] = 0; continue; }
             if (!l && an->name != c->pname) {
                 int cr2 = 0; Var *av = env_find_o(c->fenv, an->name, &cr2, c->vm->own);
+                if (av && av->v.t == T_OBJ) {   /* объект передаётся по имени: p.x в теле — поле объекта вызывающего */
+                    JScope *a4 = &alv[i]; memset(a4, 0, sizeof *a4); a4->ty = 14; a4->an = an->name; a4->ae = c->fenv; a4->asrc = c->src; hasal[i] = 1; as[i] = 0; continue;
+                }
+                if (av && av->v.t == T_FN) {   /* функция передаётся по имени: в теле вызов параметра подставляет именно её */
+                    JScope *a3 = &alv[i]; memset(a3, 0, sizeof *a3); a3->ty = 13; a3->an = an->name; a3->ae = c->fenv; a3->asrc = c->src; hasal[i] = 1; as[i] = 0; continue;
+                }
                 if (av && (av->v.t == T_ARR || av->v.t == T_STR)) {
                     int fi = jc_free2(c, an->name, NULL, 0); if (!c->ok) return 0;
                     if (fi < 0 || !c->k->fv[fi].isarr) { jc_fail(c, "argument is not an array"); return 0; }
@@ -6628,7 +6659,7 @@ static int jc_call(JC *c, Node *n) {
         }
         as[i] = jc_expr(c, an); if (!c->ok) return 0;
     }
-    int gid = jc_guard(c, name, cl, -1); if (!c->ok) return 0;
+    int src0 = c->src; c->src = csrc; int gid = jc_guard(c, name, cl, -1); c->src = src0; if (!c->ok) return 0;
     memcpy(c->alv, alv, sizeof alv); memcpy(c->hasal, hasal, sizeof hasal);
     c->callnv = nvflag;
     return jc_inline(c, f, cl, gid, as);
@@ -6656,6 +6687,76 @@ static int jc_inline(JC *c, Fn *f, Clause *cl, int gid, const int *as) {
     int res = c->retslot;
     c->nstk--; c->inl--; c->fenv = sfenv; c->pname = spn; c->scbase = ssb; c->src = ssrc; c->retslot = sret; c->retlbl = sretl; c->lend = sl; c->lstop = sst; c->nsc = snsc;
     return c->ok ? res : 0;
+}
+/* выполняется ли следующая команда ядра на каждом проходе: перед ней нет прыжка за это место и нет stop/next */
+static int jc_unconditional(const JC *c) {
+    const JKern *k = c->k;
+    for (int i = 0; i < k->n; i++) {
+        int op = k->code[i].op;
+        if (op == JO_STOP || op == JO_CONT) return 0;
+        if (op != JO_JMP && op != JO_JT && op != JO_JF) continue;
+        int seen = 0; for (int q = 0; q < k->n; q++) if (k->code[q].op == JO_LBL && k->code[q].d == (int)k->code[i].imm) { seen = 1; break; }
+        if (!seen) return 0;
+    }
+    return 1;
+}
+/* p := [x: .., y: ..] или p := f(p) с таким же набором числовых полей: объект «раскладывается» по полям.
+   При входе в ядро переменная получает свою копию объекта, дальше поля пишутся в неё — без выделения на каждом проходе */
+static void jc_objassign(JC *c, Str *name, Obj *o, Node *rhs) {
+    JKern *k = c->k;
+    if (o->type || o->dirty || o->w || o->n < 1 || o->n > 8) { jc_fail(c, "unsupported object"); return; }
+    for (int i = 0; i < o->n; i++) if (!vt_ty(o->v[i].t)) { jc_fail(c, "object field is not a number"); return; }
+    Env *sfenv = c->fenv; Str *spn = c->pname; int ssb = c->scbase, ssrc = c->src, sret = c->retslot, sretl = c->retlbl, snsc = c->nsc, sinl = c->inl, sstk = c->nstk;
+    Node *lit = rhs;
+    if (rhs->type == N_CALL) {   /* функция, тело которой заканчивается литералом объекта */
+        if (rhs->a->type != N_IDENT || jc_local(c, rhs->a->name) || rhs->a->name == c->pname) { jc_fail(c, "unsupported object value"); return; }
+        int cr = 0; Var *v = env_find_o(c->fenv, rhs->a->name, &cr, c->vm->own);
+        if (!v || v->v.t != T_FN) { jc_fail(c, "unsupported object value"); return; }
+        Fn *f = v->v.u.fn;
+        if (f->target || !(f->onlysyn || (!f->multi && f->ncl == 1))) { jc_fail(c, "call of a bound/multi-clause function"); return; }
+        Clause *cl = &f->cl[0];
+        if (!cl->simple) clause_classify(cl);
+        if (cl->simple != 1 || cl->async || rhs->n != cl->np || c->nstk >= JIT_MAXINL) { jc_fail(c, "call of an unsupported function"); return; }
+        lit = cl->isBlock ? (cl->nbody > 0 ? cl->body[cl->nbody - 1] : NULL) : cl->expr;
+        if (!lit || lit->type != N_OBJ) { jc_fail(c, "function does not end with an object"); return; }
+        JScope par[8];
+        for (int i = 0; i < rhs->n; i++) {
+            Node *an = rhs->list[i]; JScope *a = &par[i]; memset(a, 0, sizeof *a); a->mut = 0;
+            if (an->type == N_IDENT && !jc_local(c, an->name)) {
+                int cr2 = 0; Var *av = env_find_o(c->fenv, an->name, &cr2, c->vm->own);
+                if (av && av->v.t == T_OBJ) { a->ty = 14; a->an = an->name; a->ae = c->fenv; a->asrc = c->src; continue; }
+            }
+            int val = jc_expr(c, an); if (!c->ok) return;
+            a->ty = c->sty[val]; a->slot = jc_slot(c, a->ty); a->mut = 1; jc_emit(c, JO_MOV, a->slot, val, 0, 0, 0, 0, 0);
+        }
+        int gid = jc_guard(c, rhs->a->name, cl, -1); if (!c->ok) return;
+        c->fenv = f->env; c->pname = NULL; c->scbase = c->nsc; c->src = gid + 1; c->inlloop[c->inl & 7] = c->nloop; c->inl++; c->stk[c->nstk++] = cl;
+        for (int i = 0; i < cl->np; i++) {
+            if (c->nsc >= 64) { jc_fail(c, "too many locals"); break; }
+            par[i].name = cl->params[i]->name; c->sc[c->nsc++] = par[i];
+        }
+        c->retslot = -1; c->retlbl = jc_label(c);
+        if (cl->isBlock) for (int i = 0; c->ok && i < cl->nbody - 1; i++) jc_stmt(c, cl->body[i]);
+        if (c->ok && c->retslot >= 0) jc_fail(c, "return inside a function that builds an object");
+    } else if (rhs->type != N_OBJ) { jc_fail(c, "unsupported object value"); return; }
+    int tmp[8];
+    if (c->ok && lit->n != o->n) jc_fail(c, "object fields differ");
+    for (int i = 0; c->ok && i < o->n; i++) {
+        Node *p = lit->list[i];
+        if (p->flag || p->name != o->k[i]) { jc_fail(c, "object fields differ"); break; }
+        int v = jc_expr(c, p->a); if (!c->ok) break;
+        if (c->sty[v] != vt_ty(o->v[i].t)) { jc_fail(c, "field changes type"); break; }
+        tmp[i] = jc_slot(c, c->sty[v]); jc_emit(c, JO_MOV, tmp[i], v, 0, 0, 0, 0, 0);   /* все значения вычислены до первой записи */
+    }
+    c->fenv = sfenv; c->pname = spn; c->scbase = ssb; c->src = ssrc; c->retslot = sret; c->retlbl = sretl; c->nsc = snsc; c->inl = sinl; c->nstk = sstk;
+    if (c->ok && !jc_unconditional(c)) jc_fail(c, "object is replaced only sometimes");
+    for (int i = 0; c->ok && i < o->n; i++) {
+        int f = jc_free2(c, name, o->k[i], 1); if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return; }
+        JFV *fv = &k->fv[f];
+        if (fv->isarr || fv->direct) { jc_fail(c, "object is both replaced and changed in place"); return; }
+        fv->fresh = 1; fv->oi = i; fv->on = o->n;
+        jc_emit(c, JO_MOV, fv->slot, tmp[i], 0, 0, 0, 0, 0);
+    }
 }
 /* цикл по литеральному массиву целых или коротких массивов целых: тело подставляется по разу на элемент */
 static int jc_constint(Node *e) { return (e->type == N_INT && e->v.t == T_INT) || (e->type == N_UN && e->op == OP_NEG && e->a->type == N_INT && e->a->v.t == T_INT); }
@@ -7170,6 +7271,21 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
         }
     }
     if (!jit_logsetup(k, x)) return 0;
+    for (int i = 0; i < k->nfv; i++) if (k->fv[i].fresh) {   /* заменяемые объекты: та же форма, и объект не виден ядру под другим именем */
+        JFV *f = &k->fv[i]; Obj *o = seen[i]->v.u.o;
+        if (o->type || o->dirty || o->w || o->n != f->on || o->k[f->oi] != f->fld) return 0;
+        for (int j = 0; j < k->nfv; j++) if (j != i && k->fv[j].fld && seen[j] != seen[i] && seen[j]->v.u.o == o) return 0;
+    }
+    for (int i = 0; i < k->nfv; i++) if (k->fv[i].fresh) {   /* последним шагом: переменная получает свою копию объекта */
+        int first = 1; for (int j = 0; j < i; j++) if (k->fv[j].fresh && seen[j] == seen[i]) first = 0;
+        if (!first) continue;
+        Obj *o = seen[i]->v.u.o, *q = (Obj *)amalloc(vm, sizeof(Obj));
+        *q = *o; q->cap = o->n < 4 ? 4 : o->n; q->h = NULL; q->hcap = 0;
+        q->k = (Str **)amalloc(vm, sizeof(Str *) * (size_t)q->cap); memcpy(q->k, o->k, sizeof(Str *) * (size_t)o->n);
+        q->v = (Value *)amalloc(vm, sizeof(Value) * (size_t)q->cap); memcpy(q->v, o->v, sizeof(Value) * (size_t)o->n);
+        seen[i]->v.u.o = q;
+        for (int j = 0; j < k->nfv; j++) if (k->fv[j].fld && seen[j] == seen[i] && !k->fv[j].isarr) { int fj = obj_find(q, k->fv[j].fld); x->cell[j] = (int64_t *)&q->v[fj].u; }
+    }
     for (int i = 0; i < k->narr; i++) if (k->apush[i]) for (int j = 0; j < k->narr; j++) if (j != i && x->aobj[j] == x->aobj[i]) return 0;   /* в массив пишут через +=, а он же читается под другим именем / перебирается */
     return 1;
 }
@@ -7325,8 +7441,14 @@ static int jit_native_run(JKern *k, JCtx *x);
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res);
 static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, const char *dir);
 static int jit_a64_check(JKern *k, JCtx *x, const char *dir);
+/* по умолчанию JIT включён там, где есть машинный код (переносимый исполнитель на простых циклах не быстрее интерпретатора) */
+#if !defined(PRISM_NO_JIT_NATIVE) && (defined(__aarch64__) || (defined(__x86_64__) && (defined(__linux__) || defined(__APPLE__))))
+#define JIT_DEFAULT 2
+#else
+#define JIT_DEFAULT 0
+#endif
 static int jit_mode(VM *vm) {
-    if (vm->jit < 0) { const char *e = getenv("PRISM_JIT"); vm->jit = e ? atoi(e) : 0; }
+    if (vm->jit < 0) { const char *e = getenv("PRISM_JIT"); vm->jit = e && *e ? atoi(e) : JIT_DEFAULT; }
     return vm->jit;
 }
 /* 0 — не подошло/деоптимизация (продолжает интерпретатор с it->i), 1 — цикл выполнен целиком */
@@ -7494,6 +7616,10 @@ static int jit_pipe_term(VM *vm, JPipe *p, Value *out) {
     }
     return 1;
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
 /* ===== d7_jitx64 ===== */
 /* ------------------------------------------------------------------------------------------------
    JIT: машинный код x86-64 (System V) из промежуточного кода d6_jit.c. Без внешних библиотек.
@@ -8469,6 +8595,10 @@ static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, c
     fclose(f); free(w); return r;
 }
 /* ===== d3_vm ===== */
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* ---------------------------------------------------------------- регистровая ВМ (ярус 1)
    Тело простой функции (без присваиваний, лямбд, блоков в ветках и т.п.) компилируется в байткод и выполняется без
    окружения: параметры лежат в регистрах. Что не подходит — остаётся в дереве (vmstate = 2) и работает как раньше. */
@@ -8477,7 +8607,8 @@ typedef struct VCode { VIns *ins; int n; Value *k; Node **nodes; int np, nregs; 
 
 enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN, VO_GEN, VO_LINE, VO_CHKC, VO_ASGO, VO_FLT,
        VO_ADD, VO_SUB, VO_MUL, VO_MOD, VO_EQ, VO_NE, VO_LT, VO_GT, VO_LE, VO_GE,
-       VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI };
+       VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI,
+       VO_BEQ, VO_BNE, VO_BLT, VO_BGT, VO_BLE, VO_BGE, VO_BEQI, VO_BNEI, VO_BLTI, VO_BGTI, VO_BLEI, VO_BGEI };   /* B..: сравнение и сразу переход следующего за ним VO_JF */
 #define VM_MAXREG 32
 
 typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; uint32_t pathused, passigned; } VComp;
@@ -8670,6 +8801,12 @@ static void vm_try_compile(VM *vm, Clause *c, Env *cenv) {
         __atomic_store_n(&c->vmstate, 2, __ATOMIC_RELEASE);
         return;
     }
+    for (int i = 0; i + 1 < C.n; i++) {   /* склейка «сравнить + перейти»: VO_JF остаётся на месте, так что прыжки на него по-прежнему верны */
+        VIns *x = &C.ins[i];
+        if (C.ins[i + 1].op != VO_JF || C.ins[i + 1].a != x->a) continue;
+        if (x->op >= VO_EQ && x->op <= VO_GE) x->op = (uint8_t)(VO_BEQ + (x->op - VO_EQ));
+        else if (x->op >= VO_EQI && x->op <= VO_GEI) x->op = (uint8_t)(VO_BEQI + (x->op - VO_EQI));
+    }
     VCode *vc = (VCode *)malloc(sizeof(VCode));
     vc->ins = C.ins; vc->n = C.n; vc->k = C.k; vc->nodes = C.nodes; vc->np = c->np; vc->nregs = C.maxreg;
     c->code = vc; c->vmw = C.writes;
@@ -8683,7 +8820,8 @@ static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs, uns
     VIns *ip = code->ins;
     static const void *tab[] = { &&L_K, &&L_MOV, &&L_LOADO, &&L_NONE, &&L_RET, &&L_JMP, &&L_JF, &&L_CALL, &&L_DRAIN, &&L_GEN, &&L_LINE, &&L_CHKC, &&L_ASGO, &&L_FLT,
         &&L_ADD, &&L_SUB, &&L_MUL, &&L_MOD, &&L_EQ, &&L_NE, &&L_LT, &&L_GT, &&L_LE, &&L_GE,
-        &&L_ADDI, &&L_SUBI, &&L_MULI, &&L_MODI, &&L_EQI, &&L_NEI, &&L_LTI, &&L_GTI, &&L_LEI, &&L_GEI };
+        &&L_ADDI, &&L_SUBI, &&L_MULI, &&L_MODI, &&L_EQI, &&L_NEI, &&L_LTI, &&L_GTI, &&L_LEI, &&L_GEI,
+        &&L_BEQ, &&L_BNE, &&L_BLT, &&L_BGT, &&L_BLE, &&L_BGE, &&L_BEQI, &&L_BNEI, &&L_BLTI, &&L_BGTI, &&L_BLEI, &&L_BGEI };
 #define NEXT do { ip++; goto *tab[ip->op]; } while (0)
     goto *tab[ip->op];
 L_K: R[ip->a] = code->k[ip->imm]; NEXT;
@@ -8738,6 +8876,10 @@ L_GEN: { Node *nd = code->nodes[ip->nd]; R[ip->a] = binop(vm, nd->op, R[ip->b], 
     RR(L_EQ, F_CMP(==)) RR(L_NE, F_CMP(!=)) RR(L_LT, F_CMP(<)) RR(L_GT, F_CMP(>)) RR(L_LE, F_CMP(<=)) RR(L_GE, F_CMP(>=))
     RI(L_ADDI, F_ADD) RI(L_SUBI, F_SUB) RI(L_MULI, F_MUL) RI(L_MODI, F_MOD)
     RI(L_EQI, F_CMP(==)) RI(L_NEI, F_CMP(!=)) RI(L_LTI, F_CMP(<)) RI(L_GTI, F_CMP(>)) RI(L_LEI, F_CMP(<=)) RI(L_GEI, F_CMP(>=))
+#define F_BR(OPR) { int t = x OPR y; R[ip->a] = V_bool(t); ip = t ? ip + 2 : code->ins + ip[1].imm; goto *tab[ip->op]; }
+    RR(L_BEQ, F_BR(==)) RR(L_BNE, F_BR(!=)) RR(L_BLT, F_BR(<)) RR(L_BGT, F_BR(>)) RR(L_BLE, F_BR(<=)) RR(L_BGE, F_BR(>=))
+    RI(L_BEQI, F_BR(==)) RI(L_BNEI, F_BR(!=)) RI(L_BLTI, F_BR(<)) RI(L_BGTI, F_BR(>)) RI(L_BLEI, F_BR(<=)) RI(L_BGEI, F_BR(>=))
+#undef F_BR
 L_CALL: {
         Node *callee = code->nodes[ip->nd]->a;
         Var *b = env_find_c(cenv, callee);
@@ -8782,6 +8924,10 @@ L_CALL: {
     }
 #undef NEXT
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
 /* ===== d2_sched ===== */
 
 /* ---------------------------------------------------------------- задачи: time.wait, await */
@@ -9279,7 +9425,7 @@ static int par_run(VM *vm, Value f, Arr *items, int64_t base, int op, int line) 
         ParW *w = &ws[k]; w->c = &c; w->wid = k + 1;
         w->vm = *vm; VM *v = &w->vm;
         memset(v->sbuf, 0, sizeof v->sbuf); v->sbi = 0;
-        v->blocks = NULL; v->total = 0; v->limit = room / (size_t)T; v->freeenv = NULL;
+        v->blocks = NULL; v->total = 0; v->gc = 0; v->gc_stress = 0; v->nfree = 0; v->freebig = NULL; memset(v->freebin, 0, sizeof v->freebin); v->limit = room / (size_t)T; v->freeenv = NULL;
         v->wid = v->own = k + 1; v->nmk = 0; v->iter = 0; v->curtask = NULL; v->mainTask = NULL; v->tasks = NULL; v->alltasks = NULL; v->ntasks = v->nall = v->captasks = v->capall = 0;
         v->out = par_out; v->outud = w; v->depth = 0;
         v->rng ^= (uint64_t)(k + 1) * 0x9E3779B97F4A7C15ULL;
@@ -10607,7 +10753,12 @@ static Value nat_sqrt(VM *vm, Value *a, int n) { return m1(vm, a, n, "sqrt", 1);
 static Value nat_floor(VM *vm, Value *a, int n) { return m1(vm, a, n, "floor", 2); }
 static Value nat_ceil(VM *vm, Value *a, int n) { return m1(vm, a, n, "ceil", 3); }
 static Value minmax(VM *vm, Value *a, int n, int sign, const char *name) {
-    Value *xs = a; int cnt = n;
+    Value *xs = a; int cnt = n; Value drained;
+    if (n == 1 && a[0].t == T_STREAM) {   /* min(stream): поток сначала собирается в массив */
+        Arr *r = arr_new(vm, 8); Value x; Iter *it = iter_new(vm, a[0], 0);
+        while (iter_next(vm, it, &x)) arr_push(vm, r, x);
+        drained = V_arr(r); a = &drained; xs = a;
+    }
     if (n == 1 && a[0].t == T_ARR) { xs = AV(vm, a[0].u.a); cnt = a[0].u.a->n; }
     if (!cnt) return V_none();
     if (xs[0].t == T_STR) {   /* строки сравниваются по порядку символов */
@@ -11059,6 +11210,8 @@ static void setup_globals(VM *vm) {
     obj_set(vm, rq, S(vm, "lines"), V_nat(reg_nat(vm, "lines", nat_req_lines)));
     obj_set(vm, rq, S(vm, "words"), V_nat(reg_nat(vm, "words", nat_req_words)));
     obj_set(vm, rq, S(vm, "ints"), V_nat(reg_nat(vm, "ints", nat_req_ints)));
+    obj_set(vm, rq, S(vm, "int"), V_nat(reg_nat(vm, "req.int", nat_req_int)));
+    obj_set(vm, rq, S(vm, "word"), V_nat(reg_nat(vm, "req.word", nat_req_word)));
     env_def(vm, g, S(vm, "request"), V_obj(rq), 0);
     env_def(vm, g, S(vm, "req"), V_obj(rq), 0);
     {
@@ -13532,6 +13685,10 @@ static Value nat_http_listen(VM *vm, Value *a, int n) { (void)a; (void)n; return
 static void srv_register(VM *vm, Obj *ho) { obj_set(vm, ho, S(vm, "listen"), V_nat(reg_nat(vm, "http.listen", nat_http_listen))); obj_set(vm, ho, S(vm, "serve"), V_nat(reg_nat(vm, "http.listen", nat_http_listen))); }
 #endif
 /* ===== e2_closed ===== */
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* Замкнутые формулы вместо перебора: range(...).map(f)...filter(p)....sum() / .count() считаются без прохода по элементам,
    если f — многочлен степени <= 3 от элемента, а p — набор сравнений многочленов и условий вида (...) % m == r, связанных and/or/not.
    Результат — тот же, что у обычного вычисления (точная арифметика в 128 битах; при любом сомнении возвращается 0 — считает обычный путь).
@@ -14472,6 +14629,122 @@ static int closed_loop_tri(VM *vm, Clause *c, Env *fenv, Iter *it) {
     if (getenv("PRISM_CLOSEDDEBUG")) fprintf(stderr, "[closed] triangular loops %lld x ~, %d assignments\n", (long long)K0, ni);
     return 1;
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
+/* ===== f_gc ===== */
+/* ===== сборщик мусора: пометка и очистка всей арены =====
+   Объекты не перемещаются. Корни — стек C с регистрами, структура VM, таблицы интерпретатора вне арены.
+   Разметка консервативная: любое слово, указывающее внутрь объекта, считается ссылкой (ошибиться можно только
+   в сторону «оставить лишнее»). Сборщик работает, лишь когда видит все ссылки: нет задач, par, серверных потоков,
+   нативных модулей и слежения; иначе память ведёт себя как раньше. */
+typedef struct GBlk { Block *b; char *lo, *hi; uint64_t *starts; } GBlk;
+typedef struct GC { GBlk *bl; size_t nbl; uintptr_t min, max; Hdr **st; size_t sp, cap; int failed; } GC;
+
+static int gc_ok(VM *vm) {
+    if (!vm->gc || vm->nogc || vm->curtask || vm->prog_hw || vm->srv_on || g_par_active || !vm->gc_base || g_watching) return 0;
+#ifdef PRISM_THREADS
+    if (vm->gc_thr != (unsigned long)pthread_self()) return 0;
+#endif
+    return only_task(vm);
+}
+static int gblk_cmp(const void *a, const void *b) { const GBlk *x = (const GBlk *)a, *y = (const GBlk *)b; return x->lo < y->lo ? -1 : x->lo > y->lo; }
+static inline void gc_word(GC *g, uintptr_t w) {
+    if (w < g->min || w > g->max) return;
+    size_t lo = 0, hi = g->nbl;   /* последний блок с lo <= w */
+    while (lo < hi) { size_t mid = (lo + hi) / 2; if ((uintptr_t)g->bl[mid].lo <= w) lo = mid + 1; else hi = mid; }
+    if (!lo) return;
+    GBlk *k = &g->bl[lo - 1];
+    if (w > (uintptr_t)k->hi) return;
+    size_t i = (w - (uintptr_t)k->lo) / 8;   /* ближайшее начало данных не правее w */
+    size_t wi = i >> 6; uint64_t m = k->starts[wi] & (~(uint64_t)0 >> (63 - (i & 63)));
+    while (!m) { if (!wi) return; m = k->starts[--wi]; }
+    int bit = 63; while (!(m >> bit)) bit--;
+    char *data = k->lo + ((wi << 6) + (size_t)bit) * 8;
+    Hdr *h = (Hdr *)data - 1;
+    if (w > (uintptr_t)data + h->sz || (h->fl & (H_MARK | H_FREE))) return;   /* адрес «за концом» тоже ссылка */
+    h->fl |= H_MARK;
+    if (g->sp == g->cap) {
+        size_t nc = g->cap ? g->cap * 2 : 4096; Hdr **ns = (Hdr **)realloc(g->st, nc * sizeof(Hdr *));
+        if (!ns) { g->failed = 1; return; }
+        g->st = ns; g->cap = nc;
+    }
+    g->st[g->sp++] = h;
+}
+static void gc_scan(GC *g, const void *a, const void *b) {
+    for (const uintptr_t *w = (const uintptr_t *)(((uintptr_t)a + 7) & ~(uintptr_t)7); (const void *)(w + 1) <= b; w++) gc_word(g, *w);
+}
+static void gc_roots(VM *vm, GC *g) {
+    gc_scan(g, vm, (char *)vm + sizeof(VM));
+    if (vm->tab) gc_scan(g, vm->tab, vm->tab + vm->tabmask + 1);
+    gc_scan(g, g_prel, (char *)g_prel + sizeof g_prel);
+    gc_scan(g, P10C, (char *)P10C + sizeof P10C);
+    gc_scan(g, jp_cache, (char *)jp_cache + sizeof jp_cache);
+    gc_scan(g, g_prof, (char *)g_prof + sizeof g_prof);
+    GM_LOCK();
+    for (GM *m = g_gm.next; m != &g_gm; m = m->next) gc_scan(g, m + 1, (char *)(m + 1) + m->sz);
+    GM_UNLOCK();
+}
+__attribute__((noinline)) static void gc_collect(VM *vm) {
+    if (!gc_ok(vm) || !vm->blocks) return;
+    GC g; memset(&g, 0, sizeof g);
+    for (Block *b = vm->blocks; b; b = b->next) g.nbl++;
+    g.bl = (GBlk *)calloc(g.nbl, sizeof(GBlk)); if (!g.bl) return;
+    { size_t i = 0; for (Block *b = vm->blocks; b; b = b->next, i++) { g.bl[i].b = b; g.bl[i].lo = (char *)(b + 1); g.bl[i].hi = (char *)(b + 1) + b->used; } }
+    qsort(g.bl, g.nbl, sizeof(GBlk), gblk_cmp);
+    g.min = (uintptr_t)g.bl[0].lo; g.max = (uintptr_t)g.bl[g.nbl - 1].hi;
+    for (size_t i = 0; i < g.nbl; i++) {
+        GBlk *k = &g.bl[i];
+        k->starts = (uint64_t *)calloc((size_t)(k->hi - k->lo) / 512 + 2, sizeof(uint64_t));
+        if (!k->starts) goto done;
+        for (char *p = k->lo; p < k->hi; ) { Hdr *h = (Hdr *)p; size_t o = (size_t)(p + sizeof(Hdr) - k->lo) / 8; h->fl &= ~H_MARK; k->starts[o >> 6] |= (uint64_t)1 << (o & 63); p += sizeof(Hdr) + h->sz; }
+    }
+    vm->freeenv = NULL;                       /* запас окружений и буферы дозаписи не должны удерживать мусор */
+    memset(vm->sbuf, 0, sizeof vm->sbuf);
+    memset(vm->freebin, 0, sizeof vm->freebin); vm->freebig = NULL; vm->nfree = 0;
+    jmp_buf regs; volatile int dummy = 0; __builtin_unwind_init(); setjmp(regs);
+    gc_roots(vm, &g);
+    gc_scan(&g, &regs, (char *)&regs + sizeof regs);
+    { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(&g, lo, hi); }
+    while (g.sp) { Hdr *h = g.st[--g.sp]; gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
+    if (g.failed) goto done;                  /* разметка неполная — ничего не освобождаем */
+    vm->gcruns++;
+    vm->norewind = 1;                         /* дальше память возвращает только сборщик: откат арены несовместим со списками */
+    for (int i = 0; i < vm->nmk; i++) vm->mk[i].esc = 1;
+    size_t live = 0;
+    Block *head = vm->blocks;
+    for (size_t i = 0; i < g.nbl; i++) {
+        Block *b = g.bl[i].b; char *lo = g.bl[i].lo, *hi = g.bl[i].hi, *run = NULL;
+        if (b != head) {      /* в блоке не осталось живого: вернуть системе целиком */
+            char *p = lo; while (p < hi && !(((Hdr *)p)->fl & H_MARK)) p += sizeof(Hdr) + ((Hdr *)p)->sz;
+            if (p >= hi) {
+                Block **q = &vm->blocks; while (*q != b) q = &(*q)->next;
+                *q = b->next; vm->total -= b->cap; free(b); continue;
+            }
+        }
+        for (char *p = lo; ; ) {
+            Hdr *h = (Hdr *)p; int alive = p < hi && (h->fl & H_MARK);
+            if (p < hi && !alive) { if (!run) run = p; p += sizeof(Hdr) + h->sz; continue; }
+            if (run) {
+                if (p >= hi) b->used = (size_t)(run - lo);   /* свободный хвост возвращается блоку */
+                if (vm->poison) memset(run, 0xDD, (size_t)(p - run));
+                if (p < hi) {
+                    Hdr *f = (Hdr *)run; f->sz = (uint32_t)((size_t)(p - run) - sizeof(Hdr)); f->fl = H_FREE;
+                    void **slot = f->sz <= 512 ? &vm->freebin[f->sz / 8] : &vm->freebig;
+                    *(void **)(f + 1) = *slot; *slot = f + 1; vm->nfree++;
+                }
+                run = NULL;
+            }
+            if (!alive) break;
+            live += sizeof(Hdr) + h->sz; p += sizeof(Hdr) + h->sz;
+        }
+    }
+    vm->gcnext = vm->total + (live > ((size_t)8 << 20) ? live : ((size_t)8 << 20));
+done:
+    for (size_t i = 0; i < g.nbl; i++) free(g.bl[i].starts);
+    free(g.bl); free(g.st);
+}
 /* ===== f_api ===== */
 
 /* ---------------------------------------------------------------- публичный API */
@@ -14496,7 +14769,7 @@ PrismVM *prism_new(void) {
     vm->jbp = &vm->jb; vm->maxdepth = PRISM_MAX_DEPTH;
     vm->tab = (Intern **)calloc(256, sizeof(Intern *)); vm->tabmask = 255; vm->tabn = 0;
     vm->nthreads = par_default_threads();
-    { const char *g = getenv("PRISM_GC"); if (g) { vm->gc = atoi(g) > 0; vm->gc_stress = atoi(g) >= 2; } vm->hnext = (size_t)16 << 20; if (vm->gc_stress) vm->hnext = 0; }
+    { const char *g = getenv("PRISM_GC"); if (g) { vm->gc = atoi(g) > 0; vm->gc_stress = atoi(g) >= 2; } vm->gcnext = (size_t)8 << 20; }
     vm->norewind = getenv("PRISM_NO_REWIND") != NULL; vm->poison = getenv("PRISM_POISON") != NULL;
     if (!vm->tab) { free(p); return NULL; }
     if (setjmp(vm->jb)) { arena_free(vm); free(vm->tab); free(p); return NULL; }
@@ -14507,7 +14780,7 @@ PrismVM *prism_new(void) {
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); gc_free_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;

@@ -1,1 +1,1 @@
-[line: <fn line>, lines: <fn lines>, words: <fn words>, ints: <fn ints>]
+[line: <fn line>, lines: <fn lines>, words: <fn words>, ints: <fn ints>, int: <fn req.int>, word: <fn req.word>]

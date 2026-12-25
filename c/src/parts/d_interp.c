@@ -1644,7 +1644,7 @@ static Value ev_idx(VM *vm, Node *n, Env *env) {   /* a[i]: массив и int 
 static Value auto_nat(VM *vm, Value v, int line) {
     if (v.t != T_NAT) return v;
     const char *nm = NATNAMES[v.u.nat]; if (!nm) return v;
-    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", NULL };
+    static const char *const z[] = { "time.program", "time.time", "time.world", "time.now", "time.date", "line", "lines", "words", "ints", "req.int", "req.word", NULL };
     for (int i = 0; z[i]; i++) if (!strcmp(nm, z[i])) return call_fn(vm, v, NULL, 0, 0, line, NULL);
     return v;
 }

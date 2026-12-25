@@ -61,7 +61,7 @@ typedef struct Slot { int kind; Str *nm[24]; int n; int sid; Node *nodes[32]; in
 typedef struct Parser {
     VM *vm;
     Tok *t; int n, pos;
-    int noArrow; int sidN; int arm; int crUser; int ntry;
+    int noArrow, tight; int sidN; int arm; int crUser; int ntry;
     Slot *slots[64]; int nslots;
     char dbuf[160];
     Node *hdefs[64]; int hdefn;
@@ -443,7 +443,7 @@ static Node *parseHead(Parser *p, int mode) {
         if (np == 0) pfail(p, w, "\"when\" in a function header needs at least one parameter");
         if (p->hdefn) pfail(p, w, "\"when\" in a function header cannot be combined with default values");
         int sv = p->noArrow; p->noArrow = 1;
-        Pat *g = newPat(p, P_GUARD, w->line); g->sub = params[np - 1]; g->expr = parseBinary(p, 0);
+        Pat *g = newPat(p, P_GUARD, w->line); g->sub = params[np - 1]; int st = p->tight; p->tight = 1; g->expr = parseBinary(p, 0); p->tight = st;
         p->noArrow = sv; params[np - 1] = g;
     }
     return headTail(p, t->str, t->line, params, np, mode);
@@ -619,7 +619,7 @@ static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
-    if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not");
+    if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not") || kw_is(x, "await");
     if (x->t == TK_OP) return op_is(x, "#") || (op_is(x, "[") && x->sp) || (op_is(x, "(") && x->sp && parenArg(p, k));
     return 0;
 }
@@ -629,7 +629,7 @@ static int isHoleName(Str *s);
 static Node *parseArg(Parser *p, Tok *t);
 static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
-    if (t->t != TK_ID || id_is(t, "type") || id_is(t, "test") || isHoleName(t->str)) return 0;
+    if (t->t != TK_ID || (id_is(t, "type") && (op_is(peek(p, 1), "[") || (peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "{")))) || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
     int depth = 0;
     for (int k = 0; ; k++) {
@@ -856,7 +856,10 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
 static Node *parseUnary(Parser *p) {
     Tok *t = peek(p, 0);
     if (kw_is(t, "is")) return parseIsExpr(p, 0);
-    if (kw_is(t, "await")) { next(p); Node *n = mknode(p, N_AWAIT, t->line); n->a = parseUnary(p); return n; }
+    if (kw_is(t, "await")) {
+        next(p); Node *n = mknode(p, N_AWAIT, t->line); if (!p->tight && cmdAhead(p)) { n->a = parseCommand(p); return n; }   /* await f a, b — как обычный вызов без скобок */
+        int st = p->tight; p->tight = 1; n->a = parseUnary(p); p->tight = st; return n;
+    }
     if (op_is(t, "-")) { next(p); skipNl(p); Node *n = mknode(p, N_UN, t->line); n->col = t->col; n->op = OP_NEG; n->a = parseBinary(p, 11); return n; }
     if (t->t == TK_COP && !t->i) { next(p); skipNl(p); Node *a = parseBinary(p, 11); return mkOpCall(p, copName(p, t, 1), t->line, a, NULL); }
     if (op_is(t, "#")) { next(p); skipNl(p); Node *a = parsePostfix(p, parsePrimary(p)); return mkOpCall(p, intern(p->vm, "#", 1), t->line, a, NULL); }   /* #x — длина всей цепочки справа */
@@ -908,6 +911,10 @@ static Node *bareCall(Parser *p, Node *f, int line) {
 static Node *parsePostfix(Parser *p, Node *e) {
     for (;;) {
         Tok *t = peek(p, 0);
+        if (p->tight && e->type == N_IDENT && !isHoleName(e->name) && bareArgAhead(p)) {   /* is f x == 1  →  f(x) == 1 */
+            Node *c = mknode(p, N_CALL, e->line); c->col = e->col; c->a = e; c->n = 1; c->flag = 2;
+            c->list = (Node **)amalloc(p->vm, sizeof(Node *)); c->list[0] = parseBinary(p, 5); e = c; continue;
+        }
         if (t->t == TK_OP) {
             if (!strcmp(t->o, "(")) {
                 next(p);
@@ -1017,6 +1024,10 @@ static Node *parsePostfix(Parser *p, Node *e) {
                         Node **body = (Node **)amalloc(p->vm, sizeof(Node *)); body[0] = ex;
                         fn = mkLambdaFromSlot(p, &col, NULL, body, 1, 1, t->line);
                     } else fn = probe;
+                }
+                if (fn->type == N_LAMBDA && fn->ncl == 1 && fn->cl[0].np == 0) {   /* тело без _ и без имени: скрытый параметр, чтобы цикл шёл теми же быстрыми путями (в том числе JIT) */
+                    Clause *c = &fn->cl[0];
+                    c->params = (Pat **)amalloc(p->vm, sizeof(Pat *)); c->params[0] = mkIdPat(p, intern(p->vm, "$it", 3), t->line); c->np = 1;
                 }
                 Node *f = mknode(p, N_FOREACH, t->line); f->a = e; f->b = fn; f->flag = par; f->op = pairs; e = f; continue;
             }
@@ -1272,9 +1283,9 @@ static Node *parseIsExpr(Parser *p, int allowNoElse) {
         Tok *t = next(p); /* is | else */
         Node *cond = NULL;
         if (kw_is(t, "is")) {
-            int sv = p->noArrow; p->noArrow = 1;
+            int sv = p->noArrow, st = p->tight; p->noArrow = 1; p->tight = 1;
             cond = parseBinary(p, 0);
-            p->noArrow = sv;
+            p->noArrow = sv; p->tight = st;
         } else hasElse = 1;
         skipNl(p);
         if (!isOp(p, "->", 0)) pfail(p, NULL, cond ? "expected \"->\" after is condition, got %s" : "expected \"->\" after else, got %s (write: else -> value)", desc(p, peek(p, 0)));
@@ -1318,7 +1329,7 @@ static Node *parseMatch(Parser *p, Node *subject) {
             } else { arm->op = 0; arm->a = parseBinary(p, 0); }
             p->noArrow = sv;
         } else pfail(p, NULL, "match: expected \"is ...\" or \"else\", got %s", desc(p, t));
-        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; arm->c = parseBinary(p, 0); p->noArrow = sv2; }   /* is шаблон when условие -> … */
+        if (arm->op != 2 && isKw(p, "when", 0)) { next(p); int sv2 = p->noArrow; p->noArrow = 1; int st2 = p->tight; p->tight = 1; arm->c = parseBinary(p, 0); p->tight = st2; p->noArrow = sv2; }   /* is шаблон when условие -> … */
         skipNl(p); expectOp(p, "->"); skipNl(p);
         p->arm++;
         if (isOp(p, "{", 0)) { arm->list = parseBlock(p, &arm->n); arm->flag = 1; }

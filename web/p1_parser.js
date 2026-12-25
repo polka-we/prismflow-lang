@@ -222,7 +222,7 @@ function docScan(src) {   // -> [{ name, head, text }]
   return out;
 }
 class Parser {
-  constructor(toks) { this.toks = toks; this.pos = 0; this.noArrow = false; this.slots = []; this.sidN = 0; }
+  constructor(toks) { this.toks = toks; this.pos = 0; this.noArrow = false; this.tight = false; this.slots = []; this.sidN = 0; }
   peek(k) { return this.toks[Math.min(this.pos + (k || 0), this.toks.length - 1)]; }
   next() { return this.toks[this.pos++]; }
   isOp(v, k) { const t = this.peek(k); return t.t === 'op' && t.v === v; }
@@ -241,6 +241,7 @@ class Parser {
     return this.next();
   }
   expectId() { const t = this.peek(); if (t.t !== 'id') this.fail('expected identifier, got ' + this.desc(t)); return this.next().v; }
+  tightly(f) { const s = this.tight; this.tight = true; try { return f(); } finally { this.tight = s; } }   /* is f x == 1  →  f(x) == 1 */
   withArrows(f) { const s = this.noArrow; this.noArrow = false; try { return f(); } finally { this.noArrow = s; } }
   findClose(p) {
     let d = 0;
@@ -454,7 +455,7 @@ class Parser {
       if (!params.length) this.fail('"when" in a function header needs at least one parameter');
       if (this.hdefs) this.fail('"when" in a function header cannot be combined with default values');
       const s = this.noArrow; this.noArrow = true;
-      try { params[params.length - 1] = { k: 'guard', pat: params[params.length - 1], expr: this.parseBinary(0), line: w.line }; } finally { this.noArrow = s; }
+      try { params[params.length - 1] = { k: 'guard', pat: params[params.length - 1], expr: this.tightly(() => this.parseBinary(0)), line: w.line }; } finally { this.noArrow = s; }
     }
     return this.headTail(t.v, t.line, params, mode);
   }
@@ -589,13 +590,13 @@ class Parser {
     const x = this.peek(k);
     if (x.t === 'num' || x.t === 'str' || x.t === 'istr') return true;
     if (x.t === 'id') return x.v !== 'has';
-    if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not';
+    if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not' || x.v === 'await';
     if (x.t === 'op') return x.v === '#' || (x.v === '[' && !!x.sp) || (x.v === '(' && !!x.sp && this.parenArg(k));
     return false;
   }
   cmdAhead() {
     const t = this.peek();
-    if (t.t !== 'id' || t.v === 'type' || t.v === 'test' || /^_\d*$/.test(t.v)) return false;
+    if (t.t !== 'id' || (t.v === 'type' && (this.peek(1).v === '[' || (this.peek(1).t === 'id' && this.peek(2).v === '{'))) || t.v === 'test' || /^_\d*$/.test(t.v)) return false;
     if (!this.cmdOperandStart(1)) return false;
     let depth = 0;
     for (let k = 0; ; k++) {
@@ -770,13 +771,14 @@ class Parser {
     if (t.t === 'op' && t.v === '-') { this.next(); this.skipNl(); return { type: 'Un', op: '-', arg: this.parseBinary(11), line: t.line, col: t.col }; }
     if (t.t === 'cop' && !t.comp) { this.next(); this.skipNl(); const a = this.parseBinary(11); return this.mkOpCall(this.copName(t, true), t.line, a, null); }
     if (t.t === 'op' && t.v === '#') { this.next(); this.skipNl(); return this.mkOpCall('#', t.line, this.parsePostfix(this.parsePrimary()), null); }   /* #x — длина всей цепочки справа */
-    if (t.t === 'kw' && t.v === 'await') { this.next(); return { type: 'Await', arg: this.parseUnary(), line: t.line }; }
+    if (t.t === 'kw' && t.v === 'await') { this.next(); return { type: 'Await', arg: !this.tight && this.cmdAhead() ? this.parseCommand() : this.tightly(() => this.parseUnary()), line: t.line }; }
     if (t.t === 'kw' && t.v === 'not') { this.next(); this.skipNl(); return { type: 'Un', op: 'not', arg: this.parseBinary(4), line: t.line, col: t.col }; }
     return this.parsePostfix(this.parsePrimary());
   }
   parsePostfix(e, noRange, noForeach) {
     for (;;) {
       const t = this.peek();
+      if (this.tight && e.type === 'Ident' && !/^_\d*$/.test(e.name) && this.bareArgAhead()) { e = { type: 'Call', callee: e, args: [this.parseBinary(5)], line: e.line, col: e.col, bare: true }; continue; }
       if (t.t === 'op') {
         if (t.v === '(') {
           this.next(); const names = [];
@@ -1161,7 +1163,7 @@ class Parser {
       let cond = null;
       if (t.v === 'is') {
         const s = this.noArrow; this.noArrow = true;
-        try { cond = this.parseBinary(0); } finally { this.noArrow = s; }
+        try { cond = this.tightly(() => this.parseBinary(0)); } finally { this.noArrow = s; }
       } else hasElse = true;
       this.skipNl();
       if (!this.isOp('->')) this.fail(cond ? 'expected "->" after is condition, got ' + this.desc(this.peek()) : 'expected "->" after else, got ' + this.desc(this.peek()) + ' (write: else -> value)');
@@ -1205,7 +1207,7 @@ class Parser {
         } finally { this.noArrow = s; }
       } else this.fail('match: expected "is ..." or "else", got ' + this.desc(t));
       arm.line = t.line;
-      if (arm.kind !== 'else' && this.isKw('when')) { this.next(); const s2 = this.noArrow; this.noArrow = true; try { arm.guard = this.parseBinary(0); } finally { this.noArrow = s2; } }
+      if (arm.kind !== 'else' && this.isKw('when')) { this.next(); const s2 = this.noArrow; this.noArrow = true; try { arm.guard = this.tightly(() => this.parseBinary(0)); } finally { this.noArrow = s2; } }
       this.skipNl(); this.expectOp('->'); this.skipNl();
       this.arm = (this.arm || 0) + 1;
       try {

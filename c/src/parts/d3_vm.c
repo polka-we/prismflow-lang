@@ -1,3 +1,7 @@
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* ---------------------------------------------------------------- регистровая ВМ (ярус 1)
    Тело простой функции (без присваиваний, лямбд, блоков в ветках и т.п.) компилируется в байткод и выполняется без
    окружения: параметры лежат в регистрах. Что не подходит — остаётся в дереве (vmstate = 2) и работает как раньше. */
@@ -6,7 +10,8 @@ typedef struct VCode { VIns *ins; int n; Value *k; Node **nodes; int np, nregs; 
 
 enum { VO_K, VO_MOV, VO_LOADO, VO_NONE, VO_RET, VO_JMP, VO_JF, VO_CALL, VO_DRAIN, VO_GEN, VO_LINE, VO_CHKC, VO_ASGO, VO_FLT,
        VO_ADD, VO_SUB, VO_MUL, VO_MOD, VO_EQ, VO_NE, VO_LT, VO_GT, VO_LE, VO_GE,
-       VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI };
+       VO_ADDI, VO_SUBI, VO_MULI, VO_MODI, VO_EQI, VO_NEI, VO_LTI, VO_GTI, VO_LEI, VO_GEI,
+       VO_BEQ, VO_BNE, VO_BLT, VO_BGT, VO_BLE, VO_BGE, VO_BEQI, VO_BNEI, VO_BLTI, VO_BGTI, VO_BLEI, VO_BGEI };   /* B..: сравнение и сразу переход следующего за ним VO_JF */
 #define VM_MAXREG 32
 
 typedef struct { Clause *c; Env *cenv; Str *nm[VM_MAXREG]; unsigned char nr[VM_MAXREG], nmut[VM_MAXREG]; int nnm, pin, writes; VIns *ins; int n, cap; Value *k; int nk, kcap; Node **nodes; int nn, ncap; int np, next, maxreg, ok; uint32_t pathused, passigned; } VComp;
@@ -199,6 +204,12 @@ static void vm_try_compile(VM *vm, Clause *c, Env *cenv) {
         __atomic_store_n(&c->vmstate, 2, __ATOMIC_RELEASE);
         return;
     }
+    for (int i = 0; i + 1 < C.n; i++) {   /* склейка «сравнить + перейти»: VO_JF остаётся на месте, так что прыжки на него по-прежнему верны */
+        VIns *x = &C.ins[i];
+        if (C.ins[i + 1].op != VO_JF || C.ins[i + 1].a != x->a) continue;
+        if (x->op >= VO_EQ && x->op <= VO_GE) x->op = (uint8_t)(VO_BEQ + (x->op - VO_EQ));
+        else if (x->op >= VO_EQI && x->op <= VO_GEI) x->op = (uint8_t)(VO_BEQI + (x->op - VO_EQI));
+    }
     VCode *vc = (VCode *)malloc(sizeof(VCode));
     vc->ins = C.ins; vc->n = C.n; vc->k = C.k; vc->nodes = C.nodes; vc->np = c->np; vc->nregs = C.maxreg;
     c->code = vc; c->vmw = C.writes;
@@ -212,7 +223,8 @@ static Value vm_exec(VM *vm, VCode *code, Env *cenv, Value *args, int nargs, uns
     VIns *ip = code->ins;
     static const void *tab[] = { &&L_K, &&L_MOV, &&L_LOADO, &&L_NONE, &&L_RET, &&L_JMP, &&L_JF, &&L_CALL, &&L_DRAIN, &&L_GEN, &&L_LINE, &&L_CHKC, &&L_ASGO, &&L_FLT,
         &&L_ADD, &&L_SUB, &&L_MUL, &&L_MOD, &&L_EQ, &&L_NE, &&L_LT, &&L_GT, &&L_LE, &&L_GE,
-        &&L_ADDI, &&L_SUBI, &&L_MULI, &&L_MODI, &&L_EQI, &&L_NEI, &&L_LTI, &&L_GTI, &&L_LEI, &&L_GEI };
+        &&L_ADDI, &&L_SUBI, &&L_MULI, &&L_MODI, &&L_EQI, &&L_NEI, &&L_LTI, &&L_GTI, &&L_LEI, &&L_GEI,
+        &&L_BEQ, &&L_BNE, &&L_BLT, &&L_BGT, &&L_BLE, &&L_BGE, &&L_BEQI, &&L_BNEI, &&L_BLTI, &&L_BGTI, &&L_BLEI, &&L_BGEI };
 #define NEXT do { ip++; goto *tab[ip->op]; } while (0)
     goto *tab[ip->op];
 L_K: R[ip->a] = code->k[ip->imm]; NEXT;
@@ -267,6 +279,10 @@ L_GEN: { Node *nd = code->nodes[ip->nd]; R[ip->a] = binop(vm, nd->op, R[ip->b], 
     RR(L_EQ, F_CMP(==)) RR(L_NE, F_CMP(!=)) RR(L_LT, F_CMP(<)) RR(L_GT, F_CMP(>)) RR(L_LE, F_CMP(<=)) RR(L_GE, F_CMP(>=))
     RI(L_ADDI, F_ADD) RI(L_SUBI, F_SUB) RI(L_MULI, F_MUL) RI(L_MODI, F_MOD)
     RI(L_EQI, F_CMP(==)) RI(L_NEI, F_CMP(!=)) RI(L_LTI, F_CMP(<)) RI(L_GTI, F_CMP(>)) RI(L_LEI, F_CMP(<=)) RI(L_GEI, F_CMP(>=))
+#define F_BR(OPR) { int t = x OPR y; R[ip->a] = V_bool(t); ip = t ? ip + 2 : code->ins + ip[1].imm; goto *tab[ip->op]; }
+    RR(L_BEQ, F_BR(==)) RR(L_BNE, F_BR(!=)) RR(L_BLT, F_BR(<)) RR(L_BGT, F_BR(>)) RR(L_BLE, F_BR(<=)) RR(L_BGE, F_BR(>=))
+    RI(L_BEQI, F_BR(==)) RI(L_BNEI, F_BR(!=)) RI(L_BLTI, F_BR(<)) RI(L_BGTI, F_BR(>)) RI(L_BLEI, F_BR(<=)) RI(L_BGEI, F_BR(>=))
+#undef F_BR
 L_CALL: {
         Node *callee = code->nodes[ip->nd]->a;
         Var *b = env_find_c(cenv, callee);
@@ -311,3 +327,7 @@ L_CALL: {
     }
 #undef NEXT
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free

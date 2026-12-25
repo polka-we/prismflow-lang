@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.21.0 — 2026-12-25
+
+- `req.int` and `req.word` are back (`req.int`, `req.int(n)`).
+- `min`/`max` accept a stream (`min(range(5))`, `min(req.ints)`).
+- Calls without parentheses work in `is` and `when` conditions (`is type x == "int"` is `type(x) == "int"`) and after `await`.
+- Garbage collector for the whole heap (arrays, objects, strings, big numbers): a long loop that keeps replacing an object or an array no longer runs out of memory. It is off while tasks, a server, `::par`, native modules or watching are in use.
+- The JIT is on by default on x86-64 and ARM64 (`--no-jit` turns it off; `--sandbox` never uses it).
+- JIT: a function can receive another function as an argument (`apply f x = f(x)`).
+- JIT: a variable holding an object with numeric fields that a loop replaces on every step (`p := [x: p.x + p.vx, ...]`, `p ~= step`) no longer allocates.
+- Loops whose body uses neither `_` nor `i ->` now reach the JIT too.
+- Bytecode: a comparison followed by a jump is one instruction (about 5% on recursion).
+
 ## 0.20.0 — 2026-12-23
 **Breaking release: a new naming scheme and a few syntax changes. There is no compatibility mode (the bot and old programs stay on 0.19.x); `tools/prismmigrate.py` converts programs.**
 
@@ -14,7 +26,7 @@ Syntax:
 - The words `where` / `select` (`wh`, `sel`, …) are removed.
 - `.or` is allowed as a member name (`x.or(d)`).
 
-Names (one name per operation): `keep`, `fmap`, `part`, `fold`, `has`, `pos`/`rpos`, `rev`, `uniq`, `enum`, `chunks`, `windows`, `by`, `list`, `obj`, `ins`, `padl`/`padr`, `cap`, `cut`, `starts`/`ends`, `unpref`/`unsuf`, `re_full`/`re_has`/`re_find`/`re_all`/`re_sub`/`re_split`, `discard`, `deepcopy`, `del(i)` (strings), `pop(i)` (arrays), `on_error`, `int`/`float`/`str`/`num` (`s.int(16)`, `n.str(16)`), `json`/`unjson`, `binom`, `ords`, `pick`, `cross`, `slot`/`slot_after`, `min(f)`/`max(f)` instead of `min_by`/`max_by`. `repeat`, `sliding`, `request.word`/`request.int` are removed (`req` stays). Old names give an ordinary error.
+Names (one name per operation): `keep`, `fmap`, `part`, `fold`, `has`, `pos`/`rpos`, `rev`, `uniq`, `enum`, `chunks`, `windows`, `by`, `list`, `obj`, `ins`, `padl`/`padr`, `cap`, `cut`, `starts`/`ends`, `unpref`/`unsuf`, `re_full`/`re_has`/`re_find`/`re_all`/`re_sub`/`re_split`, `discard`, `deepcopy`, `del(i)` (strings), `pop(i)` (arrays), `on_error`, `int`/`float`/`str`/`num` (`s.int(16)`, `n.str(16)`), `json`/`unjson`, `binom`, `ords`, `pick`, `cross`, `slot`/`slot_after`, `min(f)`/`max(f)` instead of `min_by`/`max_by`. `repeat`, `sliding` are removed (`req` stays). Old names give an ordinary error.
 
 New:
 - Stages and helpers: `pairs`, `dedupe`, `runs`, `tally`, `index_by`, `top(k, f)`, `at_max` / `at_min`.
@@ -22,7 +34,7 @@ New:
 - Errors as a stream: `.ok`, `.errors`, `.or(default)` (also on a single value).
 - Paths: `at`, `set`, `upd`, `paths`. Objects now accept calls of global functions in method form (`o.at(path)`).
 - Grids: `cells`, `find_all`, `near`, `near8`, `walk`, `dist`.
-- `tools/prismmigrate.py`: converts 0.19 sources (checked on the 0.19.6 test suite: 553 of 562 programs with plain output migrate to identical output; the rest use removed features). It guesses the receiver of `.remove`/`.rem`, rewrites `.repeat`, multi-argument `write`, `request.word/int`; reports what it cannot decide as `MANUAL:`.
+- `tools/prismmigrate.py`: converts 0.19 sources (checked on the 0.19.6 test suite: 553 of 562 programs with plain output migrate to identical output; the rest use removed features). It guesses the receiver of `.remove`/`.rem`, rewrites `.repeat`, multi-argument `write`; reports what it cannot decide as `MANUAL:`.
 
 Fixes found in use:
 - Chains without parentheses were silently limited to 8 names (now 64).

@@ -21,7 +21,7 @@ PrismVM *prism_new(void) {
     vm->jbp = &vm->jb; vm->maxdepth = PRISM_MAX_DEPTH;
     vm->tab = (Intern **)calloc(256, sizeof(Intern *)); vm->tabmask = 255; vm->tabn = 0;
     vm->nthreads = par_default_threads();
-    { const char *g = getenv("PRISM_GC"); if (g) { vm->gc = atoi(g) > 0; vm->gc_stress = atoi(g) >= 2; } vm->hnext = (size_t)16 << 20; if (vm->gc_stress) vm->hnext = 0; }
+    { const char *g = getenv("PRISM_GC"); if (g) { vm->gc = atoi(g) > 0; vm->gc_stress = atoi(g) >= 2; } vm->gcnext = (size_t)8 << 20; }
     vm->norewind = getenv("PRISM_NO_REWIND") != NULL; vm->poison = getenv("PRISM_POISON") != NULL;
     if (!vm->tab) { free(p); return NULL; }
     if (setjmp(vm->jb)) { arena_free(vm); free(vm->tab); free(p); return NULL; }
@@ -32,7 +32,7 @@ PrismVM *prism_new(void) {
     vm->user = env_new(vm, vm->globals, 0);
     return p;
 }
-void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); gc_free_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
+void prism_free(PrismVM *p) { if (!p) return; if (p->vm.globals) free(p->vm.globals->bm); srv_close_all(&p->vm); free(p->vm.froot); free(p->vm.natdir); arena_free(&p->vm); free(p->vm.tab); free(p); }
 void prism_set_file_root(PrismVM *p, const char *dir) {
     if (!p || p->vm.sandbox) return;
     free(p->vm.froot); p->vm.froot = NULL;

@@ -494,7 +494,7 @@ static int par_run(VM *vm, Value f, Arr *items, int64_t base, int op, int line) 
         ParW *w = &ws[k]; w->c = &c; w->wid = k + 1;
         w->vm = *vm; VM *v = &w->vm;
         memset(v->sbuf, 0, sizeof v->sbuf); v->sbi = 0;
-        v->blocks = NULL; v->total = 0; v->limit = room / (size_t)T; v->freeenv = NULL;
+        v->blocks = NULL; v->total = 0; v->gc = 0; v->gc_stress = 0; v->nfree = 0; v->freebig = NULL; memset(v->freebin, 0, sizeof v->freebin); v->limit = room / (size_t)T; v->freeenv = NULL;
         v->wid = v->own = k + 1; v->nmk = 0; v->iter = 0; v->curtask = NULL; v->mainTask = NULL; v->tasks = NULL; v->alltasks = NULL; v->ntasks = v->nall = v->captasks = v->capall = 0;
         v->out = par_out; v->outud = w; v->depth = 0;
         v->rng ^= (uint64_t)(k + 1) * 0x9E3779B97F4A7C15ULL;

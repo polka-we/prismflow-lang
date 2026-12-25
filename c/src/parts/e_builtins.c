@@ -168,7 +168,12 @@ static Value nat_sqrt(VM *vm, Value *a, int n) { return m1(vm, a, n, "sqrt", 1);
 static Value nat_floor(VM *vm, Value *a, int n) { return m1(vm, a, n, "floor", 2); }
 static Value nat_ceil(VM *vm, Value *a, int n) { return m1(vm, a, n, "ceil", 3); }
 static Value minmax(VM *vm, Value *a, int n, int sign, const char *name) {
-    Value *xs = a; int cnt = n;
+    Value *xs = a; int cnt = n; Value drained;
+    if (n == 1 && a[0].t == T_STREAM) {   /* min(stream): поток сначала собирается в массив */
+        Arr *r = arr_new(vm, 8); Value x; Iter *it = iter_new(vm, a[0], 0);
+        while (iter_next(vm, it, &x)) arr_push(vm, r, x);
+        drained = V_arr(r); a = &drained; xs = a;
+    }
     if (n == 1 && a[0].t == T_ARR) { xs = AV(vm, a[0].u.a); cnt = a[0].u.a->n; }
     if (!cnt) return V_none();
     if (xs[0].t == T_STR) {   /* строки сравниваются по порядку символов */
@@ -620,6 +625,8 @@ static void setup_globals(VM *vm) {
     obj_set(vm, rq, S(vm, "lines"), V_nat(reg_nat(vm, "lines", nat_req_lines)));
     obj_set(vm, rq, S(vm, "words"), V_nat(reg_nat(vm, "words", nat_req_words)));
     obj_set(vm, rq, S(vm, "ints"), V_nat(reg_nat(vm, "ints", nat_req_ints)));
+    obj_set(vm, rq, S(vm, "int"), V_nat(reg_nat(vm, "req.int", nat_req_int)));
+    obj_set(vm, rq, S(vm, "word"), V_nat(reg_nat(vm, "req.word", nat_req_word)));
     env_def(vm, g, S(vm, "request"), V_obj(rq), 0);
     env_def(vm, g, S(vm, "req"), V_obj(rq), 0);
     {

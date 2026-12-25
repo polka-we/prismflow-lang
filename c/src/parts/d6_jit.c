@@ -1,3 +1,7 @@
+#define malloc(n) gm_malloc(n)
+#define calloc(a, b) gm_calloc(a, b)
+#define realloc(p, n) gm_realloc(p, n)
+#define free(p) gm_free(p)
 /* ------------------------------------------------------------------------------------------------
    JIT для самых внутренних циклов `range(..):: i ...` с числовым телом.
 
@@ -25,7 +29,7 @@ typedef char jit_check_value_is_16_bytes[sizeof(Value) == 16 ? 1 : -1];   /* JO_
 #define JIT_MAXNEST 3
 
 typedef struct JI { uint8_t op, cc, ib, g; int d, a, b; int64_t imm; } JI;   /* g: для I2F — проверять |x| < 2^53 */
-typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec; } JFV;   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
+typedef struct JFV { Str *name, *fld; int ty, slot, written, wr, isarr, ak, aidx, src, rowk, spec, fresh, direct, oi, on; } JFV;   /* fresh: объект в переменной заменяется целиком (p := [..]); oi/on — номер поля и их число */   /* spec>0 — ячейка результата конвейера ctx->out[spec-1] */   /* rowk != 0: массив массивов, внутренние строки — компактные массивы этого вида */   /* src: 0 — окружение цикла, g+1 — окружение подставленной функции g */
 typedef struct JBC { Env *e; unsigned gen, ep; Var *v; int cr, ok; } JBC;
 typedef struct JKern {
     JI *code; int n, nslots, nlbl, *lblpos;
@@ -199,6 +203,8 @@ static int jc_arr_of(JC *c, Node *a, int wr, int row) {   /* индекс в k->
     if (a->type == N_MEMBER && a->a->type == N_IDENT) { fld = a->name; a = a->a; }   /* p.xs[i] */
     if (a->type != N_IDENT) { jc_fail(c, "indexing a non-variable"); return -1; }
     JScope *al = jc_local(c, a->name);
+    if (al && al->ty == 14) { jc_fail(c, "object used as an array"); return -1; }
+    if (al && al->ty == 13) { jc_fail(c, "function used as an array"); return -1; }
     if (al && al->ty == 10 && !fld) {   /* параметр-массив: ссылка на массив вызывающего */
         int f = al->slot;
         if (wr && !c->k->fv[f].wr) {   /* проверка записи — в окружении вызывающего */
@@ -261,14 +267,21 @@ static int jc_expr(JC *c, Node *n) {
         }
         case N_BOOL: { int d = jc_slot(c, JT_B); jc_emit(c, JO_CI, d, 0, 0, n->v.u.b ? 1 : 0, 0, 0, 0); return d; }
         case N_MEMBER: {
-            if (n->a->type != N_IDENT || jc_local(c, n->a->name) || n->a->name == c->pname) { jc_fail(c, "unsupported member access"); return 0; }
-            int f = jc_free2(c, n->a->name, n->name, 0);
+            if (n->a->type != N_IDENT) { jc_fail(c, "unsupported member access"); return 0; }
+            JScope *ol = jc_local(c, n->a->name); int f;
+            if (ol && ol->ty == 14) {
+                Env *fe = c->fenv; int src = c->src; c->fenv = ol->ae; c->src = ol->asrc;
+                f = jc_free2(c, ol->an, n->name, 0); c->fenv = fe; c->src = src;
+            } else {
+                if (ol || n->a->name == c->pname) { jc_fail(c, "unsupported member access"); return 0; }
+                f = jc_free2(c, n->a->name, n->name, 0);
+            }
             if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return 0; }
             if (c->k->fv[f].isarr) { jc_fail(c, "array used as a value"); return 0; }
             return c->k->fv[f].slot;
         }
         case N_IDENT: {
-            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
+            JScope *l = jc_local(c, n->name); if (l) { if (l->ty == 14) { jc_fail(c, "object used as a value"); return 0; } if (l->ty == 13) { jc_fail(c, "function used as a value"); return 0; } if (l->ty == 10) { jc_fail(c, "array used as a value"); return 0; } if (l->ty == 9) { jc_fail(c, "constant array used as a value"); return 0; } if (l->ty == 12) { jc_fail(c, "string used as a value"); return 0; } return l->slot; }
             if (n->name == c->pname) return 0;
             int f = jc_free(c, n->name, 0);
             if (f < 0) { if (c->ok) jc_fail(c, "undefined name"); return 0; }
@@ -368,6 +381,7 @@ static int jc_apply(JC *c, int op, int cur, int val, int ty) {
     if (c->sty[r] != ty) { jc_fail(c, "variable changes type"); return 0; }
     return r;
 }
+static void jc_objassign(JC *c, Str *name, Obj *o, Node *rhs);
 static void jc_assign(JC *c, Node *s) {
     Node *t = s->a; int op = s->op;
     if (op < 0 || op > 4) { jc_fail(c, "unsupported assignment"); return; }
@@ -375,6 +389,10 @@ static void jc_assign(JC *c, Node *s) {
         Str *name = t->name;
         if (name == c->pname) { jc_fail(c, "assigning the loop variable"); return; }
         JScope *l = jc_local(c, name);
+        if (op == 1 && !l) {
+            int cr = 0; Var *ov = env_find_o(c->fenv, name, &cr, c->vm->own);
+            if (ov && ov->v.t == T_OBJ) { jc_objassign(c, name, ov->v.u.o, s->b); return; }
+        }
         if (op == 0 && !l && s->b->type == N_INDEX && jc_is_strrow(c, s->b)) {
             { int cr = 0; if (env_find_o(c->fenv, name, &cr, c->vm->own)) { jc_fail(c, "constant shadows an outer name"); return; } }
             jc_absent(c, name);
@@ -430,6 +448,8 @@ static void jc_assign(JC *c, Node *s) {
         if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return; }
         JFV *fv = &c->k->fv[f];
         if (fv->isarr) { jc_fail(c, "assigning an array field"); return; }
+        fv->direct = 1;
+        for (int i = 0; i < c->k->nfv; i++) if (c->k->fv[i].fresh && c->k->fv[i].name == fv->name && c->k->fv[i].src == fv->src) { jc_fail(c, "object is both replaced and changed in place"); return; }
         int r = jc_apply(c, op, fv->slot, v, fv->ty); if (!c->ok) return;
         if (r != fv->slot) jc_emit(c, JO_MOV, fv->slot, r, 0, 0, 0, 0, 0);
         return;
@@ -698,10 +718,12 @@ static int jc_call(JC *c, Node *n) {
     Node *cal = n->a; int nvflag = c->novalok; c->novalok = 0;
     if (cal->type != N_IDENT) { jc_fail(c, "call of a non-name"); return 0; }
     Str *name = cal->name;
-    if (jc_local(c, name) || name == c->pname) { jc_fail(c, "call of a local"); return 0; }
-    int cr = 0; Var *v = env_find_o(c->fenv, name, &cr, c->vm->own);
+    JScope *fl = jc_local(c, name); Env *cenv = c->fenv; int csrc = c->src;
+    if (fl && fl->ty == 13) { name = fl->an; cenv = fl->ae; csrc = fl->asrc; }   /* вызов параметра-функции: та, что передал вызывающий */
+    else if (fl || name == c->pname) { jc_fail(c, "call of a local"); return 0; }
+    int cr = 0; Var *v = env_find_o(cenv, name, &cr, c->vm->own);
     if (!v) { jc_fail(c, "call of an undefined name"); return 0; }
-    if (v->v.t == T_NAT) return jc_native(c, n, v->v.u.nat);
+    if (v->v.t == T_NAT) { if (fl) { jc_fail(c, "builtin passed as an argument"); return 0; } return jc_native(c, n, v->v.u.nat); }
     if (v->v.t != T_FN) { jc_fail(c, "call of a non-function"); return 0; }
     Fn *f = v->v.u.fn;
     if (f->target || !(f->onlysyn || (!f->multi && f->ncl == 1))) { jc_fail(c, "call of a bound/multi-clause function"); return 0; }
@@ -725,9 +747,15 @@ static int jc_call(JC *c, Node *n) {
         Node *an = n->list[i];
         if (an->type == N_IDENT) {   /* массив (или ASCII-строка) переменной передаётся по ссылке */
             JScope *l = jc_local(c, an->name);
-            if (l && l->ty == 10) { alv[i] = *l; hasal[i] = 1; as[i] = 0; continue; }
+            if (l && (l->ty == 10 || l->ty == 13 || l->ty == 14)) { alv[i] = *l; hasal[i] = 1; as[i] = 0; continue; }
             if (!l && an->name != c->pname) {
                 int cr2 = 0; Var *av = env_find_o(c->fenv, an->name, &cr2, c->vm->own);
+                if (av && av->v.t == T_OBJ) {   /* объект передаётся по имени: p.x в теле — поле объекта вызывающего */
+                    JScope *a4 = &alv[i]; memset(a4, 0, sizeof *a4); a4->ty = 14; a4->an = an->name; a4->ae = c->fenv; a4->asrc = c->src; hasal[i] = 1; as[i] = 0; continue;
+                }
+                if (av && av->v.t == T_FN) {   /* функция передаётся по имени: в теле вызов параметра подставляет именно её */
+                    JScope *a3 = &alv[i]; memset(a3, 0, sizeof *a3); a3->ty = 13; a3->an = an->name; a3->ae = c->fenv; a3->asrc = c->src; hasal[i] = 1; as[i] = 0; continue;
+                }
                 if (av && (av->v.t == T_ARR || av->v.t == T_STR)) {
                     int fi = jc_free2(c, an->name, NULL, 0); if (!c->ok) return 0;
                     if (fi < 0 || !c->k->fv[fi].isarr) { jc_fail(c, "argument is not an array"); return 0; }
@@ -737,7 +765,7 @@ static int jc_call(JC *c, Node *n) {
         }
         as[i] = jc_expr(c, an); if (!c->ok) return 0;
     }
-    int gid = jc_guard(c, name, cl, -1); if (!c->ok) return 0;
+    int src0 = c->src; c->src = csrc; int gid = jc_guard(c, name, cl, -1); c->src = src0; if (!c->ok) return 0;
     memcpy(c->alv, alv, sizeof alv); memcpy(c->hasal, hasal, sizeof hasal);
     c->callnv = nvflag;
     return jc_inline(c, f, cl, gid, as);
@@ -765,6 +793,76 @@ static int jc_inline(JC *c, Fn *f, Clause *cl, int gid, const int *as) {
     int res = c->retslot;
     c->nstk--; c->inl--; c->fenv = sfenv; c->pname = spn; c->scbase = ssb; c->src = ssrc; c->retslot = sret; c->retlbl = sretl; c->lend = sl; c->lstop = sst; c->nsc = snsc;
     return c->ok ? res : 0;
+}
+/* выполняется ли следующая команда ядра на каждом проходе: перед ней нет прыжка за это место и нет stop/next */
+static int jc_unconditional(const JC *c) {
+    const JKern *k = c->k;
+    for (int i = 0; i < k->n; i++) {
+        int op = k->code[i].op;
+        if (op == JO_STOP || op == JO_CONT) return 0;
+        if (op != JO_JMP && op != JO_JT && op != JO_JF) continue;
+        int seen = 0; for (int q = 0; q < k->n; q++) if (k->code[q].op == JO_LBL && k->code[q].d == (int)k->code[i].imm) { seen = 1; break; }
+        if (!seen) return 0;
+    }
+    return 1;
+}
+/* p := [x: .., y: ..] или p := f(p) с таким же набором числовых полей: объект «раскладывается» по полям.
+   При входе в ядро переменная получает свою копию объекта, дальше поля пишутся в неё — без выделения на каждом проходе */
+static void jc_objassign(JC *c, Str *name, Obj *o, Node *rhs) {
+    JKern *k = c->k;
+    if (o->type || o->dirty || o->w || o->n < 1 || o->n > 8) { jc_fail(c, "unsupported object"); return; }
+    for (int i = 0; i < o->n; i++) if (!vt_ty(o->v[i].t)) { jc_fail(c, "object field is not a number"); return; }
+    Env *sfenv = c->fenv; Str *spn = c->pname; int ssb = c->scbase, ssrc = c->src, sret = c->retslot, sretl = c->retlbl, snsc = c->nsc, sinl = c->inl, sstk = c->nstk;
+    Node *lit = rhs;
+    if (rhs->type == N_CALL) {   /* функция, тело которой заканчивается литералом объекта */
+        if (rhs->a->type != N_IDENT || jc_local(c, rhs->a->name) || rhs->a->name == c->pname) { jc_fail(c, "unsupported object value"); return; }
+        int cr = 0; Var *v = env_find_o(c->fenv, rhs->a->name, &cr, c->vm->own);
+        if (!v || v->v.t != T_FN) { jc_fail(c, "unsupported object value"); return; }
+        Fn *f = v->v.u.fn;
+        if (f->target || !(f->onlysyn || (!f->multi && f->ncl == 1))) { jc_fail(c, "call of a bound/multi-clause function"); return; }
+        Clause *cl = &f->cl[0];
+        if (!cl->simple) clause_classify(cl);
+        if (cl->simple != 1 || cl->async || rhs->n != cl->np || c->nstk >= JIT_MAXINL) { jc_fail(c, "call of an unsupported function"); return; }
+        lit = cl->isBlock ? (cl->nbody > 0 ? cl->body[cl->nbody - 1] : NULL) : cl->expr;
+        if (!lit || lit->type != N_OBJ) { jc_fail(c, "function does not end with an object"); return; }
+        JScope par[8];
+        for (int i = 0; i < rhs->n; i++) {
+            Node *an = rhs->list[i]; JScope *a = &par[i]; memset(a, 0, sizeof *a); a->mut = 0;
+            if (an->type == N_IDENT && !jc_local(c, an->name)) {
+                int cr2 = 0; Var *av = env_find_o(c->fenv, an->name, &cr2, c->vm->own);
+                if (av && av->v.t == T_OBJ) { a->ty = 14; a->an = an->name; a->ae = c->fenv; a->asrc = c->src; continue; }
+            }
+            int val = jc_expr(c, an); if (!c->ok) return;
+            a->ty = c->sty[val]; a->slot = jc_slot(c, a->ty); a->mut = 1; jc_emit(c, JO_MOV, a->slot, val, 0, 0, 0, 0, 0);
+        }
+        int gid = jc_guard(c, rhs->a->name, cl, -1); if (!c->ok) return;
+        c->fenv = f->env; c->pname = NULL; c->scbase = c->nsc; c->src = gid + 1; c->inlloop[c->inl & 7] = c->nloop; c->inl++; c->stk[c->nstk++] = cl;
+        for (int i = 0; i < cl->np; i++) {
+            if (c->nsc >= 64) { jc_fail(c, "too many locals"); break; }
+            par[i].name = cl->params[i]->name; c->sc[c->nsc++] = par[i];
+        }
+        c->retslot = -1; c->retlbl = jc_label(c);
+        if (cl->isBlock) for (int i = 0; c->ok && i < cl->nbody - 1; i++) jc_stmt(c, cl->body[i]);
+        if (c->ok && c->retslot >= 0) jc_fail(c, "return inside a function that builds an object");
+    } else if (rhs->type != N_OBJ) { jc_fail(c, "unsupported object value"); return; }
+    int tmp[8];
+    if (c->ok && lit->n != o->n) jc_fail(c, "object fields differ");
+    for (int i = 0; c->ok && i < o->n; i++) {
+        Node *p = lit->list[i];
+        if (p->flag || p->name != o->k[i]) { jc_fail(c, "object fields differ"); break; }
+        int v = jc_expr(c, p->a); if (!c->ok) break;
+        if (c->sty[v] != vt_ty(o->v[i].t)) { jc_fail(c, "field changes type"); break; }
+        tmp[i] = jc_slot(c, c->sty[v]); jc_emit(c, JO_MOV, tmp[i], v, 0, 0, 0, 0, 0);   /* все значения вычислены до первой записи */
+    }
+    c->fenv = sfenv; c->pname = spn; c->scbase = ssb; c->src = ssrc; c->retslot = sret; c->retlbl = sretl; c->nsc = snsc; c->inl = sinl; c->nstk = sstk;
+    if (c->ok && !jc_unconditional(c)) jc_fail(c, "object is replaced only sometimes");
+    for (int i = 0; c->ok && i < o->n; i++) {
+        int f = jc_free2(c, name, o->k[i], 1); if (f < 0) { if (c->ok) jc_fail(c, "undefined object"); return; }
+        JFV *fv = &k->fv[f];
+        if (fv->isarr || fv->direct) { jc_fail(c, "object is both replaced and changed in place"); return; }
+        fv->fresh = 1; fv->oi = i; fv->on = o->n;
+        jc_emit(c, JO_MOV, fv->slot, tmp[i], 0, 0, 0, 0, 0);
+    }
 }
 /* цикл по литеральному массиву целых или коротких массивов целых: тело подставляется по разу на элемент */
 static int jc_constint(Node *e) { return (e->type == N_INT && e->v.t == T_INT) || (e->type == N_UN && e->op == OP_NEG && e->a->type == N_INT && e->a->v.t == T_INT); }
@@ -1279,6 +1377,21 @@ static int jit_bind(VM *vm, JKern *k, Env *fenv, JCtx *x, Fn **stg) {
         }
     }
     if (!jit_logsetup(k, x)) return 0;
+    for (int i = 0; i < k->nfv; i++) if (k->fv[i].fresh) {   /* заменяемые объекты: та же форма, и объект не виден ядру под другим именем */
+        JFV *f = &k->fv[i]; Obj *o = seen[i]->v.u.o;
+        if (o->type || o->dirty || o->w || o->n != f->on || o->k[f->oi] != f->fld) return 0;
+        for (int j = 0; j < k->nfv; j++) if (j != i && k->fv[j].fld && seen[j] != seen[i] && seen[j]->v.u.o == o) return 0;
+    }
+    for (int i = 0; i < k->nfv; i++) if (k->fv[i].fresh) {   /* последним шагом: переменная получает свою копию объекта */
+        int first = 1; for (int j = 0; j < i; j++) if (k->fv[j].fresh && seen[j] == seen[i]) first = 0;
+        if (!first) continue;
+        Obj *o = seen[i]->v.u.o, *q = (Obj *)amalloc(vm, sizeof(Obj));
+        *q = *o; q->cap = o->n < 4 ? 4 : o->n; q->h = NULL; q->hcap = 0;
+        q->k = (Str **)amalloc(vm, sizeof(Str *) * (size_t)q->cap); memcpy(q->k, o->k, sizeof(Str *) * (size_t)o->n);
+        q->v = (Value *)amalloc(vm, sizeof(Value) * (size_t)q->cap); memcpy(q->v, o->v, sizeof(Value) * (size_t)o->n);
+        seen[i]->v.u.o = q;
+        for (int j = 0; j < k->nfv; j++) if (k->fv[j].fld && seen[j] == seen[i] && !k->fv[j].isarr) { int fj = obj_find(q, k->fv[j].fld); x->cell[j] = (int64_t *)&q->v[fj].u; }
+    }
     for (int i = 0; i < k->narr; i++) if (k->apush[i]) for (int j = 0; j < k->narr; j++) if (j != i && x->aobj[j] == x->aobj[i]) return 0;   /* в массив пишут через +=, а он же читается под другим именем / перебирается */
     return 1;
 }
@@ -1434,8 +1547,14 @@ static int jit_native_run(JKern *k, JCtx *x);
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res);
 static int jit_a64_check_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res, const char *dir);
 static int jit_a64_check(JKern *k, JCtx *x, const char *dir);
+/* по умолчанию JIT включён там, где есть машинный код (переносимый исполнитель на простых циклах не быстрее интерпретатора) */
+#if !defined(PRISM_NO_JIT_NATIVE) && (defined(__aarch64__) || (defined(__x86_64__) && (defined(__linux__) || defined(__APPLE__))))
+#define JIT_DEFAULT 2
+#else
+#define JIT_DEFAULT 0
+#endif
 static int jit_mode(VM *vm) {
-    if (vm->jit < 0) { const char *e = getenv("PRISM_JIT"); vm->jit = e ? atoi(e) : 0; }
+    if (vm->jit < 0) { const char *e = getenv("PRISM_JIT"); vm->jit = e && *e ? atoi(e) : JIT_DEFAULT; }
     return vm->jit;
 }
 /* 0 — не подошло/деоптимизация (продолжает интерпретатор с it->i), 1 — цикл выполнен целиком */
@@ -1603,3 +1722,7 @@ static int jit_pipe_term(VM *vm, JPipe *p, Value *out) {
     }
     return 1;
 }
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free

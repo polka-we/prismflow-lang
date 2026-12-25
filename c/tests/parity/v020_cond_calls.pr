@@ -1,0 +1,19 @@
+guess = "abc"
+is type guess == type "" -> putln "text"
+else -> putln "no"
+size s = #s
+x := 5
+y = is size guess > 2 -> "long" else -> "short"
+putln y
+test_guess g = g + "!"
+r = await test_guess guess
+putln r
+add a b = a + b
+putln await add 1, 2
+await add 1, 2
+putln type x == "int"
+z = type x
+putln z
+guess match
+    is "abc" when size guess > 2 -> putln "when ok"
+    else -> putln "?"

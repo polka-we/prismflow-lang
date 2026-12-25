@@ -281,7 +281,7 @@ static Value dec_persist(Value d) {
 
 /* Промежуточные вычисления над большими целыми засоряют арену; оставляем в ней только результат: копируем его, откатываем арену и кладём заново */
 static Value dec_compact(VM *vm, Value r, Block *b0, size_t u0) {
-    if (r.t != T_DEC || !b0 || vm->blocks != b0) return r;
+    if (r.t != T_DEC || !b0 || vm->blocks != b0 || vm->gcruns) return r;
     char *base = (char *)(b0 + 1) + u0;
     Dec *x = r.u.dec;
     int dec_above = (char *)x >= base, mant_above = x->m.t == T_BIG && (char *)x->m.u.big >= base;

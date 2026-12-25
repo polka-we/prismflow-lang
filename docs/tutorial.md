@@ -1386,7 +1386,7 @@ If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `t
 
 ## Shortcuts
 
-`req` is a short name for the `request` object (the same object). `request.word()` / `request.int()` are gone: use `request.line().trim()` and `request.line().int`.
+`req` is a short name for the `request` object (the same object). `req.int` reads a line as an integer and `req.word` reads it trimmed; `req.int(n)` / `req.word(n)` read `n` lines into an array.
 
 `crange(b)` is `range(1, b + 1)`: a closed range, `crange(a, b)` and `crange(a, b, step)` include the end. Since 0.20 there are no other short or long aliases: every operation has exactly one name (see "One name per operation"). Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enum`, `.fold`. `.keep`, `.take_while` and `.skip_while` return a string (`"a1b2".keep(is_digit)` is `"12"`).
 
@@ -1647,4 +1647,4 @@ Version 0.20 renames most of the library and changes a few pieces of syntax. The
 - One name per operation (see the table in "One name per operation" above), `where` / `select` as words are gone.
 - New: `pairs`, `dedupe`, `runs`, `tally`, `index_by`, `top`, `at_max` / `at_min`, `ok` / `errors` / `or`, `nums`, `parse`, paths (`at`, `set`, `upd`, `paths`), grid helpers (`cells`, `find_all`, `near`, `near8`, `walk`, `dist`).
 
-**Migrator.** `python3 tools/prismmigrate.py file.pr ...` rewrites 0.19 programs in place (a copy stays as `file.pr.bak`; `--stdout` prints the result, `-o out.pr` writes elsewhere). It converts names, `len`, `in`, `print`/`write`, `"""`, `where`/`select`. It guesses the receiver of `.remove`/`.rem` from literals and from the variable's declaration (array: `pop(i)`, string: `del(i)`, object: `remove(key)`), turns `.repeat(n)` into `* n`, `write(a, b)` into one `put` with interpolation, and `request.word()` / `request.int()` into `request.line()…`. Places it still cannot decide (a `.remove` on a value of unknown type) are left as they are and reported as `MANUAL:` on stderr. Always run your tests after migrating.
+**Migrator.** `python3 tools/prismmigrate.py file.pr ...` rewrites 0.19 programs in place (a copy stays as `file.pr.bak`; `--stdout` prints the result, `-o out.pr` writes elsewhere). It converts names, `len`, `in`, `print`/`write`, `"""`, `where`/`select`. It guesses the receiver of `.remove`/`.rem` from literals and from the variable's declaration (array: `pop(i)`, string: `del(i)`, object: `remove(key)`), turns `.repeat(n)` into `* n`, `write(a, b)` into one `put` with interpolation. Places it still cannot decide (a `.remove` on a value of unknown type) are left as they are and reported as `MANUAL:` on stderr. Always run your tests after migrating.

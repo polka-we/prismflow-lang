@@ -128,7 +128,7 @@ more than micro-tuning — see the sieve example in the tutorial.
 (x86-64 and AArch64) with a safe fallback to the interpreter:
 
 ```sh
-prism --jit 2 prog.pr        # 0 = off (default), 1 = fast loop IR (portable), 2 = native code
+prism --jit 2 prog.pr        # 0 = off, 1 = portable, 2 = native code (default on x86-64 and ARM64)
 PRISM_JIT=2 prism prog.pr    # same via environment; --no-jit forces it off
 ```
 
