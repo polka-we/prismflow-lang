@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.1 — 2026-12-26
+
+- Fixed a 0.21.0 slowdown when the garbage collector ran in a program with very large arrays: finding an array from a pointer into its middle no longer scans backwards through it, loops reuse their memory again after a collection, and picking a free block is constant time.
+
 ## 0.21.0 — 2026-12-25
 
 - `req.int` and `req.word` are back (`req.int`, `req.int(n)`).

@@ -111,7 +111,7 @@ struct VM {
     Env *freeenv;
     size_t maxrange;
     int gc, gc_stress, nogc; void *gc_base; unsigned long gc_thr;   /* сборщик мусора (f_gc.c) */
-    size_t gcnext; unsigned long gcruns, gcallocs; void *freebin[65], *freebig; size_t nfree;
+    size_t gcnext; unsigned long gcruns, gcallocs; void *freebin[65], *freebig; size_t nfree; uint64_t freemask;
     TypeDef *srv_td[2]; void *srv; int srv_on;   /* HTTP-сервер: состояние и разрешение от хоста (по умолчанию выключено) */
 };
 
@@ -132,9 +132,15 @@ typedef struct { uint32_t sz, fl; } Hdr;
 #define H_FREE 2u
 static void *free_take(VM *vm, size_t sz) {
     Hdr *h = NULL;
-    for (size_t i = sz / 8; i <= 64 && !h; i++) if (vm->freebin[i]) {
-        if (i > sz / 8 && i < sz / 8 + 2) continue;   /* остаток меньше заголовка с одним словом не отрезать */
-        h = (Hdr *)vm->freebin[i] - 1; vm->freebin[i] = *(void **)vm->freebin[i];
+    if (sz <= 512) {   /* маска непустых списков: неудачный поиск не должен стоить прохода по всем */
+        unsigned i = (unsigned)(sz / 8);
+        uint64_t m = vm->freemask & (~(uint64_t)0 << (i - 1));
+        if (i < 64) m &= ~((uint64_t)1 << i);   /* остаток меньше заголовка с одним словом не отрезать */
+        if (m) {
+            unsigned k = (unsigned)__builtin_ctzll(m) + 1;
+            h = (Hdr *)vm->freebin[k] - 1; vm->freebin[k] = *(void **)vm->freebin[k];
+            if (!vm->freebin[k]) vm->freemask &= ~((uint64_t)1 << (k - 1));
+        }
     }
     if (!h) for (void **pp = &vm->freebig; *pp; pp = (void **)*pp) {
         Hdr *c = (Hdr *)*pp - 1;
@@ -146,6 +152,7 @@ static void *free_take(VM *vm, size_t sz) {
         Hdr *r = (Hdr *)((char *)(h + 1) + sz); r->sz = (uint32_t)(h->sz - sz - sizeof(Hdr)); r->fl = H_FREE; h->sz = (uint32_t)sz;
         void **slot = r->sz <= 512 ? &vm->freebin[r->sz / 8] : &vm->freebig;
         *(void **)(r + 1) = *slot; *slot = r + 1; vm->nfree++;
+        if (r->sz && r->sz <= 512) vm->freemask |= (uint64_t)1 << (r->sz / 8 - 1);
     }
     h->fl = 0; return h + 1;
 }

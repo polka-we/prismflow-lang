@@ -3,7 +3,7 @@
    Разметка консервативная: любое слово, указывающее внутрь объекта, считается ссылкой (ошибиться можно только
    в сторону «оставить лишнее»). Сборщик работает, лишь когда видит все ссылки: нет задач, par, серверных потоков,
    нативных модулей и слежения; иначе память ведёт себя как раньше. */
-typedef struct GBlk { Block *b; char *lo, *hi; uint64_t *starts; } GBlk;
+typedef struct GBlk { Block *b; char *lo, *hi; uint64_t *starts; uint32_t *prev; } GBlk;   /* prev[w] — последнее начало объекта перед словом w карты: внутрь большого объекта не идти шагами */
 typedef struct GC { GBlk *bl; size_t nbl; uintptr_t min, max; Hdr **st; size_t sp, cap; int failed; } GC;
 
 static int gc_ok(VM *vm) {
@@ -23,9 +23,9 @@ static inline void gc_word(GC *g, uintptr_t w) {
     if (w > (uintptr_t)k->hi) return;
     size_t i = (w - (uintptr_t)k->lo) / 8;   /* ближайшее начало данных не правее w */
     size_t wi = i >> 6; uint64_t m = k->starts[wi] & (~(uint64_t)0 >> (63 - (i & 63)));
-    while (!m) { if (!wi) return; m = k->starts[--wi]; }
-    int bit = 63; while (!(m >> bit)) bit--;
-    char *data = k->lo + ((wi << 6) + (size_t)bit) * 8;
+    char *data;
+    if (m) data = k->lo + ((wi << 6) + (size_t)(63 - __builtin_clzll(m))) * 8;
+    else { if (!k->prev[wi]) return; data = k->lo + (size_t)k->prev[wi] * 8; }   /* начала объектов всегда после заголовка, так что 0 = «нет» */
     Hdr *h = (Hdr *)data - 1;
     if (w > (uintptr_t)data + h->sz || (h->fl & (H_MARK | H_FREE))) return;   /* адрес «за концом» тоже ссылка */
     h->fl |= H_MARK;
@@ -62,11 +62,15 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
         GBlk *k = &g.bl[i];
         k->starts = (uint64_t *)calloc((size_t)(k->hi - k->lo) / 512 + 2, sizeof(uint64_t));
         if (!k->starts) goto done;
+        size_t nw = (size_t)(k->hi - k->lo) / 512 + 2;
+        k->prev = (uint32_t *)malloc(nw * sizeof(uint32_t)); if (!k->prev) goto done;
         for (char *p = k->lo; p < k->hi; ) { Hdr *h = (Hdr *)p; size_t o = (size_t)(p + sizeof(Hdr) - k->lo) / 8; h->fl &= ~H_MARK; k->starts[o >> 6] |= (uint64_t)1 << (o & 63); p += sizeof(Hdr) + h->sz; }
+        uint32_t last = 0;
+        for (size_t w = 0; w < nw; w++) { k->prev[w] = last; uint64_t m = k->starts[w]; if (m) last = (uint32_t)((w << 6) + (size_t)(63 - __builtin_clzll(m))); }
     }
     vm->freeenv = NULL;                       /* запас окружений и буферы дозаписи не должны удерживать мусор */
     memset(vm->sbuf, 0, sizeof vm->sbuf);
-    memset(vm->freebin, 0, sizeof vm->freebin); vm->freebig = NULL; vm->nfree = 0;
+    memset(vm->freebin, 0, sizeof vm->freebin); vm->freebig = NULL; vm->nfree = 0; vm->freemask = 0;
     jmp_buf regs; volatile int dummy = 0; __builtin_unwind_init(); setjmp(regs);
     gc_roots(vm, &g);
     gc_scan(&g, &regs, (char *)&regs + sizeof regs);
@@ -74,8 +78,9 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
     while (g.sp) { Hdr *h = g.st[--g.sp]; gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
     if (g.failed) goto done;                  /* разметка неполная — ничего не освобождаем */
     vm->gcruns++;
-    vm->norewind = 1;                         /* дальше память возвращает только сборщик: откат арены несовместим со списками */
-    for (int i = 0; i < vm->nmk; i++) vm->mk[i].esc = 1;
+    /* отметки, поставленные до сборки, больше не откатываются (свободные куски и освобождённые блоки могли оказаться выше них);
+       2 — «из-за сборщика»: свёртка под такой отметкой поставит её заново. Отметки после сборки откатываются как обычно */
+    for (int i = 0; i < vm->nmk; i++) if (!vm->mk[i].esc) vm->mk[i].esc = 2;
     size_t live = 0;
     Block *head = vm->blocks;
     for (size_t i = 0; i < g.nbl; i++) {
@@ -97,6 +102,7 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
                     Hdr *f = (Hdr *)run; f->sz = (uint32_t)((size_t)(p - run) - sizeof(Hdr)); f->fl = H_FREE;
                     void **slot = f->sz <= 512 ? &vm->freebin[f->sz / 8] : &vm->freebig;
                     *(void **)(f + 1) = *slot; *slot = f + 1; vm->nfree++;
+                    if (f->sz && f->sz <= 512) vm->freemask |= (uint64_t)1 << (f->sz / 8 - 1);
                 }
                 run = NULL;
             }
@@ -106,6 +112,6 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
     }
     vm->gcnext = vm->total + (live > ((size_t)8 << 20) ? live : ((size_t)8 << 20));
 done:
-    for (size_t i = 0; i < g.nbl; i++) free(g.bl[i].starts);
+    for (size_t i = 0; i < g.nbl; i++) { free(g.bl[i].starts); free(g.bl[i].prev); }
     free(g.bl); free(g.st);
 }

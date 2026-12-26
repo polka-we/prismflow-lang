@@ -1227,6 +1227,7 @@ static void mk_pop_keep(VM *vm, Value *keep) {
 static void mk_cycle(VM *vm, Value *keep) {
     int d = vm->nmk - 1; Mark *m = &vm->mk[d];
     if (is_ptr_val(*keep) && keep->t != T_BIG) m->esc = 1;
+    if (m->esc == 2) { m->blk = vm->blocks; m->used = vm->blocks->used; m->esc = 0; return; }
     if (m->esc) return;
     void *t = NULL; size_t sz = 0;
     if (keep->t == T_BIG && in_region(vm, d, keep->u.big)) { sz = sizeof(Big) + sizeof(uint32_t) * (size_t)(keep->u.big->n + 1); t = malloc(sz); memcpy(t, keep->u.big, sz); }
@@ -1238,6 +1239,7 @@ static void mk_cycle3(VM *vm, Value *k1, Value *k2, Value *k3) {
     int d = vm->nmk - 1; Mark *m = &vm->mk[d];
     Value *ks[3] = { k1, k2, k3 }; void *t[3] = { NULL, NULL, NULL }; size_t sz[3] = { 0, 0, 0 };
     for (int i = 0; i < 3; i++) if (is_ptr_val(*ks[i]) && ks[i]->t != T_BIG) m->esc = 1;
+    if (m->esc == 2) { m->blk = vm->blocks; m->used = vm->blocks->used; m->esc = 0; return; }
     if (m->esc) return;
     for (int i = 0; i < 3; i++) if (ks[i]->t == T_BIG && in_region(vm, d, ks[i]->u.big)) { sz[i] = sizeof(Big) + sizeof(uint32_t) * (size_t)(ks[i]->u.big->n + 1); t[i] = malloc(sz[i]); memcpy(t[i], ks[i]->u.big, sz[i]); }
     mk_pop(vm); mk_push(vm);
