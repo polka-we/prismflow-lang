@@ -1788,7 +1788,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
             }
             if (mo) return V_obj(mo);
             if (n->n == 0 && vm->wid == 0 && !a->kind) {   /* пустой [] — компактный (целые): первое же не-целое развернёт его; зато циклы с += доступны JIT */
-                a->cap = a->cap > 0 ? a->cap : 4; a->raw = amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap); a->kind = AK_INT;
+                a->cap = a->cap > 0 ? a->cap : 4; a->raw = noscan(amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap)); a->kind = AK_INT;
             }
             return V_arr(a);
         }

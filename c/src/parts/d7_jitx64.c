@@ -43,6 +43,7 @@ static void x_alu_ri(XB *b, int ext, int r, int64_t v) { x_enc(b, 0, 1, 0, 0x81,
 static int fits32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
 /* SSE: F2 0F op xmm, xmm/m64 */
 #define X_SD_RR(b, opc, d, s) x_enc(b, 0xF2, 0, 1, opc, d, s, 0, 0, 0, 0)
+#define X_MOVAPD(b, d, s) x_enc(b, 0x66, 0, 1, 0x28, d, s, 0, 0, 0, 0)   /* регистр в регистр целиком: movsd цеплял бы зависимость от старой старшей половины */
 #define X_SD_LD(b, d, base, o) x_enc(b, 0xF2, 0, 1, 0x10, d, base, 1, o, 0, 0)
 #define X_SD_ST(b, base, o, s) x_enc(b, 0xF2, 0, 1, 0x11, s, base, 1, o, 0, 0)
 #define X_SD_OPM(b, opc, d, base, o) x_enc(b, 0xF2, 0, 1, opc, d, base, 1, o, 0, 0)
@@ -85,8 +86,8 @@ static int g_off(XG *g, int s) { return -g->loc[s] - 1; }
 static int g_gp(XG *g, int s, int tmp) { if (g_inreg(g, s)) return g->loc[s]; X_LOAD64(&g->b, tmp, RSP, g_off(g, s)); return tmp; }
 static void g_gp_to(XG *g, int s, int r) { if (g_inreg(g, s)) { if (g->loc[s] != r) X_MOVRR(&g->b, r, g->loc[s]); } else X_LOAD64(&g->b, r, RSP, g_off(g, s)); }
 static void g_gp_set(XG *g, int s, int r) { if (g_inreg(g, s)) { if (g->loc[s] != r) X_MOVRR(&g->b, g->loc[s], r); } else X_STORE64(&g->b, RSP, g_off(g, s), r); }
-static void g_x_to(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_SD_RR(&g->b, 0x10, x, g->loc[s]); } else X_SD_LD(&g->b, x, RSP, g_off(g, s)); }
-static void g_x_set(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_SD_RR(&g->b, 0x10, g->loc[s], x); } else X_SD_ST(&g->b, RSP, g_off(g, s), x); }
+static void g_x_to(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_MOVAPD(&g->b, x, g->loc[s]); } else X_SD_LD(&g->b, x, RSP, g_off(g, s)); }
+static void g_x_set(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_MOVAPD(&g->b, g->loc[s], x); } else X_SD_ST(&g->b, RSP, g_off(g, s), x); }
 static void g_jump(XG *g, int cc, int lbl) {   /* cc < 0 — безусловный */
     int at; if (cc < 0) x_jmp(&g->b, &at); else x_jcc(&g->b, cc, &at);
     if (g->nfx < (int)(sizeof g->fx / sizeof g->fx[0])) { g->fx[g->nfx].at = at; g->fx[g->nfx].lbl = lbl; g->nfx++; } else g->b.err = 1;
@@ -157,7 +158,13 @@ static int jit_native_compile(JKern *k) {
     }
     g->logoff = nspill * 8; g->frame = g->logoff; g->frame = (g->frame + 15) & ~15;
     if (k->hascall && !k->fn) g->frame += 8;   /* 6 push + адрес возврата: чтобы перед call rsp был кратен 16 */
-    if (k->fn) {   /* целая функция: кадр на каждый вызов, все слоты на стеке (значения float — как сырые 64 бита) */
+    /* функция без самовызовов (хвостовые уже стали прыжками) и без libm живёт в регистрах, как цикл;
+       с самовызовами — все слоты на стеке: вызов портил бы регистры */
+    int leaf = k->fn && !k->hascall;
+    for (int i = 0; leaf && i < k->n; i++) if (k->code[i].op == JO_CALLS) leaf = 0;
+    int argtmp = 0;
+    if (leaf) { argtmp = nspill * 8; g->frame = (((nspill + k->np + 1) * 8 + 15) & ~15) + 8; }
+    else if (k->fn) {   /* целая функция: кадр на каждый вызов, все слоты на стеке (значения float — как сырые 64 бита) */
         for (int sl = 0; sl < k->nslots; sl++) g->loc[sl] = -(sl * 8) - 1;
         g->frame = ((k->nslots * 8 + 15) & ~15) + 8;
         if (g->frame > 100000) { free(g->b.p); free(g); return 0; }
@@ -167,18 +174,28 @@ static int jit_native_compile(JKern *k) {
     if (k->fn) {
         static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
         xb_b(b, 0x55);                                 /* push rbp */
+        if (leaf) { xb_b(b, 0x53); xb_b(b, 0x41); xb_b(b, 0x54); xb_b(b, 0x41); xb_b(b, 0x55); xb_b(b, 0x41); xb_b(b, 0x56); }   /* rbx, r12, r13, r14 */
+#define X_LEAF_POP() do { if (leaf) { xb_b(b, 0x41); xb_b(b, 0x5E); xb_b(b, 0x41); xb_b(b, 0x5D); xb_b(b, 0x41); xb_b(b, 0x5C); xb_b(b, 0x5B); } } while (0)
         X_MOVRR(b, RBP, RDI);                          /* rbp = ctx */
         X_STORE64(b, RBP, OFF_SAVSP, RSP);
         int fx_call; xb_b(b, 0xE8); fx_call = (int)b->n; xb_32(b, 0);   /* call body */
-        xb_b(b, 0x5D); xb_b(b, 0xC3);                  /* pop rbp; ret */
+        X_LEAF_POP(); xb_b(b, 0x5D); xb_b(b, 0xC3);    /* pop rbp; ret */
         g->deoptpos = (int)b->n;                       /* отказ из любой глубины: вернуть стек и выйти */
         X_LOAD64(b, RSP, RBP, OFF_SAVSP);
         x_movi(b, RAX, 1); X_STORE64(b, RBP, OFF_ERR, RAX); x_movi(b, RAX, 0);
-        xb_b(b, 0x5D); xb_b(b, 0xC3);
+        X_LEAF_POP(); xb_b(b, 0x5D); xb_b(b, 0xC3);
         g->bodypos = (int)b->n; { uint32_t d = (uint32_t)(g->bodypos - (fx_call + 4)); memcpy(b->p + fx_call, &d, 4); }
         x_alu_ri(b, 5, RSP, g->frame);
         x_enc(b, 0, 1, 0, 0x3B, RSP, RBP, 1, OFF_STKLIM, 0, 0); g_jump(g, CC_B, L_DEOPT);   /* rsp < stklim → отказ */
-        for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, g_off(g, i), argr[i]);
+        if (!leaf) for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, g_off(g, i), argr[i]);
+        else {   /* регистры аргументов пересекаются с занятыми под слоты — сначала всё на стек */
+            for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, argtmp + 8 * i, argr[i]);
+            for (int i = 0; i < k->np; i++) {
+                if (!cnt[i]) continue;
+                if (g_isf(g, i) && g_inreg(g, i)) X_SD_LD(b, g->loc[i], RSP, argtmp + 8 * i);
+                else { X_LOAD64(b, RAX, RSP, argtmp + 8 * i); g_gp_set(g, i, RAX); }
+            }
+        }
     } else {
     xb_b(b, 0x53);                       /* push rbx */
     xb_b(b, 0x55);                       /* push rbp */
@@ -237,6 +254,7 @@ static int jit_native_compile(JKern *k) {
                 g_jump(g, CC_O, L_DEOPT);
                 g_gp_set(g, j->d, RAX); break; }
             case JO_MODI: {
+                if (j->ib && j->imm > 0 && !(j->imm & (j->imm - 1)) && fits32(j->imm - 1)) { g_gp_to(g, j->a, RAX); x_alu_ri(b, 4, RAX, j->imm - 1); g_gp_set(g, j->d, RAX); break; }
                 if (j->ib) x_movi(b, RCX, j->imm); else { g_gp_to(g, j->b, RCX); X_ALU_RR(b, 0x85, RCX, RCX); g_jump(g, CC_LE, L_DEOPT); }
                 g_gp_to(g, j->a, RAX);
                 xb_b(b, 0x48); xb_b(b, 0x99);                         /* cqo */
@@ -260,6 +278,8 @@ static int jit_native_compile(JKern *k) {
             case JO_NOP: break;
             case JO_SQRT: g_x_to(g, j->a, 0); X_SD_RR(b, 0x51, 0, 0); g_x_set(g, j->d, 0); break;
             case JO_DIVI: {
+                int sh = jit_pow2_slot(k, j->b);
+                if (sh >= 0) { g_gp_to(g, j->a, RAX); if (sh) { x_enc(b, 0, 1, 0, 0xC1, 7, RAX, 0, 0, 0, 0); xb_b(b, (uint8_t)sh); } g_gp_set(g, j->d, RAX); break; }
                 g_gp_to(g, j->b, RCX); X_ALU_RR(b, 0x85, RCX, RCX); g_jump(g, CC_LE, L_DEOPT);
                 g_gp_to(g, j->a, RAX);
                 xb_b(b, 0x48); xb_b(b, 0x99);                         /* cqo */
@@ -386,7 +406,10 @@ static int jit_native_compile(JKern *k) {
                 for (int q = 0; q < (int)j->imm && q < 5; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
                 xb_b(b, 0xE8); xb_32(b, (uint32_t)(g->bodypos - ((int)b->n + 4)));
                 X_STORE64(b, RSP, g_off(g, j->d), RAX); break; }
-            case JO_RET: X_LOAD64(b, RAX, RSP, g_off(g, j->a)); g_jump(g, -1, L_DONE); break;
+            case JO_RET:
+                if (g_isf(g, j->a) && g_inreg(g, j->a)) { X_SD_ST(b, RSP, 0, g->loc[j->a]); X_LOAD64(b, RAX, RSP, 0); }
+                else g_gp_to(g, j->a, RAX);
+                g_jump(g, -1, L_DONE); break;
             case JO_CONT: g_jump(g, -1, L_CONT); break;
             case JO_STOP: g_jump(g, -1, L_STOP); break;
         }

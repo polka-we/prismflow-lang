@@ -131,6 +131,8 @@ static void gc_collect(VM *vm);
 typedef struct { uint32_t sz, fl; } Hdr;
 #define H_MARK 1u
 #define H_FREE 2u
+#define H_NOSCAN 4u   /* в объекте нет ссылок (буфер чисел / bool компактного массива): сборщик его не просматривает */
+static inline void *noscan(void *p) { ((Hdr *)p - 1)->fl |= H_NOSCAN; return p; }
 static void *free_take(VM *vm, size_t sz) {
     Hdr *h = NULL;
     if (sz <= 512) {   /* маска непустых списков: неудачный поиск не должен стоить прохода по всем */
@@ -415,7 +417,7 @@ static int arr_try_compact(VM *vm, Arr *a) {
     int k = ak_of(a->g[0]); if (!k) return 0;
     for (int i = 1; i < a->n; i++) if (ak_of(a->g[i]) != k) return 0;
     if (vm->nmk) esc_container(vm, a);
-    void *raw = amalloc_nz(vm, ak_size(k) * (size_t)a->cap);
+    void *raw = noscan(amalloc_nz(vm, ak_size(k) * (size_t)a->cap));
     Value *g = a->g; a->kind = k; a->raw = raw;
     for (int i = 0; i < a->n; i++) ak_store(a, i, g[i]);
     return 1;
@@ -440,7 +442,7 @@ static Arr *arr_new_k(VM *vm, int n, int kind) {   /* компактный ма�
     if (vm->wid != 0) kind = AK_GEN;
     Arr *a = (Arr *)amalloc(vm, sizeof(Arr));
     a->cap = n < 4 ? 4 : n; a->n = 0; a->kind = kind;
-    if (kind) a->raw = amalloc(vm, ak_size(kind) * (size_t)a->cap); else a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
+    if (kind) a->raw = noscan(amalloc(vm, ak_size(kind) * (size_t)a->cap)); else a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
     return a;
 }
 static inline void arr_set(VM *vm, Arr *a, int64_t i, Value x) {   /* a[i] = x для 0 <= i < n */
@@ -459,14 +461,14 @@ static void arr_push(VM *vm, Arr *a, Value x) {
     if (!a->kind && a->n == 0 && vm->wid == 0 && ak_of(x) != AK_GEN) {   /* пустой массив становится компактным по первому элементу: числа/булевы занимают 8 байт и доступны JIT */
         int ck = ak_of(x), cc = a->cap > 0 ? a->cap : 4;
         if (vm->nmk) esc_container(vm, a);
-        a->raw = amalloc_nz(vm, ak_size(ck) * (size_t)cc); a->kind = ck; a->cap = cc;
+        a->raw = noscan(amalloc_nz(vm, ak_size(ck) * (size_t)cc)); a->kind = ck; a->cap = cc;
     }
     if (a->kind) {
         if (ak_of(x) == a->kind && vm->wid == 0) {
             if (vm->nmk && a->n == a->cap) esc_container(vm, a);
             if (a->n == a->cap) {
                 int nc = a->cap * 2;
-                void *nr = amalloc_nz(vm, ak_size(a->kind) * (size_t)nc);
+                void *nr = noscan(amalloc_nz(vm, ak_size(a->kind) * (size_t)nc));
                 memcpy(nr, a->raw, ak_size(a->kind) * (size_t)a->n);
                 a->raw = nr; a->cap = nc;
             }
@@ -5766,7 +5768,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
             }
             if (mo) return V_obj(mo);
             if (n->n == 0 && vm->wid == 0 && !a->kind) {   /* пустой [] — компактный (целые): первое же не-целое развернёт его; зато циклы с += доступны JIT */
-                a->cap = a->cap > 0 ? a->cap : 4; a->raw = amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap); a->kind = AK_INT;
+                a->cap = a->cap > 0 ? a->cap : 4; a->raw = noscan(amalloc_nz(vm, sizeof(int64_t) * (size_t)a->cap)); a->kind = AK_INT;
             }
             return V_arr(a);
         }
@@ -7119,6 +7121,20 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     return k;
 }
 
+/* деление на постоянную степень двойки: если в слот только пишут одну и ту же такую константу — возвращает показатель, иначе -1.
+   Тогда машинный код обходится сдвигом (для положительного делителя сдвиг со знаком — это и есть округление вниз). */
+static int jit_pow2_slot(const JKern *k, int sl) {
+    if (sl <= 0 || sl < k->np) return -1;
+    int64_t v = 0;
+    for (int i = 0; i < k->n; i++) {
+        const JI *j = &k->code[i]; if (j->d != sl) continue;
+        if (j->op != JO_CI || j->imm <= 0 || (j->imm & (j->imm - 1)) || (v && v != j->imm)) return -1;
+        v = j->imm;
+    }
+    if (!v) return -1;
+    int e = 0; while (((int64_t)1 << e) != v) e++;
+    return e;
+}
 /* Хвостовой самовызов: после CALLS результат только копируется (MOV) и уходит по JMP/метке в RET — тогда вызов заменяется
    присваиванием параметров и прыжком на начало: ни кадра, ни проверки стека, глубина рекурсии не растёт.
    Аргументы уже лежат в свежих слотах base..base+np-1, поэтому копирование в параметры (слоты 0..np-1) безопасно. */
@@ -7311,7 +7327,7 @@ static int jit_grow(VM *vm, JKern *k, JCtx *x) {
             Arr *a = (Arr *)x->aobj[i];
             if (vm->nmk) esc_container(vm, a);
             int nc = a->cap < 8 ? 16 : a->cap * 2;
-            void *nr = amalloc_nz(vm, ak_size(a->kind) * (size_t)nc);
+            void *nr = noscan(amalloc_nz(vm, ak_size(a->kind) * (size_t)nc));
             memcpy(nr, a->raw, ak_size(a->kind) * (size_t)a->n);
             a->raw = nr; a->cap = nc; x->araw[i] = nr; x->acap[i] = nc; any = 1;
         }
@@ -7675,6 +7691,7 @@ static void x_alu_ri(XB *b, int ext, int r, int64_t v) { x_enc(b, 0, 1, 0, 0x81,
 static int fits32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
 /* SSE: F2 0F op xmm, xmm/m64 */
 #define X_SD_RR(b, opc, d, s) x_enc(b, 0xF2, 0, 1, opc, d, s, 0, 0, 0, 0)
+#define X_MOVAPD(b, d, s) x_enc(b, 0x66, 0, 1, 0x28, d, s, 0, 0, 0, 0)   /* регистр в регистр целиком: movsd цеплял бы зависимость от старой старшей половины */
 #define X_SD_LD(b, d, base, o) x_enc(b, 0xF2, 0, 1, 0x10, d, base, 1, o, 0, 0)
 #define X_SD_ST(b, base, o, s) x_enc(b, 0xF2, 0, 1, 0x11, s, base, 1, o, 0, 0)
 #define X_SD_OPM(b, opc, d, base, o) x_enc(b, 0xF2, 0, 1, opc, d, base, 1, o, 0, 0)
@@ -7717,8 +7734,8 @@ static int g_off(XG *g, int s) { return -g->loc[s] - 1; }
 static int g_gp(XG *g, int s, int tmp) { if (g_inreg(g, s)) return g->loc[s]; X_LOAD64(&g->b, tmp, RSP, g_off(g, s)); return tmp; }
 static void g_gp_to(XG *g, int s, int r) { if (g_inreg(g, s)) { if (g->loc[s] != r) X_MOVRR(&g->b, r, g->loc[s]); } else X_LOAD64(&g->b, r, RSP, g_off(g, s)); }
 static void g_gp_set(XG *g, int s, int r) { if (g_inreg(g, s)) { if (g->loc[s] != r) X_MOVRR(&g->b, g->loc[s], r); } else X_STORE64(&g->b, RSP, g_off(g, s), r); }
-static void g_x_to(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_SD_RR(&g->b, 0x10, x, g->loc[s]); } else X_SD_LD(&g->b, x, RSP, g_off(g, s)); }
-static void g_x_set(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_SD_RR(&g->b, 0x10, g->loc[s], x); } else X_SD_ST(&g->b, RSP, g_off(g, s), x); }
+static void g_x_to(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_MOVAPD(&g->b, x, g->loc[s]); } else X_SD_LD(&g->b, x, RSP, g_off(g, s)); }
+static void g_x_set(XG *g, int s, int x) { if (g_inreg(g, s)) { if (g->loc[s] != x) X_MOVAPD(&g->b, g->loc[s], x); } else X_SD_ST(&g->b, RSP, g_off(g, s), x); }
 static void g_jump(XG *g, int cc, int lbl) {   /* cc < 0 — безусловный */
     int at; if (cc < 0) x_jmp(&g->b, &at); else x_jcc(&g->b, cc, &at);
     if (g->nfx < (int)(sizeof g->fx / sizeof g->fx[0])) { g->fx[g->nfx].at = at; g->fx[g->nfx].lbl = lbl; g->nfx++; } else g->b.err = 1;
@@ -7789,7 +7806,13 @@ static int jit_native_compile(JKern *k) {
     }
     g->logoff = nspill * 8; g->frame = g->logoff; g->frame = (g->frame + 15) & ~15;
     if (k->hascall && !k->fn) g->frame += 8;   /* 6 push + адрес возврата: чтобы перед call rsp был кратен 16 */
-    if (k->fn) {   /* целая функция: кадр на каждый вызов, все слоты на стеке (значения float — как сырые 64 бита) */
+    /* функция без самовызовов (хвостовые уже стали прыжками) и без libm живёт в регистрах, как цикл;
+       с самовызовами — все слоты на стеке: вызов портил бы регистры */
+    int leaf = k->fn && !k->hascall;
+    for (int i = 0; leaf && i < k->n; i++) if (k->code[i].op == JO_CALLS) leaf = 0;
+    int argtmp = 0;
+    if (leaf) { argtmp = nspill * 8; g->frame = (((nspill + k->np + 1) * 8 + 15) & ~15) + 8; }
+    else if (k->fn) {   /* целая функция: кадр на каждый вызов, все слоты на стеке (значения float — как сырые 64 бита) */
         for (int sl = 0; sl < k->nslots; sl++) g->loc[sl] = -(sl * 8) - 1;
         g->frame = ((k->nslots * 8 + 15) & ~15) + 8;
         if (g->frame > 100000) { free(g->b.p); free(g); return 0; }
@@ -7799,18 +7822,28 @@ static int jit_native_compile(JKern *k) {
     if (k->fn) {
         static const int argr[5] = { RSI, RDX, RCX, R8, R9 };
         xb_b(b, 0x55);                                 /* push rbp */
+        if (leaf) { xb_b(b, 0x53); xb_b(b, 0x41); xb_b(b, 0x54); xb_b(b, 0x41); xb_b(b, 0x55); xb_b(b, 0x41); xb_b(b, 0x56); }   /* rbx, r12, r13, r14 */
+#define X_LEAF_POP() do { if (leaf) { xb_b(b, 0x41); xb_b(b, 0x5E); xb_b(b, 0x41); xb_b(b, 0x5D); xb_b(b, 0x41); xb_b(b, 0x5C); xb_b(b, 0x5B); } } while (0)
         X_MOVRR(b, RBP, RDI);                          /* rbp = ctx */
         X_STORE64(b, RBP, OFF_SAVSP, RSP);
         int fx_call; xb_b(b, 0xE8); fx_call = (int)b->n; xb_32(b, 0);   /* call body */
-        xb_b(b, 0x5D); xb_b(b, 0xC3);                  /* pop rbp; ret */
+        X_LEAF_POP(); xb_b(b, 0x5D); xb_b(b, 0xC3);    /* pop rbp; ret */
         g->deoptpos = (int)b->n;                       /* отказ из любой глубины: вернуть стек и выйти */
         X_LOAD64(b, RSP, RBP, OFF_SAVSP);
         x_movi(b, RAX, 1); X_STORE64(b, RBP, OFF_ERR, RAX); x_movi(b, RAX, 0);
-        xb_b(b, 0x5D); xb_b(b, 0xC3);
+        X_LEAF_POP(); xb_b(b, 0x5D); xb_b(b, 0xC3);
         g->bodypos = (int)b->n; { uint32_t d = (uint32_t)(g->bodypos - (fx_call + 4)); memcpy(b->p + fx_call, &d, 4); }
         x_alu_ri(b, 5, RSP, g->frame);
         x_enc(b, 0, 1, 0, 0x3B, RSP, RBP, 1, OFF_STKLIM, 0, 0); g_jump(g, CC_B, L_DEOPT);   /* rsp < stklim → отказ */
-        for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, g_off(g, i), argr[i]);
+        if (!leaf) for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, g_off(g, i), argr[i]);
+        else {   /* регистры аргументов пересекаются с занятыми под слоты — сначала всё на стек */
+            for (int i = 0; i < k->np; i++) X_STORE64(b, RSP, argtmp + 8 * i, argr[i]);
+            for (int i = 0; i < k->np; i++) {
+                if (!cnt[i]) continue;
+                if (g_isf(g, i) && g_inreg(g, i)) X_SD_LD(b, g->loc[i], RSP, argtmp + 8 * i);
+                else { X_LOAD64(b, RAX, RSP, argtmp + 8 * i); g_gp_set(g, i, RAX); }
+            }
+        }
     } else {
     xb_b(b, 0x53);                       /* push rbx */
     xb_b(b, 0x55);                       /* push rbp */
@@ -7869,6 +7902,7 @@ static int jit_native_compile(JKern *k) {
                 g_jump(g, CC_O, L_DEOPT);
                 g_gp_set(g, j->d, RAX); break; }
             case JO_MODI: {
+                if (j->ib && j->imm > 0 && !(j->imm & (j->imm - 1)) && fits32(j->imm - 1)) { g_gp_to(g, j->a, RAX); x_alu_ri(b, 4, RAX, j->imm - 1); g_gp_set(g, j->d, RAX); break; }
                 if (j->ib) x_movi(b, RCX, j->imm); else { g_gp_to(g, j->b, RCX); X_ALU_RR(b, 0x85, RCX, RCX); g_jump(g, CC_LE, L_DEOPT); }
                 g_gp_to(g, j->a, RAX);
                 xb_b(b, 0x48); xb_b(b, 0x99);                         /* cqo */
@@ -7892,6 +7926,8 @@ static int jit_native_compile(JKern *k) {
             case JO_NOP: break;
             case JO_SQRT: g_x_to(g, j->a, 0); X_SD_RR(b, 0x51, 0, 0); g_x_set(g, j->d, 0); break;
             case JO_DIVI: {
+                int sh = jit_pow2_slot(k, j->b);
+                if (sh >= 0) { g_gp_to(g, j->a, RAX); if (sh) { x_enc(b, 0, 1, 0, 0xC1, 7, RAX, 0, 0, 0, 0); xb_b(b, (uint8_t)sh); } g_gp_set(g, j->d, RAX); break; }
                 g_gp_to(g, j->b, RCX); X_ALU_RR(b, 0x85, RCX, RCX); g_jump(g, CC_LE, L_DEOPT);
                 g_gp_to(g, j->a, RAX);
                 xb_b(b, 0x48); xb_b(b, 0x99);                         /* cqo */
@@ -8018,7 +8054,10 @@ static int jit_native_compile(JKern *k) {
                 for (int q = 0; q < (int)j->imm && q < 5; q++) X_LOAD64(b, argr[q], RSP, g_off(g, j->a + q));
                 xb_b(b, 0xE8); xb_32(b, (uint32_t)(g->bodypos - ((int)b->n + 4)));
                 X_STORE64(b, RSP, g_off(g, j->d), RAX); break; }
-            case JO_RET: X_LOAD64(b, RAX, RSP, g_off(g, j->a)); g_jump(g, -1, L_DONE); break;
+            case JO_RET:
+                if (g_isf(g, j->a) && g_inreg(g, j->a)) { X_SD_ST(b, RSP, 0, g->loc[j->a]); X_LOAD64(b, RAX, RSP, 0); }
+                else g_gp_to(g, j->a, RAX);
+                g_jump(g, -1, L_DONE); break;
             case JO_CONT: g_jump(g, -1, L_CONT); break;
             case JO_STOP: g_jump(g, -1, L_STOP); break;
         }
@@ -8261,7 +8300,10 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
         else { if (ng < gpn) g->loc[s] = gpr[ng++]; else g->loc[s] = -(nspill++ * 8) - 1; }
     }
     g->spillbase = 96; g->logoff = 96 + nspill * 8; g->frame = g->logoff; g->frame = (g->frame + 15) & ~15;
-    if (k->fn) {   /* целая функция: кадр на вызов, все слоты на стеке; [sp+0] — адрес возврата */
+    int leaf = k->fn && !k->hascall;   /* без самовызовов и libm — слоты в регистрах (см. d7_jitx64.c) */
+    for (int i = 0; leaf && i < k->n; i++) if (k->code[i].op == JO_CALLS) leaf = 0;
+    if (leaf) { g->spillbase = 16; g->frame = ((nspill + 1) * 8 + 16 + 15) & ~15; }
+    else if (k->fn) {   /* целая функция: кадр на вызов, все слоты на стеке; [sp+0] — адрес возврата */
         for (int sl = 0; sl < k->nslots; sl++) g->loc[sl] = -(sl * 8) - 1;
         g->spillbase = 16; g->frame = (k->nslots * 8 + 16 + 15) & ~15;
     }
@@ -8283,7 +8325,12 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
         g->bodypos = b->n; b->w[fxbl] = 0x94000000u | (uint32_t)((g->bodypos - fxbl) & 0x3FFFFFF);
         a_adj(b, 1, 31, 31, g->frame); A_STRX(30, 31, 0);
         A_ADDI(0, 31, 0); A_LDRX(9, A_CTX, AO_STKLIM); A_CMP(0, 9); AG_BC(AC_LO, AL_DEOPT);
-        for (int i = 0; i < k->np; i++) A_STRX(1 + i, 31, ag_off(g, i));
+        for (int i = 0; i < k->np; i++) {
+            if (!leaf) A_STRX(1 + i, 31, ag_off(g, i));
+            else if (!cnt[i]) continue;
+            else if (ag_isf(g, i) && ag_inreg(g, i)) A_FMOV_DX(g->loc[i], 1 + i);
+            else ag_gp_set(g, i, 1 + i);
+        }
     } else {
     a_adj(b, 1, 31, 31, g->frame);
     A_STP(19, 20, 31, 0); A_STP(21, 22, 31, 16); A_STP(23, 24, 31, 32); A_STP(25, 26, 31, 48); A_STP(27, 28, 31, 64); A_STP(29, 30, 31, 80);
@@ -8326,6 +8373,9 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 A_MUL(2, ra, rb); A_SMULH(3, ra, rb); A_CMP_ASR63(3, 2); AG_BC(AC_NE, AL_DEOPT);
                 ag_gp_set(g, j->d, 2); break; }
             case JO_MODI: {
+                if (j->ib && j->imm > 0 && !(j->imm & (j->imm - 1))) {   /* x & (m-1) */
+                    int ra = ag_gp(g, j->a, 0); a_movi(b, 1, j->imm - 1); a_(b, 0x8A000000u | (1u << 16) | ((uint32_t)ra << 5) | 2u);
+                    ag_gp_set(g, j->d, 2); break; }
                 int rb; if (j->ib) { a_movi(b, 1, j->imm); rb = 1; } else { rb = ag_gp(g, j->b, 1); A_CMPI(rb, 0); AG_BC(AC_LE, AL_DEOPT); }
                 int ra = ag_gp(g, j->a, 0);
                 A_SDIV(2, ra, rb); A_MSUB(2, 2, rb, ra);               /* x2 = a - (a/b)*b */
@@ -8360,6 +8410,8 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
             case JO_NOP: break;
             case JO_SQRT: { int ra = ag_fp(g, j->a, 0); A_FSQRT(2, ra); ag_fp_set(g, j->d, 2); break; }
             case JO_DIVI: {
+                int sh = jit_pow2_slot(k, j->b);
+                if (sh >= 0) { int ra = ag_gp(g, j->a, 0); a_(b, 0x9340FC00u | ((uint32_t)sh << 16) | ((uint32_t)ra << 5) | 2u); ag_gp_set(g, j->d, 2); break; }   /* asr */
                 int rb = ag_gp(g, j->b, 1); A_CMPI(rb, 0); AG_BC(AC_LE, AL_DEOPT);
                 int ra = ag_gp(g, j->a, 0);
                 A_SDIV(2, ra, rb); A_MSUB(16, 2, rb, ra);              /* x16 = a - q*b */
@@ -8434,7 +8486,11 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 for (int q = 0; q < (int)j->imm && q < 5; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
                 a_(b, 0x94000000u | (uint32_t)((g->bodypos - b->n) & 0x3FFFFFF));
                 A_STRX(0, 31, ag_off(g, j->d)); break;
-            case JO_RET: A_LDRX(0, 31, ag_off(g, j->a)); AG_B(AL_DONE); break;
+            case JO_RET:
+                if (!ag_inreg(g, j->a)) A_LDRX(0, 31, ag_off(g, j->a));
+                else if (ag_isf(g, j->a)) { A_STRD(g->loc[j->a], 31, g->spillbase); A_LDRX(0, 31, g->spillbase); }
+                else A_MOV(0, g->loc[j->a]);
+                AG_B(AL_DONE); break;
             case JO_CONT: AG_B(AL_CONT); break;
             case JO_STOP: AG_B(AL_STOP); break;
         }
@@ -11268,9 +11324,51 @@ static Value nat_sum(VM *vm, Value *a, int n) {
     while (iter_next(vm, it, &x)) s = add_values(vm, s, x, 0);
     return s;
 }
+/* поразрядная сортировка (LSD, по байту) для ключей из одних int или одних float: устойчива, результат тот же, что у слияния.
+   -0.0 и NaN сюда не берём: для них порядок бит не совпадает со сравнением чисел. */
+#define RADIX_MIN 128
+static inline int radix_enc(Value x, int t, uint64_t *out) {
+    if ((int)x.t != t) return 0;
+    if (t == T_INT) { *out = (uint64_t)x.u.i ^ (1ULL << 63); return 1; }
+    uint64_t b; memcpy(&b, &x.u.f, 8);
+    if (x.u.f != x.u.f || b == (1ULL << 63)) return 0;
+    *out = (b >> 63) ? ~b : b | (1ULL << 63); return 1;
+}
+static inline Value radix_dec(uint64_t k, int t) {
+    if (t == T_INT) return V_int((int64_t)(k ^ (1ULL << 63)));
+    uint64_t b = (k >> 63) ? k ^ (1ULL << 63) : ~k; double f; memcpy(&f, &b, 8); return V_flt(f);
+}
+/* k[n] и (если ix не NULL) индексы; t* — рабочие буферы. После вызова *pk и *pix указывают на результат. */
+static void radix_run(uint64_t **pk, uint64_t *tk, uint32_t **pix, uint32_t *tix, int n) {
+    static const int NB = 8;
+    size_t c[8][256]; memset(c, 0, sizeof c);
+    uint64_t *k = *pk; uint32_t *ix = pix ? *pix : NULL;
+    for (int i = 0; i < n; i++) { uint64_t x = k[i]; for (int b = 0; b < NB; b++) c[b][(x >> (8 * b)) & 255]++; }
+    for (int b = 0; b < NB; b++) {
+        if (c[b][(k[0] >> (8 * b)) & 255] == (size_t)n) continue;   /* байт у всех одинаков */
+        size_t pos = 0; for (int j = 0; j < 256; j++) { size_t m = c[b][j]; c[b][j] = pos; pos += m; }
+        if (ix) { for (int i = 0; i < n; i++) { size_t d = c[b][(k[i] >> (8 * b)) & 255]++; tk[d] = k[i]; tix[d] = ix[i]; } uint32_t *w = ix; ix = tix; tix = w; }
+        else for (int i = 0; i < n; i++) tk[c[b][(k[i] >> (8 * b)) & 255]++] = k[i];
+        uint64_t *w = k; k = tk; tk = w;
+    }
+    *pk = k; if (pix) *pix = ix;
+}
+/* массив чисел без ключа: читаем на месте (компактный исходный массив не разворачивается). NULL — не подходит */
+static Arr *radix_plain(VM *vm, Arr *src) {
+    int n = src->n; if (n < RADIX_MIN) return NULL;
+    int t = arr_at(src, 0).t; if (t != T_INT && t != T_FLT) return NULL;
+    uint64_t *m = (uint64_t *)malloc(sizeof(uint64_t) * 2 * (size_t)n); if (!m) return NULL;
+    uint64_t *k = m;
+    for (int i = 0; i < n; i++) if (!radix_enc(arr_at(src, i), t, &k[i])) { free(m); return NULL; }
+    radix_run(&k, m + n, NULL, NULL, n);
+    Arr *r = arr_new(vm, n);   /* может не хватить памяти: тогда ошибка, а m освободится вместе с процессом */
+    for (int i = 0; i < n; i++) arr_push(vm, r, radix_dec(k[i], t));
+    free(m); return r;
+}
 static Value sort_arr(VM *vm, Arr *src, Value key, int haskey, int line) {
     /* ключ считается один раз на элемент (а не дважды на каждое сравнение); сортировка слиянием устойчива */
     int n = src->n;
+    if (!haskey) { Arr *r = radix_plain(vm, src); if (r) return V_arr(r); }
     Value *v = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)), *ks = v;
     memcpy(v, AV(vm, src), sizeof(Value) * (size_t)n);
     if (haskey) { ks = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)); for (int i = 0; i < n; i++) ks[i] = call1(vm, key, v[i], line); }
@@ -11281,6 +11379,21 @@ static Value sort_arr(VM *vm, Arr *src, Value key, int haskey, int line) {
     if (allstr && n > 1) {
         pref = (uint64_t *)amalloc(vm, sizeof(uint64_t) * (size_t)(n + 1));
         for (int i = 0; i < n; i++) { Str *st = ks[i].u.s; uint64_t x = 0; int l = st->len < 8 ? st->len : 8; for (int j = 0; j < l; j++) x |= (uint64_t)(unsigned char)st->s[j] << (56 - 8 * j); pref[i] = x; }
+    }
+    if (haskey && n >= RADIX_MIN && (ks[0].t == T_INT || ks[0].t == T_FLT)) {   /* sort(ключ) с числовыми ключами */
+        int t = ks[0].t, ok = 1;
+        uint64_t *km = (uint64_t *)malloc(sizeof(uint64_t) * 2 * (size_t)n); uint32_t *im = (uint32_t *)malloc(sizeof(uint32_t) * 2 * (size_t)n);
+        if (km && im) {
+            uint64_t *k = km; uint32_t *ix = im;
+            for (int i = 0; i < n && ok; i++) { ix[i] = (uint32_t)i; ok = radix_enc(ks[i], t, &k[i]); }
+            if (ok) {
+                radix_run(&k, km + n, &ix, im + n, n);
+                Arr *r = arr_new(vm, n);
+                for (int i = 0; i < n; i++) arr_push(vm, r, v[ix[i]]);
+                free(km); free(im); return V_arr(r);
+            }
+        }
+        free(km); free(im);
     }
     for (int w = 1; w < n; w *= 2) {
         for (int i = 0; i < n; i += 2 * w) {
@@ -14720,7 +14833,7 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
     gc_roots(vm, &g);
     gc_scan(&g, &regs, (char *)&regs + sizeof regs);
     { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(&g, lo, hi); }
-    while (g.sp) { Hdr *h = g.st[--g.sp]; gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
+    while (g.sp) { Hdr *h = g.st[--g.sp]; if (!(h->fl & H_NOSCAN)) gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
     if (g.failed) goto done;                  /* разметка неполная — ничего не освобождаем */
     vm->gcruns++;
     /* отметки, поставленные до сборки, больше не откатываются (свободные куски и освобождённые блоки могли оказаться выше них);

@@ -1216,6 +1216,20 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     return k;
 }
 
+/* деление на постоянную степень двойки: если в слот только пишут одну и ту же такую константу — возвращает показатель, иначе -1.
+   Тогда машинный код обходится сдвигом (для положительного делителя сдвиг со знаком — это и есть округление вниз). */
+static int jit_pow2_slot(const JKern *k, int sl) {
+    if (sl <= 0 || sl < k->np) return -1;
+    int64_t v = 0;
+    for (int i = 0; i < k->n; i++) {
+        const JI *j = &k->code[i]; if (j->d != sl) continue;
+        if (j->op != JO_CI || j->imm <= 0 || (j->imm & (j->imm - 1)) || (v && v != j->imm)) return -1;
+        v = j->imm;
+    }
+    if (!v) return -1;
+    int e = 0; while (((int64_t)1 << e) != v) e++;
+    return e;
+}
 /* Хвостовой самовызов: после CALLS результат только копируется (MOV) и уходит по JMP/метке в RET — тогда вызов заменяется
    присваиванием параметров и прыжком на начало: ни кадра, ни проверки стека, глубина рекурсии не растёт.
    Аргументы уже лежат в свежих слотах base..base+np-1, поэтому копирование в параметры (слоты 0..np-1) безопасно. */
@@ -1408,7 +1422,7 @@ static int jit_grow(VM *vm, JKern *k, JCtx *x) {
             Arr *a = (Arr *)x->aobj[i];
             if (vm->nmk) esc_container(vm, a);
             int nc = a->cap < 8 ? 16 : a->cap * 2;
-            void *nr = amalloc_nz(vm, ak_size(a->kind) * (size_t)nc);
+            void *nr = noscan(amalloc_nz(vm, ak_size(a->kind) * (size_t)nc));
             memcpy(nr, a->raw, ak_size(a->kind) * (size_t)a->n);
             a->raw = nr; a->cap = nc; x->araw[i] = nr; x->acap[i] = nc; any = 1;
         }

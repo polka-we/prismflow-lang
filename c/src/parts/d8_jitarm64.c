@@ -165,7 +165,10 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
         else { if (ng < gpn) g->loc[s] = gpr[ng++]; else g->loc[s] = -(nspill++ * 8) - 1; }
     }
     g->spillbase = 96; g->logoff = 96 + nspill * 8; g->frame = g->logoff; g->frame = (g->frame + 15) & ~15;
-    if (k->fn) {   /* целая функция: кадр на вызов, все слоты на стеке; [sp+0] — адрес возврата */
+    int leaf = k->fn && !k->hascall;   /* без самовызовов и libm — слоты в регистрах (см. d7_jitx64.c) */
+    for (int i = 0; leaf && i < k->n; i++) if (k->code[i].op == JO_CALLS) leaf = 0;
+    if (leaf) { g->spillbase = 16; g->frame = ((nspill + 1) * 8 + 16 + 15) & ~15; }
+    else if (k->fn) {   /* целая функция: кадр на вызов, все слоты на стеке; [sp+0] — адрес возврата */
         for (int sl = 0; sl < k->nslots; sl++) g->loc[sl] = -(sl * 8) - 1;
         g->spillbase = 16; g->frame = (k->nslots * 8 + 16 + 15) & ~15;
     }
@@ -187,7 +190,12 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
         g->bodypos = b->n; b->w[fxbl] = 0x94000000u | (uint32_t)((g->bodypos - fxbl) & 0x3FFFFFF);
         a_adj(b, 1, 31, 31, g->frame); A_STRX(30, 31, 0);
         A_ADDI(0, 31, 0); A_LDRX(9, A_CTX, AO_STKLIM); A_CMP(0, 9); AG_BC(AC_LO, AL_DEOPT);
-        for (int i = 0; i < k->np; i++) A_STRX(1 + i, 31, ag_off(g, i));
+        for (int i = 0; i < k->np; i++) {
+            if (!leaf) A_STRX(1 + i, 31, ag_off(g, i));
+            else if (!cnt[i]) continue;
+            else if (ag_isf(g, i) && ag_inreg(g, i)) A_FMOV_DX(g->loc[i], 1 + i);
+            else ag_gp_set(g, i, 1 + i);
+        }
     } else {
     a_adj(b, 1, 31, 31, g->frame);
     A_STP(19, 20, 31, 0); A_STP(21, 22, 31, 16); A_STP(23, 24, 31, 32); A_STP(25, 26, 31, 48); A_STP(27, 28, 31, 64); A_STP(29, 30, 31, 80);
@@ -230,6 +238,9 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 A_MUL(2, ra, rb); A_SMULH(3, ra, rb); A_CMP_ASR63(3, 2); AG_BC(AC_NE, AL_DEOPT);
                 ag_gp_set(g, j->d, 2); break; }
             case JO_MODI: {
+                if (j->ib && j->imm > 0 && !(j->imm & (j->imm - 1))) {   /* x & (m-1) */
+                    int ra = ag_gp(g, j->a, 0); a_movi(b, 1, j->imm - 1); a_(b, 0x8A000000u | (1u << 16) | ((uint32_t)ra << 5) | 2u);
+                    ag_gp_set(g, j->d, 2); break; }
                 int rb; if (j->ib) { a_movi(b, 1, j->imm); rb = 1; } else { rb = ag_gp(g, j->b, 1); A_CMPI(rb, 0); AG_BC(AC_LE, AL_DEOPT); }
                 int ra = ag_gp(g, j->a, 0);
                 A_SDIV(2, ra, rb); A_MSUB(2, 2, rb, ra);               /* x2 = a - (a/b)*b */
@@ -264,6 +275,8 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
             case JO_NOP: break;
             case JO_SQRT: { int ra = ag_fp(g, j->a, 0); A_FSQRT(2, ra); ag_fp_set(g, j->d, 2); break; }
             case JO_DIVI: {
+                int sh = jit_pow2_slot(k, j->b);
+                if (sh >= 0) { int ra = ag_gp(g, j->a, 0); a_(b, 0x9340FC00u | ((uint32_t)sh << 16) | ((uint32_t)ra << 5) | 2u); ag_gp_set(g, j->d, 2); break; }   /* asr */
                 int rb = ag_gp(g, j->b, 1); A_CMPI(rb, 0); AG_BC(AC_LE, AL_DEOPT);
                 int ra = ag_gp(g, j->a, 0);
                 A_SDIV(2, ra, rb); A_MSUB(16, 2, rb, ra);              /* x16 = a - q*b */
@@ -338,7 +351,11 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 for (int q = 0; q < (int)j->imm && q < 5; q++) A_LDRX(1 + q, 31, ag_off(g, j->a + q));
                 a_(b, 0x94000000u | (uint32_t)((g->bodypos - b->n) & 0x3FFFFFF));
                 A_STRX(0, 31, ag_off(g, j->d)); break;
-            case JO_RET: A_LDRX(0, 31, ag_off(g, j->a)); AG_B(AL_DONE); break;
+            case JO_RET:
+                if (!ag_inreg(g, j->a)) A_LDRX(0, 31, ag_off(g, j->a));
+                else if (ag_isf(g, j->a)) { A_STRD(g->loc[j->a], 31, g->spillbase); A_LDRX(0, 31, g->spillbase); }
+                else A_MOV(0, g->loc[j->a]);
+                AG_B(AL_DONE); break;
             case JO_CONT: AG_B(AL_CONT); break;
             case JO_STOP: AG_B(AL_STOP); break;
         }

@@ -674,9 +674,51 @@ static Value nat_sum(VM *vm, Value *a, int n) {
     while (iter_next(vm, it, &x)) s = add_values(vm, s, x, 0);
     return s;
 }
+/* поразрядная сортировка (LSD, по байту) для ключей из одних int или одних float: устойчива, результат тот же, что у слияния.
+   -0.0 и NaN сюда не берём: для них порядок бит не совпадает со сравнением чисел. */
+#define RADIX_MIN 128
+static inline int radix_enc(Value x, int t, uint64_t *out) {
+    if ((int)x.t != t) return 0;
+    if (t == T_INT) { *out = (uint64_t)x.u.i ^ (1ULL << 63); return 1; }
+    uint64_t b; memcpy(&b, &x.u.f, 8);
+    if (x.u.f != x.u.f || b == (1ULL << 63)) return 0;
+    *out = (b >> 63) ? ~b : b | (1ULL << 63); return 1;
+}
+static inline Value radix_dec(uint64_t k, int t) {
+    if (t == T_INT) return V_int((int64_t)(k ^ (1ULL << 63)));
+    uint64_t b = (k >> 63) ? k ^ (1ULL << 63) : ~k; double f; memcpy(&f, &b, 8); return V_flt(f);
+}
+/* k[n] и (если ix не NULL) индексы; t* — рабочие буферы. После вызова *pk и *pix указывают на результат. */
+static void radix_run(uint64_t **pk, uint64_t *tk, uint32_t **pix, uint32_t *tix, int n) {
+    static const int NB = 8;
+    size_t c[8][256]; memset(c, 0, sizeof c);
+    uint64_t *k = *pk; uint32_t *ix = pix ? *pix : NULL;
+    for (int i = 0; i < n; i++) { uint64_t x = k[i]; for (int b = 0; b < NB; b++) c[b][(x >> (8 * b)) & 255]++; }
+    for (int b = 0; b < NB; b++) {
+        if (c[b][(k[0] >> (8 * b)) & 255] == (size_t)n) continue;   /* байт у всех одинаков */
+        size_t pos = 0; for (int j = 0; j < 256; j++) { size_t m = c[b][j]; c[b][j] = pos; pos += m; }
+        if (ix) { for (int i = 0; i < n; i++) { size_t d = c[b][(k[i] >> (8 * b)) & 255]++; tk[d] = k[i]; tix[d] = ix[i]; } uint32_t *w = ix; ix = tix; tix = w; }
+        else for (int i = 0; i < n; i++) tk[c[b][(k[i] >> (8 * b)) & 255]++] = k[i];
+        uint64_t *w = k; k = tk; tk = w;
+    }
+    *pk = k; if (pix) *pix = ix;
+}
+/* массив чисел без ключа: читаем на месте (компактный исходный массив не разворачивается). NULL — не подходит */
+static Arr *radix_plain(VM *vm, Arr *src) {
+    int n = src->n; if (n < RADIX_MIN) return NULL;
+    int t = arr_at(src, 0).t; if (t != T_INT && t != T_FLT) return NULL;
+    uint64_t *m = (uint64_t *)malloc(sizeof(uint64_t) * 2 * (size_t)n); if (!m) return NULL;
+    uint64_t *k = m;
+    for (int i = 0; i < n; i++) if (!radix_enc(arr_at(src, i), t, &k[i])) { free(m); return NULL; }
+    radix_run(&k, m + n, NULL, NULL, n);
+    Arr *r = arr_new(vm, n);   /* может не хватить памяти: тогда ошибка, а m освободится вместе с процессом */
+    for (int i = 0; i < n; i++) arr_push(vm, r, radix_dec(k[i], t));
+    free(m); return r;
+}
 static Value sort_arr(VM *vm, Arr *src, Value key, int haskey, int line) {
     /* ключ считается один раз на элемент (а не дважды на каждое сравнение); сортировка слиянием устойчива */
     int n = src->n;
+    if (!haskey) { Arr *r = radix_plain(vm, src); if (r) return V_arr(r); }
     Value *v = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)), *ks = v;
     memcpy(v, AV(vm, src), sizeof(Value) * (size_t)n);
     if (haskey) { ks = (Value *)amalloc(vm, sizeof(Value) * (size_t)(n + 1)); for (int i = 0; i < n; i++) ks[i] = call1(vm, key, v[i], line); }
@@ -687,6 +729,21 @@ static Value sort_arr(VM *vm, Arr *src, Value key, int haskey, int line) {
     if (allstr && n > 1) {
         pref = (uint64_t *)amalloc(vm, sizeof(uint64_t) * (size_t)(n + 1));
         for (int i = 0; i < n; i++) { Str *st = ks[i].u.s; uint64_t x = 0; int l = st->len < 8 ? st->len : 8; for (int j = 0; j < l; j++) x |= (uint64_t)(unsigned char)st->s[j] << (56 - 8 * j); pref[i] = x; }
+    }
+    if (haskey && n >= RADIX_MIN && (ks[0].t == T_INT || ks[0].t == T_FLT)) {   /* sort(ключ) с числовыми ключами */
+        int t = ks[0].t, ok = 1;
+        uint64_t *km = (uint64_t *)malloc(sizeof(uint64_t) * 2 * (size_t)n); uint32_t *im = (uint32_t *)malloc(sizeof(uint32_t) * 2 * (size_t)n);
+        if (km && im) {
+            uint64_t *k = km; uint32_t *ix = im;
+            for (int i = 0; i < n && ok; i++) { ix[i] = (uint32_t)i; ok = radix_enc(ks[i], t, &k[i]); }
+            if (ok) {
+                radix_run(&k, km + n, &ix, im + n, n);
+                Arr *r = arr_new(vm, n);
+                for (int i = 0; i < n; i++) arr_push(vm, r, v[ix[i]]);
+                free(km); free(im); return V_arr(r);
+            }
+        }
+        free(km); free(im);
     }
     for (int w = 1; w < n; w *= 2) {
         for (int i = 0; i < n; i += 2 * w) {

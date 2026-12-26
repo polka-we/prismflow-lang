@@ -75,7 +75,7 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
     gc_roots(vm, &g);
     gc_scan(&g, &regs, (char *)&regs + sizeof regs);
     { char *lo = (char *)&dummy, *hi = (char *)vm->gc_base; if (lo < hi) gc_scan(&g, lo, hi); }
-    while (g.sp) { Hdr *h = g.st[--g.sp]; gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
+    while (g.sp) { Hdr *h = g.st[--g.sp]; if (!(h->fl & H_NOSCAN)) gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
     if (g.failed) goto done;                  /* разметка неполная — ничего не освобождаем */
     vm->gcruns++;
     /* отметки, поставленные до сборки, больше не откатываются (свободные куски и освобождённые блоки могли оказаться выше них);

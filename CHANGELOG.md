@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.2 — 2026-12-26
+
+- `sort` on integers or floats (and `sort(key)` with numeric keys) uses a radix sort: several times faster on large arrays, same result, still stable.
+- The garbage collector no longer scans compact arrays of numbers and bools.
+- JIT: recursive functions whose self-calls are all tail calls keep their values in CPU registers, as loops already did; division and remainder by a constant power of two compile to a shift and a mask. x86-64: copying a float between registers no longer stalls on the old value.
+
 ## 0.21.1 — 2026-12-26
 
 - Fixed a 0.21.0 slowdown when the garbage collector ran in a program with very large arrays: finding an array from a pointer into its middle no longer scans backwards through it, loops reuse their memory again after a collection, and picking a free block is constant time.

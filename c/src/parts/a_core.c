@@ -130,6 +130,8 @@ static void gc_collect(VM *vm);
 typedef struct { uint32_t sz, fl; } Hdr;
 #define H_MARK 1u
 #define H_FREE 2u
+#define H_NOSCAN 4u   /* в объекте нет ссылок (буфер чисел / bool компактного массива): сборщик его не просматривает */
+static inline void *noscan(void *p) { ((Hdr *)p - 1)->fl |= H_NOSCAN; return p; }
 static void *free_take(VM *vm, size_t sz) {
     Hdr *h = NULL;
     if (sz <= 512) {   /* маска непустых списков: неудачный поиск не должен стоить прохода по всем */
@@ -414,7 +416,7 @@ static int arr_try_compact(VM *vm, Arr *a) {
     int k = ak_of(a->g[0]); if (!k) return 0;
     for (int i = 1; i < a->n; i++) if (ak_of(a->g[i]) != k) return 0;
     if (vm->nmk) esc_container(vm, a);
-    void *raw = amalloc_nz(vm, ak_size(k) * (size_t)a->cap);
+    void *raw = noscan(amalloc_nz(vm, ak_size(k) * (size_t)a->cap));
     Value *g = a->g; a->kind = k; a->raw = raw;
     for (int i = 0; i < a->n; i++) ak_store(a, i, g[i]);
     return 1;
@@ -439,7 +441,7 @@ static Arr *arr_new_k(VM *vm, int n, int kind) {   /* компактный ма�
     if (vm->wid != 0) kind = AK_GEN;
     Arr *a = (Arr *)amalloc(vm, sizeof(Arr));
     a->cap = n < 4 ? 4 : n; a->n = 0; a->kind = kind;
-    if (kind) a->raw = amalloc(vm, ak_size(kind) * (size_t)a->cap); else a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
+    if (kind) a->raw = noscan(amalloc(vm, ak_size(kind) * (size_t)a->cap)); else a->g = (Value *)amalloc(vm, sizeof(Value) * (size_t)a->cap);
     return a;
 }
 static inline void arr_set(VM *vm, Arr *a, int64_t i, Value x) {   /* a[i] = x для 0 <= i < n */
@@ -458,14 +460,14 @@ static void arr_push(VM *vm, Arr *a, Value x) {
     if (!a->kind && a->n == 0 && vm->wid == 0 && ak_of(x) != AK_GEN) {   /* пустой массив становится компактным по первому элементу: числа/булевы занимают 8 байт и доступны JIT */
         int ck = ak_of(x), cc = a->cap > 0 ? a->cap : 4;
         if (vm->nmk) esc_container(vm, a);
-        a->raw = amalloc_nz(vm, ak_size(ck) * (size_t)cc); a->kind = ck; a->cap = cc;
+        a->raw = noscan(amalloc_nz(vm, ak_size(ck) * (size_t)cc)); a->kind = ck; a->cap = cc;
     }
     if (a->kind) {
         if (ak_of(x) == a->kind && vm->wid == 0) {
             if (vm->nmk && a->n == a->cap) esc_container(vm, a);
             if (a->n == a->cap) {
                 int nc = a->cap * 2;
-                void *nr = amalloc_nz(vm, ak_size(a->kind) * (size_t)nc);
+                void *nr = noscan(amalloc_nz(vm, ak_size(a->kind) * (size_t)nc));
                 memcpy(nr, a->raw, ak_size(a->kind) * (size_t)a->n);
                 a->raw = nr; a->cap = nc;
             }

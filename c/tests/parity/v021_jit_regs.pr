@@ -1,0 +1,29 @@
+// хвостовые и листовые функции: в машинном коде их значения живут в регистрах
+md n m = is m == 0 -> m + n else -> md(n, m - 1)
+dv n k acc = is k == 0 -> acc else -> dv(n, k - 1, acc + div(n, 2) + div(n, 8) * 3 + div(n, 1) + n % 16 - n % 2 + n % 1)
+fl x y z k = is k == 0 -> x + y / z else -> fl(y, x * 0.5 + 1.0, z, k - 1)
+swp a b c d e = is a <= 0 -> b * 1000 + c * 100 + d * 10 + e else -> swp(a - 1, c, d, e, b)
+unused a b c = is c == 0 -> a else -> unused(a + 1, b, c - 1)
+flag x y = is x > y -> true else -> x == y
+many a b =
+    c = a + b
+    d = a - b
+    e = c * d
+    f = e + a
+    g = f - b
+    h = g * 2
+    i = h + c
+    j = i + d
+    k = j + e
+    l = k + f
+    (l + g + h + i + j + k) % 1000003
+first x y = is y == 0.0 -> x else -> first(x, y - 1.0)
+s := 0
+t := 0.0
+range(-300, 300)::n
+    s += md(n, 3) + dv(n, 5, 0) + swp(n % 7, 1, 2, 3, 4) + unused(n, 0, 4) + many(n, 7)
+    is flag(n, 3) -> s += 1
+    t += fl(n * 1.0, 2.0, 4.0, 5) + first(n * 0.25, 3.0)
+putln s, t
+range(100000)::n -> s += dv(n - 50000, 1, 0) % 8 + div(n - 50000, 64) + (n - 50000) % 1024
+putln s
