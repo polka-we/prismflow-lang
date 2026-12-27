@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.6 — 2026-12-27
+
+- New flag `--jit-dump DIR`: saves the generated machine code (raw bytes), one file per loop or recursive function; works on x86-64 and ARM64.
+
 ## 0.21.5 — 2026-12-27
 
 - JIT: `%` with float operands is compiled.

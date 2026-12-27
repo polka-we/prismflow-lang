@@ -37,6 +37,7 @@ typedef struct JKern {
     Str *absent[8]; int absrc[8]; int nabs;
     Str *gname[JIT_MAXG]; Clause *gcl[JIT_MAXG]; int gsrc[JIT_MAXG], gnat[JIT_MAXG], ng; uint8_t gstg[JIT_MAXG];   /* gstg>0 — стадия конвейера номер gstg-1: функция берётся не по имени, а из цепочки */   /* вызываемые имена: должны при привязке находиться на тех же функциях */
     uint8_t apush[JIT_MAXAR]; int pipek;   /* apush[a]=1: в массив a пишется через += (JO_PUSH); pipek: ядро конвейера */
+    int dline; const char *dname;   /* для --jit-dump: строка цикла и имя функции */
     int nrare, rline, rcline; const char *rwhy, *rfn; int64_t ndeopt, niters;   /* nrare: веток, которые выполняет только интерпретатор (JO_DEOPT) */
     int narr, nstore, nldc, iterk;   /* iterk: 0 — цикл по range, иначе вид массива, по которому идёт цикл (9 — массив строк-символов) */
     uint8_t *fuse;   /* fuse[i] = 1: CMPI в позиции i сливается со следующим JT/JF */
@@ -1268,8 +1269,9 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     }
     if (jit_debug) fprintf(stderr, "[jit] %s line %d: %s%s%s (%d ops, %d slots)\n", pipe ? "pipeline" : "loop", !cl ? 0 : cl->isBlock && cl->nbody ? cl->body[0]->line : cl->expr ? cl->expr->line : 0,
                            c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, "", k->n, k->nslots);
+    k->dline = !cl ? 0 : cl->isBlock && cl->nbody ? cl->body[0]->line : cl->expr ? cl->expr->line : 0;
     if (jit_why_on()) {
-        int ln = !cl ? 0 : cl->isBlock && cl->nbody ? cl->body[0]->line : cl->expr ? cl->expr->line : 0;
+        int ln = k->dline;
         const char *what = pipe ? "pipeline" : "loop";
         if (!c.ok) fprintf(stderr, "jit-why: line %d: %s not compiled: %s (line %d%s%s)\n", ln, what, c.why, c.why_line ? c.why_line : ln, c.why_fn ? ", in " : "", c.why_fn ? c.why_fn : "");
         else if (k->nrare) fprintf(stderr, "jit-why: line %d: %s compiled; the branch at line %d stays in the interpreter: %s (line %d%s%s)\n", ln, what, k->rline, k->rwhy, k->rcline, k->rfn ? ", in " : "", k->rfn ? k->rfn : "");
@@ -1384,6 +1386,7 @@ static JKern *jit_compile_fn(VM *vm, Clause *cl, Fn *f, const Value *args, int r
         k->lblpos = (int *)malloc(sizeof(int) * (size_t)(k->nlbl + 1));
         for (int i = 0; i < k->n; i++) if (k->code[i].op == JO_LBL) k->lblpos[k->code[i].d] = i;
     }
+    k->dname = f->name ? f->name->s : "f";
     if (jit_debug) fprintf(stderr, "[jit] function %s: %s%s (%d ops, %d slots)\n", f->name ? f->name->s : "?", c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, k->n, k->nslots);
     if (!c.ok) { free(k->code); free(k); return NULL; }
     return k;
@@ -1620,6 +1623,21 @@ static int jit_fn_ir(JKern *k, JCtx *x, const int64_t *args, int64_t *res) {
     }
 }
 
+/* --jit-dump DIR: сырые байты машинного кода, по файлу на ядро */
+static void jit_dump(const JKern *k, const void *code, size_t len) {
+    const char *dir = getenv("PRISM_JITDUMPDIR"); if (!dir || !*dir) return;
+    char path[768]; FILE *f = NULL;
+    for (int q = 1; q < 1000; q++) {
+        char tail[16] = ""; if (q > 1) snprintf(tail, sizeof tail, "_%d", q);
+        if (k->fn) snprintf(path, sizeof path, "%s/fn_%.64s%s.bin", dir, k->dname ? k->dname : "f", tail);
+        else snprintf(path, sizeof path, "%s/line%d_%s%s.bin", dir, k->dline, k->pipek ? "pipeline" : "loop", tail);
+        FILE *old = fopen(path, "rb"); if (old) { fclose(old); continue; }
+        f = fopen(path, "wb"); break;
+    }
+    if (!f) { fprintf(stderr, "jit-dump: cannot write into %s\n", dir); return; }
+    fwrite(code, 1, len, f); fclose(f);
+    fprintf(stderr, "jit-dump: %s (%zu bytes)\n", path, len);
+}
 static int jit_native_compile(JKern *k);
 static int jit_native_run(JKern *k, JCtx *x);
 static int jit_native_run_fn(JKern *k, JCtx *x, const int64_t *a, int64_t *res);

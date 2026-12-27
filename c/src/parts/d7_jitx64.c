@@ -474,6 +474,7 @@ static int jit_native_compile(JKern *k) {
     if (getenv("PRISM_JITDEBUG") && ok) fprintf(stderr, "[jit] native x86-64: %zu bytes\n", b->n);
     { const char *dd = getenv("PRISM_JITX64DUMP"); if (dd && ok) { static int dn; char fn[512]; snprintf(fn, sizeof fn, "%s/k%d.bin", dd, dn++); FILE *f = fopen(fn, "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } } }
     if (getenv("PRISM_JITDUMP") && ok) { FILE *f = fopen(getenv("PRISM_JITDUMP"), "wb"); if (f) { fwrite(b->p, 1, b->n, f); fclose(f); } }
+    if (ok) jit_dump(k, b->p, b->n);
     free(b->p); free(g);
     return ok;
 }

@@ -426,6 +426,7 @@ static int jit_native_compile(JKern *k) {
         }
     }
     if (getenv("PRISM_JITDEBUG") && ok) fprintf(stderr, "[jit] native aarch64: %d instructions\n", n);
+    if (ok) jit_dump(k, w, (size_t)n * 4);
     free(w); return ok;
 }
 static int jit_native_run(JKern *k, JCtx *x) { return ((int (*)(JCtx *))(void *)k->mc)(x); }
