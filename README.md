@@ -16,14 +16,14 @@ Open the **[online playground](https://polka-we.github.io/prismflow-lang/)** —
 
 - **No control-flow statements.** Branching is the `is` expression, repetition is `::` ("for each item of this stream").
   `next`, `stop` and early `return` exist, so real algorithms (BFS, Dijkstra, sieves) stay short.
-- **Streams everywhere.** `range(1, 10).map(f).filter(g)::print` — lazy, composable, with infinite streams.
-- **Words as pipeline.** `where`, `select`, `_` holes and UFCS (`x.f(a)` = `f(x, a)`) read like a sentence.
+- **Streams everywhere.** `range(1, 10).map(f).keep(g)::putln` — lazy, composable, with infinite streams.
+- **Short pipelines.** `_` holes and UFCS (`x.f(a)` = `f(x, a)`) read left to right.
   Methods can be passed as functions: `.map(split)`.
 - **Exact numbers.** Big integers, and exact decimals with `0.1d + 0.2d == 0.3d`.
 - **Errors are values.** `10 / 0 ?? "fallback"`, no exceptions to forget.
 - **`=` constant, `:=` mutable.** Dynamic typing, indentation blocks, `[k: v]` objects.
 - **Two engines, one behaviour.** A C99 core (embeddable, runs on Android/Termux) and a JavaScript engine
-  (the playground), checked against each other by 700+ shared tests.
+  (the playground), checked against each other by 800+ shared tests.
 - Helpful errors: "did you mean …?" for typos.
 
 ## Examples
@@ -109,7 +109,7 @@ static void out(const char *t, size_t n, void *u) { fwrite(t, 1, n, stdout); }
 int main(void) {
     PrismVM *vm = prism_new();
     prism_set_output(vm, out, NULL);
-    PrismResult r = prism_run(vm, "range(5).map(_ * 2)::print");
+    PrismResult r = prism_run(vm, "range(5).map(_ * 2)::putln");
     (void)r;                       /* see include/prism.h for PrismResult */
     prism_free(vm);
     return 0;
@@ -121,22 +121,18 @@ them (see [SECURITY.md](SECURITY.md)).
 
 ## Performance
 
-By default an interpreter: expect speed somewhere between Lua without JIT and CPython. Algorithmic choices matter
-more than micro-tuning — see the sieve example in the tutorial.
-
-**Optional loop JIT (off by default).** The C core can compile hot, innermost numeric `range` loops to machine code
-(x86-64 and AArch64) with a safe fallback to the interpreter:
+The interpreter alone runs at a speed between Lua and CPython. On x86-64 and ARM64 the C core also compiles hot
+numeric loops and functions to machine code (JIT, on by default), which on such code is typically several times faster.
+Algorithmic choices still matter more than micro-tuning — see the sieve example in the tutorial.
 
 ```sh
-prism --jit 2 prog.pr        # 0 = off, 1 = portable, 2 = native code (default on x86-64 and ARM64)
-PRISM_JIT=2 prism prog.pr    # same via environment; --no-jit forces it off
+prism --jit 0 prog.pr        # 0 = off, 1 = portable, 2 = native code (default on x86-64 and ARM64)
+PRISM_JIT=0 prism prog.pr    # same via environment; --no-jit also turns it off
 ```
 
-Typical gains on numeric loops are 5–15x (a 10M-iteration sum: 0.30 s → 0.02 s). Only simple loops over a `range` with
-numbers/booleans/compact arrays (and calls to small non-recursive functions, `abs`, `min`, `max`, `random`, `int`, `float`, 2-D arrays like `a[i][j]`) qualify; anything else (strings, calls, objects, a type change) rolls back the iteration
-and runs in the interpreter, and a loop that deopts repeatedly is blacklisted.
-Pure recursive functions over numbers (e.g. `fib`) are compiled as a whole: `fib(35)` takes 0.07 s instead of 2 s. Deep recursion, overflow to big integers or non-numeric arguments simply fall back to the interpreter. Embedders: `prism_set_jit(vm, mode)`.
-The AArch64 backend is verified by an encoder test and emulator, not yet on real hardware — please report problems.
+The JIT handles loops over a `range` with numbers, booleans and compact arrays, and recursive functions over numbers.
+Anything else runs in the interpreter; when a value does not fit (another type, overflow into a big integer) execution
+falls back to the interpreter. The JIT is off in `--sandbox`. Embedders: `prism_set_jit(vm, mode)`.
 
 ## Native modules (C, C++, Rust)
 
@@ -151,15 +147,12 @@ C engine only. Examples for all three languages (including a Rust crate) are in 
 ## Sandbox, debugging, profiling
 
 ```
-prismflow --sandbox --time 2 untrusted.pr    # no files/network/server, limits on time, output and memory
-prismflow --trace program.pr                  # every call and return to stderr (--trace-only f,g)
-prismflow --profile program.pr                # calls and time per function
-prismflow --doc program.pr                    # Markdown from /// comments
+prismflow --sandbox --time 2 untrusted.pr    // no files/network/server, limits on time, output and memory
+prismflow --trace program.pr                  // every call and return to stderr (--trace-only f,g)
+prismflow --profile program.pr                // calls and time per function
+prismflow --doc program.pr                    // Markdown from /// comments
 ```
 See the tutorial section "Running safely, debugging, data formats".
-
-### Short forms
-`req` = `request`, `sel`/`wh` = `select`/`where`, `.rev()`/`.cnt()`, `request.word()`/`request.int()`, `crange(n)` = `range(1, n + 1)`, `f n < 0 = ...`; whole floats and `bool` work as indexes (`list[4 / 2]`). Long names keep working. See "Short forms" in the tutorial.
 
 ## Repository layout
 
@@ -170,4 +163,4 @@ See the tutorial section "Running safely, debugging, data formats".
 | `docs/` | Built playground (`index.html`, served by GitHub Pages) and tutorials |
 | `examples/` | Sample programs |
 
-Status: 0.10, the syntax may still change before 1.0. License: [MIT](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md).
+Status: 0.21, the syntax may still change before 1.0. License: [MIT](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md).

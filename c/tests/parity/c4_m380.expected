@@ -1,2 +1,2 @@
-RuntimeError (line 1): "in" is not supported for int
+RuntimeError (line 1): "has" is not supported for int
 1 | putln(5 has 1)

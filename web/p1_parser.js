@@ -3,7 +3,7 @@
 class PrismError extends Error {
   constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; this.col = null; }
 }
-class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)', line); this.ctl = ctl; } }
+class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (map, keep, ...)', line); this.ctl = ctl; } }
 /* «Did you mean»: как в Python — ближайшее по расстоянию Левенштейна имя, если оно достаточно близко */
 function levDist(a, b) {
   if (a.length > 60 || b.length > 60) return 99;
@@ -47,6 +47,8 @@ function afterHint(t) {   /* пояснение к «unexpected X after expressi
     if (t.v === ')' || t.v === ']' || t.v === '}') return ' (there is a closing bracket without an opening one)';
     if (t.v === '->') return ' (the statement is already complete). `->` belongs to a function: x -> expression';
   }
+  if (t.t === 'id' && (t.v === 'where' || t.v === 'wh')) return ' (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2) or users.keep(.age > 17))';
+  if (t.t === 'id' && (t.v === 'select' || t.v === 'sel')) return ' (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2) or users.map(.name))';
   if (t.t === 'id' || t.t === 'int' || t.t === 'num' || t.t === 'flt' || t.t === 'str' || t.t === 'istr') return ' (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)';
   return '';
 }
@@ -743,6 +745,7 @@ class Parser {
       else if (t.t === 'kw' && (t.v === 'and' || t.v === 'or' || t.v === 'in' || t.v === 'is')) op = t.v;
       else if (t.t === 'id' && t.v === 'has' && k === 0) op = 'has';   /* xs has x: после операнда */
       if (op === null) break;
+      if (op === 'in') throw syntaxErr('there is no `in`: write `xs has x` (the collection comes first; the opposite is `not xs has x`)', this.peek(k).line);
       if (k > 0 && (op === '-' || op === 'is')) break;
       const p = BIN_PREC[op];
       if (p < min) break;
@@ -1084,13 +1087,28 @@ class Parser {
     const body = this.parseStatements(true); this.expectOp('}');
     return { type: 'Lambda', params, body, isBlock: true, line };
   }
+  lambdaCmdAhead() {
+    const a = this.peek(0), b = this.peek(1);
+    if (a.t !== 'id' || !(['id', 'int', 'num', 'flt', 'str', 'istr'].includes(b.t) || (b.t === 'kw' && ['true', 'false', 'none'].includes(b.v)))) return false;
+    if (b.t === 'id' && b.v === 'has') return false;
+    if (!this.cmdAhead()) return false;
+    let depth = 0, comma = false;
+    for (let k = 0; ; k++) {
+      const x = this.peek(k);
+      if (x.t === 'nl' || x.t === 'eof') return true;
+      if (x.t !== 'op') continue;
+      if (x.v === '(' || x.v === '[' || x.v === '{') depth++;
+      else if (x.v === ')' || x.v === ']' || x.v === '}') { if (depth === 0) return !comma || x.v === '}'; depth--; }
+      else if (depth === 0 && x.v === ',') comma = true;
+    }
+  }
   parseLambdaHere() {
     const t = this.peek();
     const params = this.parseLambdaHead();
     const tryb = this.ntry || 0;
     let body, isBlock = false;
     if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
-    else body = this.withArrows(() => this.parseExpr());
+    else body = this.withArrows(() => (this.lambdaCmdAhead() ? this.parseCommand() : this.parseExpr()));
     ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     return { type: 'Lambda', params, body, isBlock, line: t.line };
   }

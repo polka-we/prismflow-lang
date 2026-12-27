@@ -2258,42 +2258,7 @@ static void bracket_pass(VM *vm, TokVec *tv) {
     tv->n = w;
 }
 
-/* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
-static int is_low(const Tok *t) { return t->t == TK_ID && (id_is(t, "where") || id_is(t, "select")); }
-static int prev_blocks_dot(const Tok *pv) { /* перед .имя / ["имя"] нет выражения */
-    if (!pv) return 1;
-    if ((pv->t == TK_OP && !is_close(pv)) || pv->t == TK_COP) return 1;
-    if (pv->t == TK_KW && (kw_is(pv, "and") || kw_is(pv, "or") || kw_is(pv, "not") || kw_is(pv, "is") || kw_is(pv, "in"))) return 1;
-    return 0;
-}
-/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); имя в остальных местах */
 static int hole_binop(const Tok *t);
-static int soft_starts_expr(const Tok *t) {
-    if (hole_binop(t) || (t->t == TK_OP && !strcmp(t->o, "."))) return 1;
-    if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return 1;
-    if (t->t == TK_KW) return kw_is(t, "true") || kw_is(t, "false") || kw_is(t, "none") || kw_is(t, "not");
-    if (t->t == TK_OP) return !strcmp(t->o, "(") || !strcmp(t->o, "[") || !strcmp(t->o, "-") || !strcmp(t->o, "!");
-    return 0;
-}
-static void soft_low_pass(VM *vm, TokVec *tv) {
-    Tok *a = tv->v; int n = tv->n;
-    for (int k = 1; k + 1 < n; k++) {
-        if (a[k].t != TK_ID || !(id_is(&a[k], "sel") || id_is(&a[k], "wh"))) continue;
-        const Tok *pv = &a[k - 1];
-        int cont = pv->t == TK_NL && k >= 2;   /* продолжение цепочки с новой строки */
-        if (!(cont || pv->t == TK_ID || pv->t == TK_INT || pv->t == TK_FLT || pv->t == TK_STR || pv->t == TK_ISTR || is_close(pv))) continue;
-        if (!soft_starts_expr(&a[k + 1])) continue;
-        int first = cont || k == 1 || a[k - 2].t == TK_NL;
-        int hdr = 0, d = 0;
-        if (first) for (int q = k + 1; q < n && a[q].t != TK_NL && a[q].t != TK_EOF; q++) {
-            if (is_open(&a[q])) d++; else if (is_close(&a[q])) d--;
-            else if (d == 0 && a[q].t == TK_OP && !strcmp(a[q].o, "=")) { hdr = 1; break; }
-        }
-        if (hdr) continue;
-        int line = a[k].line, col = a[k].col;
-        a[k] = mk_id(vm, id_is(&a[k], "sel") ? "select" : "where", line); a[k].col = col;
-    }
-}
 /* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
 static int hole_binop(const Tok *t) {
     static const char *B[] = { "<", "<=", ">", ">=", "==", "!=", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", "??", NULL };
@@ -2318,67 +2283,6 @@ static void hole_pass(VM *vm, TokVec *tv) {
     }
     tv->v = nv; tv->n = m;
 }
-static void where_pass(VM *vm, TokVec *tv) {
-    for (int guard = 0; guard < 5000; guard++) {
-        Tok *a = tv->v; int n = tv->n;
-        int i = -1;
-        for (int k = 0; k < n; k++) if (is_low(&a[k])) { i = k; break; }
-        if (i < 0) break;
-        if (i > 0 && a[i - 1].t == TK_OP && !strcmp(a[i - 1].o, ".")) synerr(vm, a[i].line, "`%s` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name", a[i].str ? a[i].str->s : "select");
-        Tok kw = a[i];
-        int s = i, d = 0;
-        for (int k = i - 1; k >= 0; k--) {
-            Tok *x = &a[k];
-            if (is_close(x)) { d++; s = k; continue; }
-            if (is_open(x)) { if (d == 0) { s = k + 1; break; } d--; s = k; continue; }
-            if (d > 0) { s = k; continue; }
-            if (x->t == TK_NL) {
-                Tok *nx = &a[k + 1];
-                if (is_low(nx) || op_is(nx, ".") || op_is(nx, "::")) { s = k + 1; continue; }
-                s = k + 1; break;
-            }
-            if ((x->t == TK_OP && is_assign_op(x)) || (x->t == TK_COP && x->i) || (x->t == TK_OP && ( !strcmp(x->o, "->") || !strcmp(x->o, ",")))) { s = k + 1; break; }
-            if (x->t == TK_KW && (kw_is(x, "return") || kw_is(x, "else") || kw_is(x, "is"))) { s = k + 1; break; }
-            s = k;
-        }
-        while (s < n && a[s].t == TK_NL) s++;
-        if (s >= i) synerr(vm, kw.line, "expected expression before %s", kw.str->s, kw.str->s);
-        int e = n; d = 0;
-        for (int k = i + 1; k < n; k++) {
-            Tok *x = &a[k];
-            if (x->t == TK_EOF) { e = k; break; }
-            if (is_open(x)) { d++; continue; }
-            if (is_close(x)) { if (d == 0) { e = k; break; } d--; continue; }
-            if (d == 0 && (x->t == TK_NL || is_low(x) || op_is(x, "::") || op_is(x, ","))) { e = k; break; }
-        }
-        int rn = e - (i + 1);
-        if (rn <= 0) synerr(vm, kw.line, "expected expression after %s", kw.str->s);
-        Tok *r = a + i + 1;
-        Tok *ins = (Tok *)amalloc(vm, sizeof(Tok) * (size_t)((i - s) + rn * 2 + 8));
-        int ni = 0;
-        int line = kw.line, col0 = a[s].col;
-        Tok open = mk_tok(TK_OP, "(", line); open.col = col0; open.gen = 1;
-        ins[ni++] = open;
-        for (int k = s; k < i; k++) ins[ni++] = a[k];
-        ins[ni++] = mk_tok(TK_OP, ")", line);
-        ins[ni++] = mk_tok(TK_OP, ".", line);
-        ins[ni++] = mk_id(vm, id_is(&kw, "where") ? "filter" : "map", line);
-        ins[ni++] = mk_tok(TK_OP, "(", line);
-        for (int m = 0; m < rn; m++) {
-            Tok *x = &r[m];
-            Tok *pv = m > 0 ? &r[m - 1] : NULL;
-            if (op_is(x, "[") && m + 2 < rn && r[m + 1].t == TK_STR && op_is(&r[m + 2], "]")) {
-                if (prev_blocks_dot(pv)) ins[ni++] = mk_id(vm, "_", x->line);
-            } else if (op_is(x, ".") && m + 1 < rn && r[m + 1].t == TK_ID) {
-                if (prev_blocks_dot(pv)) ins[ni++] = mk_id(vm, "_", x->line);
-            }
-            ins[ni++] = *x;
-        }
-        ins[ni++] = mk_tok(TK_OP, ")", line);
-        tv_splice(vm, tv, s, e - s, ins, ni);
-    }
-}
-
 /* 3. отступы -> блоки */
 typedef struct Ln { int s, e; } Ln;
 static int line_is_header(const Tok *L, int n) {
@@ -2549,8 +2453,8 @@ static void lex_src(VM *vm, const char *src, int n, TokVec *out, int with_layout
     lex(vm, src, n, &raw, 1);
     strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
-    soft_low_pass(vm, &raw);
-    where_pass(vm, &raw);
+    
+    
     hole_pass(vm, &raw);
     if (with_layout) { lambda_block_pass(vm, &raw); layout_pass(vm, &raw, out); }
     else *out = raw;
@@ -2661,6 +2565,8 @@ static const char *after_hint(Tok *t) {   /* пояснение к «unexpected 
         }
     }
     if (t->t == TK_OP && !strcmp(t->o, "->")) return " (the statement is already complete). `->` belongs to a function: x -> expression";
+    if (t->t == TK_ID && (id_is(t, "where") || id_is(t, "wh"))) return " (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2) or users.keep(.age > 17))";
+    if (t->t == TK_ID && (id_is(t, "select") || id_is(t, "sel"))) return " (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2) or users.map(.name))";
     if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return " (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)";
     return "";
 }
@@ -3363,6 +3269,7 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
         else if (t->t == TK_KW && (kw_is(t, "and") || kw_is(t, "or") || kw_is(t, "in") || kw_is(t, "is"))) os = t->str->s;
         else if (t->t == TK_ID && id_is(t, "has")) os = "has";   /* xs has x: после операнда */
         if (!os) break;
+        if (!strcmp(os, "in")) pfail(p, t, "there is no `in`: write `xs has x` (the collection comes first; the opposite is `not xs has x`)");
         int op = opCode(os);
         if (op < 0) break;
         if (k > 0 && (op == OP_SUB || op == OP_IS)) break;
@@ -3641,6 +3548,23 @@ static Node *parseBraceLambda(Parser *p) {
     Node *n = mknode(p, N_LAMBDA, line); n->cl = c; n->ncl = 1; return n;
 }
 
+/* тело функции `x -> put x` без скобок: только когда два значения стоят подряд (раньше это всегда было ошибкой).
+   Внутри скобок запятая принадлежит внешнему вызову, поэтому там команда берётся, лишь если запятых нет. */
+static int lambdaCmdAhead(Parser *p) {
+    Tok *a = peek(p, 0), *b = peek(p, 1);
+    if (a->t != TK_ID || !(b->t == TK_ID || b->t == TK_INT || b->t == TK_FLT || b->t == TK_STR || b->t == TK_ISTR || kw_is(b, "true") || kw_is(b, "false") || kw_is(b, "none"))) return 0;
+    if (b->t == TK_ID && id_is(b, "has")) return 0;
+    if (!cmdAhead(p)) return 0;
+    int depth = 0, comma = 0;
+    for (int k = 0; ; k++) {
+        Tok *x = peek(p, k);
+        if (x->t == TK_NL || x->t == TK_EOF) return 1;
+        if (x->t != TK_OP) continue;
+        if (is_open(x)) depth++;
+        else if (is_close(x)) { if (depth == 0) return !comma || x->o[0] == '}'; depth--; }
+        else if (depth == 0 && !strcmp(x->o, ",")) comma = 1;
+    }
+}
 static Node *parseLambdaHere(Parser *p) {
     Tok *t = peek(p, 0);
     Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
@@ -3651,7 +3575,7 @@ static Node *parseLambdaHere(Parser *p) {
     skipNl(p); expectOp(p, "->"); skipNl(p);
     int tryb = p->ntry;
     if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
-    else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    else { int sv = p->noArrow; p->noArrow = 0; c->expr = lambdaCmdAhead(p) ? parseCommand(p) : parseExpr(p); p->noArrow = sv; }
     wrapTry(p, c, tryb);
     Node *n = mknode(p, N_LAMBDA, t->line); n->cl = c; n->ncl = 1; return n;
 }
@@ -3969,7 +3893,7 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     lex(vm, src, len, &raw, 1);
     strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
-    soft_low_pass(vm, &raw); where_pass(vm, &raw); hole_pass(vm, &raw);
+      hole_pass(vm, &raw);
     lambda_block_pass(vm, &raw);
     layout_pass(vm, &raw, &tv);
     Parser p; memset(&p, 0, sizeof p); p.vm = vm; p.t = tv.v; p.n = tv.n;
@@ -5091,12 +5015,12 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
         return 0;
     }
     if (b.t == T_STR) {
-        if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
+        if (a.t != T_STR) rt(vm, line, "`text has x` needs x to be a string, got %s", type_of(a));
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
     if (b.t == T_BYTES) {
         if (a.t == T_INT) return a.u.i >= 0 && a.u.i < 256 && memchr(b.u.s->s, (int)a.u.i, (size_t)b.u.s->len) != NULL;
-        if (a.t != T_BYTES) rt(vm, line, "\"x in bytes\" requires an int or bytes on the left, got %s", type_of(a));
+        if (a.t != T_BYTES) rt(vm, line, "`bytes has x` needs x to be an int or bytes, got %s", type_of(a));
         if (a.u.s->len == 0) return 1;
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
@@ -5108,7 +5032,7 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
         while (iter_next(vm, it, &y)) if (val_eq(y, a)) return 1;
         return 0;
     }
-    rt(vm, line, "\"in\" is not supported for %s", type_of(b));
+    rt(vm, line, "\"has\" is not supported for %s", type_of(b));
     return 0;
 }
 static Value ev_is_expr(VM *vm, Node *n, Env *env) {
@@ -5745,7 +5669,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 mf->target = (Value *)amalloc(vm, sizeof(Value)); *mf->target = V_none();
                 Value mv = V_none(); mv.t = T_FN; mv.u.fn = mf; return mv;
             }
-            if (!b) { { const char *nm = n->name->s; int pre = !strncmp(nm, "prefix ", 7), post = !strncmp(nm, "postfix ", 8); if (pre || post || !(isalpha((unsigned char)nm[0]) || nm[0] == '_' || (unsigned char)nm[0] >= 0x80)) rtn(vm, n, "%soperator \"%s\" is not declared", pre ? "prefix " : post ? "postfix " : "", pre ? nm + 7 : post ? nm + 8 : nm); } const char *sg = suggest_env(env, n->name->s, 0); if (sg) rtn(vm, n, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); rtn(vm, n, "undefined variable \"%s\"", n->name->s); }
+            if (!b) { { const char *nm = n->name->s; int pre = !strncmp(nm, "prefix ", 7), post = !strncmp(nm, "postfix ", 8); if (pre || post || !(isalpha((unsigned char)nm[0]) || nm[0] == '_' || (unsigned char)nm[0] >= 0x80)) rtn(vm, n, "%soperator \"%s\" is not declared", pre ? "prefix " : post ? "postfix " : "", pre ? nm + 7 : post ? nm + 8 : nm); } const char *sg = suggest_env(env, n->name->s, 0); if (sg) rtn(vm, n, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); if (!strcmp(n->name->s, "where")) rtn(vm, n, "undefined variable \"where\" (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2))"); if (!strcmp(n->name->s, "select")) rtn(vm, n, "undefined variable \"select\" (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2))"); rtn(vm, n, "undefined variable \"%s\"", n->name->s); }
             return b->v;
         }
         case N_ARR: {
@@ -12375,13 +12299,19 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
     return call_fn(vm, b->v, args, cnt, 0, line, mp);
 }
 
+/* подсказка для убранного имени метода: чем его заменить сейчас */
+static const char *now_named(const char *old) {
+    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".windows(n)"}, {"chunk", ".chunks(n)"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}};
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
+    return NULL;
+}
 static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "to_obj", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
 static const char *const STR_METHODS[] = { "sort", "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
     (void)env;
-    if (!strcmp(name, "reduce")) rt(vm, line, "%s has no method .reduce (it is now .fold(init, f))", what);
+    if (now_named(name)) rt(vm, line, "%s has no method .%s (it is now %s)", what, name, now_named(name));
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
@@ -12509,7 +12439,7 @@ static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line) {
 }
 static int is_deferred_call(Fn *f) { return f->target && !f->mname && f->nb >= 0 && !f->chand; }
 static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
-    if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)");
+    if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".on_error(h) needs one function: h receives the error, e.g. risky.on_error(e -> 0)");
     if (recv.t == T_FN && is_deferred_call(recv.u.fn)) {   /* f:(args).catch_error(h): вызвать сразу */
         Value r;
         if (prot_call(vm, recv, NULL, 0, line, &r)) return r;
@@ -12606,7 +12536,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             if (MEQ(name->s, "message")) return V_str(recv.u.s);
             if (MEQ(name->s, "or")) { if (n != 1) rt(vm, line, ".or(default) needs one argument"); return a[0]; }
             if (MEQ(name->s, "catch_error")) {   /* значение-ошибка: h(e); так работает и f(x).catch_error(h), если f вернула error */
-                if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function");
+                if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".on_error(h) needs one function");
                 return call_fn(vm, a[0], &recv, 1, 0, line, NULL);
             }
             { Obj *ex = err_ex(recv); if (ex && obj_find(ex, name) >= 0) { rt(vm, line, "\"%s\" is a field of the error, not a method: write e.%s without ()", name->s, name->s); } }
@@ -12637,7 +12567,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                 st.u.sm->other = n ? a[0] : V_none(); return st;
             }
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
-            rt(vm, line, "function has only .from(value) and .catch_error(handler)"); break;
+            rt(vm, line, "function has only .from(value) and .on_error(handler)"); break;
     }
     *found = 0; return V_none();
 }
@@ -12653,11 +12583,11 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
         Obj *ex = err_ex(o); if (ex) { int j = obj_find(ex, name); if (j >= 0) return ex->v[j]; }
         return V_none();
     }
-    if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (strcmp(name->s, "catch_error") && (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT))) rtc(vm, gc, line, "function has only .from(value) and .catch_error(handler)"); }
+    if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (strcmp(name->s, "catch_error") && (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT))) rtc(vm, gc, line, "function has only .from(value) and .on_error(handler)"); }
     if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) {   /* x.f без скобок = f(x) */
         int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found);
         if (found) return r;
-        { if (!strcmp(name->s, "reduce")) rtc(vm, gc, line, "%s has no method .reduce (it is now .fold(init, f))", type_of(o)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
+        { if (now_named(name->s)) rtc(vm, gc, line, "%s has no method .%s (it is now %s)", type_of(o), name->s, now_named(name->s)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
     }
     if (o.t == T_FN || o.t == T_NAT) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));
@@ -14993,7 +14923,7 @@ PrismResult prism_run(PrismVM *p, const char *source) {
         Value top = exec_block(vm, prog, n, vm->user);
         if (vm->ctl == 3) vm->ctl = 0;
         else if (!vm->ctl && top.t == T_STREAM) { Iter *tit = iter_new(vm, top, 0); Value tx; while (iter_next(vm, tit, &tx)) {} }
-        if (vm->ctl) { vm->ctl = 0; rt(vm, vm->ctlline, "`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)"); }
+        if (vm->ctl) { vm->ctl = 0; rt(vm, vm->ctlline, "`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (map, keep, ...)"); }
     }
     sched_drain(vm);
     sched_shutdown(vm);

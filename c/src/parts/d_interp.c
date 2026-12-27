@@ -1111,12 +1111,12 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
         return 0;
     }
     if (b.t == T_STR) {
-        if (a.t != T_STR) rt(vm, line, "\"x in string\" requires a string on the left, got %s", type_of(a));
+        if (a.t != T_STR) rt(vm, line, "`text has x` needs x to be a string, got %s", type_of(a));
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
     if (b.t == T_BYTES) {
         if (a.t == T_INT) return a.u.i >= 0 && a.u.i < 256 && memchr(b.u.s->s, (int)a.u.i, (size_t)b.u.s->len) != NULL;
-        if (a.t != T_BYTES) rt(vm, line, "\"x in bytes\" requires an int or bytes on the left, got %s", type_of(a));
+        if (a.t != T_BYTES) rt(vm, line, "`bytes has x` needs x to be an int or bytes, got %s", type_of(a));
         if (a.u.s->len == 0) return 1;
         return mem_find(b.u.s->s, b.u.s->len, a.u.s->s, a.u.s->len) != NULL;
     }
@@ -1128,7 +1128,7 @@ static int ev_in(VM *vm, Value a, Value b, int line) {
         while (iter_next(vm, it, &y)) if (val_eq(y, a)) return 1;
         return 0;
     }
-    rt(vm, line, "\"in\" is not supported for %s", type_of(b));
+    rt(vm, line, "\"has\" is not supported for %s", type_of(b));
     return 0;
 }
 static Value ev_is_expr(VM *vm, Node *n, Env *env) {
@@ -1765,7 +1765,7 @@ __attribute__((noinline)) static Value ev_slow(VM *vm, Node *n, Env *env) {
                 mf->target = (Value *)amalloc(vm, sizeof(Value)); *mf->target = V_none();
                 Value mv = V_none(); mv.t = T_FN; mv.u.fn = mf; return mv;
             }
-            if (!b) { { const char *nm = n->name->s; int pre = !strncmp(nm, "prefix ", 7), post = !strncmp(nm, "postfix ", 8); if (pre || post || !(isalpha((unsigned char)nm[0]) || nm[0] == '_' || (unsigned char)nm[0] >= 0x80)) rtn(vm, n, "%soperator \"%s\" is not declared", pre ? "prefix " : post ? "postfix " : "", pre ? nm + 7 : post ? nm + 8 : nm); } const char *sg = suggest_env(env, n->name->s, 0); if (sg) rtn(vm, n, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); rtn(vm, n, "undefined variable \"%s\"", n->name->s); }
+            if (!b) { { const char *nm = n->name->s; int pre = !strncmp(nm, "prefix ", 7), post = !strncmp(nm, "postfix ", 8); if (pre || post || !(isalpha((unsigned char)nm[0]) || nm[0] == '_' || (unsigned char)nm[0] >= 0x80)) rtn(vm, n, "%soperator \"%s\" is not declared", pre ? "prefix " : post ? "postfix " : "", pre ? nm + 7 : post ? nm + 8 : nm); } const char *sg = suggest_env(env, n->name->s, 0); if (sg) rtn(vm, n, "undefined variable \"%s\". Did you mean: \"%s\"?", n->name->s, sg); if (!strcmp(n->name->s, "where")) rtn(vm, n, "undefined variable \"where\" (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2))"); if (!strcmp(n->name->s, "select")) rtn(vm, n, "undefined variable \"select\" (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2))"); rtn(vm, n, "undefined variable \"%s\"", n->name->s); }
             return b->v;
         }
         case N_ARR: {

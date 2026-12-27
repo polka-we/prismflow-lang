@@ -295,42 +295,7 @@ static void bracket_pass(VM *vm, TokVec *tv) {
     tv->n = w;
 }
 
-/* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
-static int is_low(const Tok *t) { return t->t == TK_ID && (id_is(t, "where") || id_is(t, "select")); }
-static int prev_blocks_dot(const Tok *pv) { /* перед .имя / ["имя"] нет выражения */
-    if (!pv) return 1;
-    if ((pv->t == TK_OP && !is_close(pv)) || pv->t == TK_COP) return 1;
-    if (pv->t == TK_KW && (kw_is(pv, "and") || kw_is(pv, "or") || kw_is(pv, "not") || kw_is(pv, "is") || kw_is(pv, "in"))) return 1;
-    return 0;
-}
-/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); имя в остальных местах */
 static int hole_binop(const Tok *t);
-static int soft_starts_expr(const Tok *t) {
-    if (hole_binop(t) || (t->t == TK_OP && !strcmp(t->o, "."))) return 1;
-    if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return 1;
-    if (t->t == TK_KW) return kw_is(t, "true") || kw_is(t, "false") || kw_is(t, "none") || kw_is(t, "not");
-    if (t->t == TK_OP) return !strcmp(t->o, "(") || !strcmp(t->o, "[") || !strcmp(t->o, "-") || !strcmp(t->o, "!");
-    return 0;
-}
-static void soft_low_pass(VM *vm, TokVec *tv) {
-    Tok *a = tv->v; int n = tv->n;
-    for (int k = 1; k + 1 < n; k++) {
-        if (a[k].t != TK_ID || !(id_is(&a[k], "sel") || id_is(&a[k], "wh"))) continue;
-        const Tok *pv = &a[k - 1];
-        int cont = pv->t == TK_NL && k >= 2;   /* продолжение цепочки с новой строки */
-        if (!(cont || pv->t == TK_ID || pv->t == TK_INT || pv->t == TK_FLT || pv->t == TK_STR || pv->t == TK_ISTR || is_close(pv))) continue;
-        if (!soft_starts_expr(&a[k + 1])) continue;
-        int first = cont || k == 1 || a[k - 2].t == TK_NL;
-        int hdr = 0, d = 0;
-        if (first) for (int q = k + 1; q < n && a[q].t != TK_NL && a[q].t != TK_EOF; q++) {
-            if (is_open(&a[q])) d++; else if (is_close(&a[q])) d--;
-            else if (d == 0 && a[q].t == TK_OP && !strcmp(a[q].o, "=")) { hdr = 1; break; }
-        }
-        if (hdr) continue;
-        int line = a[k].line, col = a[k].col;
-        a[k] = mk_id(vm, id_is(&a[k], "sel") ? "select" : "where", line); a[k].col = col;
-    }
-}
 /* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
 static int hole_binop(const Tok *t) {
     static const char *B[] = { "<", "<=", ">", ">=", "==", "!=", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", "??", NULL };
@@ -355,67 +320,6 @@ static void hole_pass(VM *vm, TokVec *tv) {
     }
     tv->v = nv; tv->n = m;
 }
-static void where_pass(VM *vm, TokVec *tv) {
-    for (int guard = 0; guard < 5000; guard++) {
-        Tok *a = tv->v; int n = tv->n;
-        int i = -1;
-        for (int k = 0; k < n; k++) if (is_low(&a[k])) { i = k; break; }
-        if (i < 0) break;
-        if (i > 0 && a[i - 1].t == TK_OP && !strcmp(a[i - 1].o, ".")) synerr(vm, a[i].line, "`%s` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name", a[i].str ? a[i].str->s : "select");
-        Tok kw = a[i];
-        int s = i, d = 0;
-        for (int k = i - 1; k >= 0; k--) {
-            Tok *x = &a[k];
-            if (is_close(x)) { d++; s = k; continue; }
-            if (is_open(x)) { if (d == 0) { s = k + 1; break; } d--; s = k; continue; }
-            if (d > 0) { s = k; continue; }
-            if (x->t == TK_NL) {
-                Tok *nx = &a[k + 1];
-                if (is_low(nx) || op_is(nx, ".") || op_is(nx, "::")) { s = k + 1; continue; }
-                s = k + 1; break;
-            }
-            if ((x->t == TK_OP && is_assign_op(x)) || (x->t == TK_COP && x->i) || (x->t == TK_OP && ( !strcmp(x->o, "->") || !strcmp(x->o, ",")))) { s = k + 1; break; }
-            if (x->t == TK_KW && (kw_is(x, "return") || kw_is(x, "else") || kw_is(x, "is"))) { s = k + 1; break; }
-            s = k;
-        }
-        while (s < n && a[s].t == TK_NL) s++;
-        if (s >= i) synerr(vm, kw.line, "expected expression before %s", kw.str->s, kw.str->s);
-        int e = n; d = 0;
-        for (int k = i + 1; k < n; k++) {
-            Tok *x = &a[k];
-            if (x->t == TK_EOF) { e = k; break; }
-            if (is_open(x)) { d++; continue; }
-            if (is_close(x)) { if (d == 0) { e = k; break; } d--; continue; }
-            if (d == 0 && (x->t == TK_NL || is_low(x) || op_is(x, "::") || op_is(x, ","))) { e = k; break; }
-        }
-        int rn = e - (i + 1);
-        if (rn <= 0) synerr(vm, kw.line, "expected expression after %s", kw.str->s);
-        Tok *r = a + i + 1;
-        Tok *ins = (Tok *)amalloc(vm, sizeof(Tok) * (size_t)((i - s) + rn * 2 + 8));
-        int ni = 0;
-        int line = kw.line, col0 = a[s].col;
-        Tok open = mk_tok(TK_OP, "(", line); open.col = col0; open.gen = 1;
-        ins[ni++] = open;
-        for (int k = s; k < i; k++) ins[ni++] = a[k];
-        ins[ni++] = mk_tok(TK_OP, ")", line);
-        ins[ni++] = mk_tok(TK_OP, ".", line);
-        ins[ni++] = mk_id(vm, id_is(&kw, "where") ? "filter" : "map", line);
-        ins[ni++] = mk_tok(TK_OP, "(", line);
-        for (int m = 0; m < rn; m++) {
-            Tok *x = &r[m];
-            Tok *pv = m > 0 ? &r[m - 1] : NULL;
-            if (op_is(x, "[") && m + 2 < rn && r[m + 1].t == TK_STR && op_is(&r[m + 2], "]")) {
-                if (prev_blocks_dot(pv)) ins[ni++] = mk_id(vm, "_", x->line);
-            } else if (op_is(x, ".") && m + 1 < rn && r[m + 1].t == TK_ID) {
-                if (prev_blocks_dot(pv)) ins[ni++] = mk_id(vm, "_", x->line);
-            }
-            ins[ni++] = *x;
-        }
-        ins[ni++] = mk_tok(TK_OP, ")", line);
-        tv_splice(vm, tv, s, e - s, ins, ni);
-    }
-}
-
 /* 3. отступы -> блоки */
 typedef struct Ln { int s, e; } Ln;
 static int line_is_header(const Tok *L, int n) {
@@ -586,8 +490,8 @@ static void lex_src(VM *vm, const char *src, int n, TokVec *out, int with_layout
     lex(vm, src, n, &raw, 1);
     strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
-    soft_low_pass(vm, &raw);
-    where_pass(vm, &raw);
+    
+    
     hole_pass(vm, &raw);
     if (with_layout) { lambda_block_pass(vm, &raw); layout_pass(vm, &raw, out); }
     else *out = raw;

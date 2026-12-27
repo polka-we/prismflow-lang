@@ -178,9 +178,9 @@ arr += 6     // добавить в конец
 arr -= 2     // убрать 2 с конца
 arr - 1      // новый массив без последнего
 arr + 9      // новый массив с 9 в конце
-arr.remove(0) // убрать по индексу
 arr.pop()     // убрать и вернуть последний
-arr.pop(1)    // убрать и вернуть по индексу
+arr.pop(0)    // убрать и вернуть по индексу
+arr.discard(x) // убрать первый равный x
 b := arr.copy() // независимая копия
 c := arr.deepcopy() // глубокая копия
 d := arr        // ссылка: оба имени меняют один массив</pre><p>Блоки пишутся <b>отступами</b>, фигурных скобок в языке нет. Типы: int, float, string, bool, none, массив, объект, error. Массивы и объекты передаются по ссылке; <code>b = a</code> для изменяемого <code>a</code> — ошибка: пишите <code>b := a</code> или <code>b = a.copy()</code>.</p></section>
@@ -209,12 +209,12 @@ find x =                    // ранний return
     none
 queue:: v                   // рабочий список: видит дописанное
     queue += v + 1
-a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>filter</code>/<code>flat_map</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
-      <section><h3>Стандартная библиотека</h3><pre>lcm factorial comb prod bit_count isqrt
+a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>keep</code>/<code>fmap</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
+      <section><h3>Стандартная библиотека</h3><pre>lcm factorial binom prod bit_count isqrt
 until iterate unfold
 slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate product
+transpose rotate cross
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod
 s.del(i) s.ins(i, t)   // строки: новая строка</pre><p>Библиотека написана на самом Prismflow. Встроенные имена можно перекрыть своей переменной: <code>sum := 0</code> допустимо.</p></section>
@@ -226,7 +226,7 @@ t[0].age   // 18</pre><p>Строки разной длины дают ошиб�
       <section><h3>Функции</h3><pre>sum a b = a + b         // выражение
 sum(a, b) = a + b       // со скобками
 greet name =            // "=" в конце строки и тело с отступом
-    print(name)
+    putln(name)
 fact 0 = 1              // по случаям
 fact < 0 = none         // условие на аргумент: < > <= >= == != %
 fact n = n * fact(n - 1)
@@ -258,7 +258,7 @@ p.dist(q)                // то же, что dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.dcopy()</code>.</p></section>
+q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.deepcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("чётное")
     is x &gt; 100 -&gt;
@@ -285,7 +285,7 @@ split(разд)  // по разделителю
 upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
 int float num unjson interpret nums parse(шаблон)
-par copy dcopy</pre></section>
+par copy deepcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
 user = [name: "Аня", age: 20]  // объект
 [] [:]                          // пустые: массив, объект
@@ -299,7 +299,8 @@ names = users
     .keep(.age &gt; 17)
     .map(.name)</pre><p><code>keep(f)</code> — фильтр, <code>map(f)</code> — преобразование. Ведущая <code>.имя</code> значит <code>_.имя</code>, а <code>["имя"]</code> — <code>_["имя"]</code> (то же поле: <code>obj.x</code> равно <code>obj["x"]</code>).</p></section>
       <section><h3>Строки</h3><pre>`{x} + 1 = {x + 1}`   // подстановка
-"многострочная"
+"первая строка"       // строки-литералы подряд
+"вторая строка"       // склеиваются через \n
 "{x}".interpret()     // из переменной
 a ?? "запасное"       // для none/error
 user?.name            // none, если user none
@@ -316,23 +317,23 @@ s.skip(1) s.take(3) s - 1
       <section><h3>Переносы строк</h3><pre>range(10)
     .keep(i -&gt; i &gt; 3)
     ::i
-        putln(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> или оператора. Старый синтаксис со скобками <code>{}</code>: первая строка <code>// syntax: v1</code>.</p></section>
+        putln(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code> или оператора.</p></section>
       <section><h3>Время и ожидание</h3><pre>time.wait(500)        // пауза в мс: программы или функции
 f() =                 // тело с time.wait ждёт только f
     time.wait(100)
 job = f()             // вызов вернул задачу сразу
 await job             // дождаться и получить результат
 await [a, b]          // дождаться всех
-time.program()        // мс с начала программы (float)
-time.time()           // местное время устройства
-time.world()          // мировое время UTC+0
+time.program          // мс с начала программы (float)
+time.time             // местное время устройства
+time.world            // мировое время UTC+0
 t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // среднее время fn в мс
 time.test(fn)         // один повтор</pre><p><code>await</code> не к задаче возвращает значение как есть. Тело <code>::</code> с <code>time.wait</code> идёт по очереди; <code>xs::имя</code> запускает функцию параллельно для каждого элемента.</p></section>
-      <section><h3>Ввод и модули</h3><pre>name = request.line()
-request.lines().take_while(_ != "stop")
-request.words()  // все слова ввода потоком
-request.ints()   // все целые числа ввода потоком
+      <section><h3>Ввод и модули</h3><pre>name = req.line
+req.lines.take_while(_ != "stop")
+req.words        // все слова ввода потоком
+req.ints         // все целые числа ввода потоком
 lib = from("my_lib")
 lib.square(3)</pre></section>
     </div>
@@ -344,9 +345,9 @@ arr += 6     // append
 arr -= 2     // remove 2 from the end
 arr - 1      // new array without the last item
 arr + 9      // new array with 9 appended
-arr.remove(0) // remove by index
 arr.pop()     // remove and return the last
-arr.pop(1)    // remove and return by index
+arr.pop(0)    // remove and return by index
+arr.discard(x) // remove the first item equal to x
 b := arr.copy() // independent copy
 c := arr.deepcopy() // deep copy
 d := arr        // reference: both names change one array</pre><p>Blocks are written with <b>indentation</b>, there are no curly braces. Types: int, float, string, bool, none, array, object, error. Arrays and objects are passed by reference; <code>b = a</code> for a mutable <code>a</code> is an error: write <code>b := a</code> or <code>b = a.copy()</code>.</p></section>
@@ -377,7 +378,7 @@ find x =                    // early return
     none
 queue:: v                   // worklist: sees appended items
     queue += v + 1
-a, b := b, a                // multiple assignment</pre><p><code>next</code>/<code>stop</code> work in <code>::</code> bodies and in <code>map</code>/<code>filter</code>/<code>flat_map</code> stages. <code>return</code> inside an <code>is</code>/<code>match</code> branch leaves the whole function. Bare method names work as functions: <code>.map(split)</code>.</p></section>
+a, b := b, a                // multiple assignment</pre><p><code>next</code>/<code>stop</code> work in <code>::</code> bodies and in <code>map</code>/<code>keep</code>/<code>fmap</code> stages. <code>return</code> inside an <code>is</code>/<code>match</code> branch leaves the whole function. Bare method names work as functions: <code>.map(split)</code>.</p></section>
       <section><h3>Schemas</h3><pre>t = [
   [18, "Kirill"]
   [19, "Alena"]
@@ -418,7 +419,7 @@ p.dist(q)                // same as dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.dcopy()</code>.</p></section>
+q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.deepcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("even")
     is x &gt; 100 -&gt;
@@ -445,14 +446,14 @@ split()  // on any whitespace, no empty pieces
 split(sep)  // on the separator
 upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
-remove(i) ins(i, s)  // strings: return a new string
+del(i) ins(i, s)  // strings: return a new string
 int float num unjson interpret nums parse(шаблон)
-par copy dcopy</pre></section>
-      <section><h3>Standard library</h3><pre>lcm factorial comb prod bit_count isqrt
+par copy deepcopy</pre></section>
+      <section><h3>Standard library</h3><pre>lcm factorial binom prod bit_count isqrt
 until iterate unfold
 slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate product
+transpose rotate cross
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod</pre><p>The library is written in Prismflow itself. Built-in names can be shadowed by your own variable: <code>sum := 0</code> is fine.</p></section>
       <section><h3>Arrays and objects</h3><pre>nums = [1, 2, 3]
@@ -468,14 +469,15 @@ names = users
     .keep(.age &gt; 17)
     .map(.name)</pre><p><code>keep(f)</code> filters, <code>map(f)</code> transforms. A leading <code>.name</code> means <code>_.name</code>, and <code>["name"]</code> means <code>_["name"]</code> (the same field: <code>obj.x</code> equals <code>obj["x"]</code>).</p></section>
       <section><h3>Strings</h3><pre>`{x} + 1 = {x + 1}`   // interpolation
-"multi-line"
+"first line"          // string-only lines in a row
+"second line"         // are joined with \n
 "{x}".interpret()     // from a variable
 a ?? "fallback"       // for none/error
 user?.name            // none if user is none
 [...a, 0, ...b]       // spread
 [...old, age: 19]
 [...a, ...b]          // merge objects
-s.re_all("\\d+")   // regular expressions: find_re, replace_re, split_re...
+s.re_all("\\d+")   // regular expressions: re_find, re_sub, re_split...
 xs.concat(ys)         // join arrays, inner ones stay
 xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
 f.on_error(e -&gt; 0)       // catch errors
@@ -485,23 +487,23 @@ s.skip(1) s.take(3) s - 1
       <section><h3>Line breaks</h3><pre>range(10)
     .keep(i -&gt; i &gt; 3)
     ::i
-        putln(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> or an operator continue the expression. Old brace syntax: put <code>// syntax: v1</code> on the first line.</p></section>
+        putln(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code> or an operator continue the expression.</p></section>
       <section><h3>Time and waiting</h3><pre>time.wait(500)        // pause in ms: the program or a function
 f() =                 // a body with time.wait waits only f
     time.wait(100)
 job = f()             // the call returned a task at once
 await job             // wait and get the result
 await [a, b]          // wait for all
-time.program()        // ms since program start (float)
-time.time()           // the device's local time
-time.world()          // world time UTC+0
+time.program          // ms since program start (float)
+time.time             // the device's local time
+time.world            // world time UTC+0
 t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // average time of fn in ms
 time.test(fn)         // a single run</pre><p><code>await</code> on a non-task returns the value as is. A <code>::</code> body with <code>time.wait</code> runs in sequence; <code>xs::name</code> starts the function in parallel for each item.</p></section>
-      <section><h3>Input, files, modules</h3><pre>name = request.line()
-request.lines().take_while(_ != "stop")
-request.words()  // all words of the input as a stream
-request.ints()   // all integers of the input as a stream
+      <section><h3>Input, files, modules</h3><pre>name = req.line
+req.lines.take_while(_ != "stop")
+req.words        // all words of the input as a stream
+req.ints         // all integers of the input as a stream
 lib = from("my_lib")
 lib.square(3)
 file.read("a.txt") http.get(url)  // host must allow it

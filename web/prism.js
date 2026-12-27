@@ -103,7 +103,7 @@ function decSqrt(d) {
 class PrismError extends Error {
   constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; this.col = null; }
 }
-class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)', line); this.ctl = ctl; } }
+class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (map, keep, ...)', line); this.ctl = ctl; } }
 /* «Did you mean»: как в Python — ближайшее по расстоянию Левенштейна имя, если оно достаточно близко */
 function levDist(a, b) {
   if (a.length > 60 || b.length > 60) return 99;
@@ -147,6 +147,8 @@ function afterHint(t) {   /* пояснение к «unexpected X after expressi
     if (t.v === ')' || t.v === ']' || t.v === '}') return ' (there is a closing bracket without an opening one)';
     if (t.v === '->') return ' (the statement is already complete). `->` belongs to a function: x -> expression';
   }
+  if (t.t === 'id' && (t.v === 'where' || t.v === 'wh')) return ' (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2) or users.keep(.age > 17))';
+  if (t.t === 'id' && (t.v === 'select' || t.v === 'sel')) return ' (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2) or users.map(.name))';
   if (t.t === 'id' || t.t === 'int' || t.t === 'num' || t.t === 'flt' || t.t === 'str' || t.t === 'istr') return ' (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)';
   return '';
 }
@@ -843,6 +845,7 @@ class Parser {
       else if (t.t === 'kw' && (t.v === 'and' || t.v === 'or' || t.v === 'in' || t.v === 'is')) op = t.v;
       else if (t.t === 'id' && t.v === 'has' && k === 0) op = 'has';   /* xs has x: после операнда */
       if (op === null) break;
+      if (op === 'in') throw syntaxErr('there is no `in`: write `xs has x` (the collection comes first; the opposite is `not xs has x`)', this.peek(k).line);
       if (k > 0 && (op === '-' || op === 'is')) break;
       const p = BIN_PREC[op];
       if (p < min) break;
@@ -1184,13 +1187,28 @@ class Parser {
     const body = this.parseStatements(true); this.expectOp('}');
     return { type: 'Lambda', params, body, isBlock: true, line };
   }
+  lambdaCmdAhead() {
+    const a = this.peek(0), b = this.peek(1);
+    if (a.t !== 'id' || !(['id', 'int', 'num', 'flt', 'str', 'istr'].includes(b.t) || (b.t === 'kw' && ['true', 'false', 'none'].includes(b.v)))) return false;
+    if (b.t === 'id' && b.v === 'has') return false;
+    if (!this.cmdAhead()) return false;
+    let depth = 0, comma = false;
+    for (let k = 0; ; k++) {
+      const x = this.peek(k);
+      if (x.t === 'nl' || x.t === 'eof') return true;
+      if (x.t !== 'op') continue;
+      if (x.v === '(' || x.v === '[' || x.v === '{') depth++;
+      else if (x.v === ')' || x.v === ']' || x.v === '}') { if (depth === 0) return !comma || x.v === '}'; depth--; }
+      else if (depth === 0 && x.v === ',') comma = true;
+    }
+  }
   parseLambdaHere() {
     const t = this.peek();
     const params = this.parseLambdaHead();
     const tryb = this.ntry || 0;
     let body, isBlock = false;
     if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
-    else body = this.withArrows(() => this.parseExpr());
+    else body = this.withArrows(() => (this.lambdaCmdAhead() ? this.parseCommand() : this.parseExpr()));
     ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     return { type: 'Lambda', params, body, isBlock, line: t.line };
   }
@@ -1325,10 +1343,8 @@ class Parser {
     return { type: 'Match', subject, arms, line: mt.line };
   }
 }
-/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v], where/select) в токены ядра ===== */
+/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v]) в токены ядра ===== */
 const SYNTAX_DEFAULT = (typeof process !== 'undefined' && process.env && process.env.PRISM_SYNTAX) || 'v2';
-const LOWWORDS = new Set(['where', 'select']);
-const isLow = t => t && t.t === 'id' && LOWWORDS.has(t.v);
 const OPEN = '([{', CLOSE = ')]}';
 const endsExpr = t => !!t && (t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'next' || t.v === 'stop')) || (t.t === 'op' && CLOSE.includes(t.v)));
 const mk = (t, v, line, extra) => Object.assign({ t, v, line, col: 0, sp: true }, extra || {});
@@ -1396,28 +1412,6 @@ function bracketPass(src) {
   return out.filter(t => !t.del);
 }
 
-/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); в остальных местах это обычное имя */
-function softLowPass(src) {
-  const a = src.slice();
-  const startsExpr = t => t && (((t.t === 'op' || t.t === 'kw') && HOLE_BIN.has(t.v)) || (t.t === 'op' && t.v === '.') || t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
-  for (let k = 1; k + 1 < a.length; k++) {
-    const t = a[k];
-    if (t.t !== 'id' || (t.v !== 'sel' && t.v !== 'wh')) continue;
-    const pv = a[k - 1];
-    const cont = pv.t === 'nl' && k >= 2;
-    if (!(cont || endsExpr(pv))) continue;
-    if (!startsExpr(a[k + 1])) continue;
-    const first = cont || k === 1 || a[k - 2].t === 'nl';
-    let hdr = false;
-    if (first) for (let q = k + 1, d = 0; q < a.length && a[q].t !== 'nl' && a[q].t !== 'eof'; q++) {
-      if (a[q].t === 'op' && OPEN.includes(a[q].v)) d++; else if (a[q].t === 'op' && CLOSE.includes(a[q].v)) d--;
-      else if (d === 0 && a[q].t === 'op' && a[q].v === '=') { hdr = true; break; }
-    }
-    if (hdr) continue;
-    a[k] = Object.assign({}, t, { v: t.v === 'sel' ? 'select' : 'where' });
-  }
-  return a;
-}
 /* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
 const HOLE_BIN = new Set(['<', '<=', '>', '>=', '==', '!=', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '??', 'and', 'or', 'in']);
 function holePass(src) {
@@ -1429,52 +1423,6 @@ function holePass(src) {
     out.push(x);
   }
   return out;
-}
-/* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
-function wherePass(src) {
-  const a = src.slice();
-  for (let guard = 0; guard < 5000; guard++) {
-    const i = a.findIndex(isLow); if (i < 0) break;
-    const kw = a[i];
-    if (i > 0 && a[i - 1].t === 'op' && a[i - 1].v === '.') throw syntaxErr('`' + kw.v + '` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name', kw.line);
-    let s = i, d = 0;
-    for (let k = i - 1; k >= 0; k--) {
-      const x = a[k];
-      if (x.t === 'op' && CLOSE.includes(x.v)) { d++; s = k; continue; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { if (d === 0) { s = k + 1; break; } d--; s = k; continue; }
-      if (d > 0) { s = k; continue; }
-      if (x.t === 'nl') { const nx = a[k + 1]; if (nx && (isLow(nx) || (nx.t === 'op' && (nx.v === '.' || nx.v === '::')))) { s = k + 1; continue; } s = k + 1; break; }
-      if ((x.t === 'op' && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === ',')) || (x.t === 'cop' && x.comp)) { s = k + 1; break; }
-      if (x.t === 'kw' && (x.v === 'return' || x.v === 'else' || x.v === 'is')) { s = k + 1; break; }
-      s = k;
-    }
-    while (a[s] && a[s].t === 'nl') s++;
-    if (s >= i) throw syntaxErr('expected expression before ' + kw.v, kw.line);
-    let e = a.length; d = 0;
-    for (let k = i + 1; k < a.length; k++) {
-      const x = a[k];
-      if (x.t === 'eof') { e = k; break; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { d++; continue; }
-      if (x.t === 'op' && CLOSE.includes(x.v)) { if (d === 0) { e = k; break; } d--; continue; }
-      if (d === 0 && (x.t === 'nl' || isLow(x) || (x.t === 'op' && (x.v === '::' || x.v === ',')))) { e = k; break; }
-    }
-    const r = a.slice(i + 1, e);
-    if (!r.length) throw syntaxErr('expected expression after ' + kw.v, kw.line);
-    const rr = [];
-    r.forEach((x, m) => {
-      if (x.t === 'op' && x.v === '[' && r[m + 1] && r[m + 1].t === 'str' && r[m + 2] && r[m + 2].t === 'op' && r[m + 2].v === ']') { // ["имя"] = _["имя"]
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      } else if (x.t === 'op' && x.v === '.' && r[m + 1] && r[m + 1].t === 'id') {
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      }
-      rr.push(x);
-    });
-    const L = a.slice(s, i);
-    a.splice(s, e - s, mk('op', '(', L[0].line, { col: L[0].col }), ...L, mk('op', ')', kw.line), mk('op', '.', kw.line), mk('id', kw.v === 'where' ? 'filter' : 'map', kw.line), mk('op', '(', kw.line), ...rr, mk('op', ')', kw.line));
-  }
-  return a;
 }
 
 /* 3. отступы -> блоки */
@@ -1600,7 +1548,7 @@ function strJoinPass(toks) {
 }
 
 function toV1(toks, opts) {
-  let t = holePass(wherePass(softLowPass(bracketPass(strJoinPass(toks)))));
+  let t = holePass(bracketPass(strJoinPass(toks)));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }
@@ -1771,10 +1719,12 @@ class Interp {
     { const pre = name.startsWith('prefix '), post = name.startsWith('postfix '); if (pre || post || !/^[\p{L}_]/u.test(name)) return this.err((pre ? 'prefix ' : post ? 'postfix ' : '') + 'operator "' + (pre ? name.slice(7) : post ? name.slice(8) : name) + '" is not declared', n); }
     const c = []; for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) c.push(k);
     const sg = suggestName(name, c);
+    if (!sg && (name === 'where' || name === 'select')) return this.err('undefined variable "' + name + '" (there is no `' + name + '`: ' + (name === 'where' ? 'to filter write xs.keep(condition), e.g. xs.keep(<2))' : 'to transform write xs.map(f), e.g. xs.map(_ * 2))'), n);
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
-    if (name === 'reduce') return this.err(what + ' has no method .reduce (it is now .fold(init, f))', n);
+    const now = {filter: '.keep(condition)', where: '.keep(condition)', select: '.map(f)', reduce: '.fold(init, f)', flat_map: '.fmap(f)', contains: '.has(x)', catch_error: '.on_error(h)', reverse: '.rev()', unique: '.uniq()', enumerate: '.enum()', group_by: '.by(f)', to_list: '.list()', insert: '.ins(i, x)', index_of: '.pos(x)', last_index_of: '.rpos(x)', partition: '.part(condition)', window: '.windows(n)', chunk: '.chunks(n)', pad_left: '.padl(n)', pad_right: '.padr(n)', capitalize: '.cap()', starts_with: '.starts(s)', ends_with: '.ends(s)', strip_prefix: '.unpref(s)', strip_suffix: '.unsuf(s)', split_once: '.cut(sep)', to_string: 'str(x)', to_int: 'int(x)', to_float: 'float(x)', to_number: 'num(x)', len: '#x'};
+    if (Object.prototype.hasOwnProperty.call(now, name)) return this.err(what + ' has no method .' + name + ' (it is now ' + now[name] + ')', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
@@ -2205,11 +2155,11 @@ class Interp {
     if (Array.isArray(b)) return b.some(x => eq(x, a));
     if (b instanceof Uint8Array) {
       if (typeof a === 'bigint') return a >= 0n && a < 256n && b.includes(Number(a));
-      if (!(a instanceof Uint8Array)) throw this.err('"x in bytes" requires an int or bytes on the left, got ' + typeOf(a), n);
+      if (!(a instanceof Uint8Array)) throw this.err('`bytes has x` needs x to be an int or bytes, got ' + typeOf(a), n);
       if (a.length === 0) return true;
       for (let i = 0; i + a.length <= b.length; i++) { let j = 0; while (j < a.length && b[i + j] === a[j]) j++; if (j === a.length) return true; } return false;
     }
-    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('"x in string" requires a string on the left, got ' + typeOf(a), n); return b.includes(a); }
+    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('`text has x` needs x to be a string, got ' + typeOf(a), n); return b.includes(a); }
     if (isPlain(b)) return Object.prototype.hasOwnProperty.call(b, str(a));
     if (b instanceof Stream) {
       if (b.range && isNum(a)) {
@@ -2221,7 +2171,7 @@ class Interp {
       for (const y of b) if (eq(y, a)) return true;
       return false;
     }
-    throw this.err('"in" is not supported for ' + typeOf(b), n);
+    throw this.err('"has" is not supported for ' + typeOf(b), n);
   }
   evRaw(n, env) { return n.type === 'Call' ? this.evCall(n, env) : this.ev(n, env); }
   evIs(n, env) {
@@ -4014,7 +3964,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.21.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.21.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -4193,7 +4143,7 @@ Object.assign(Interp.prototype, {
     }
   },
   catchHandler(a, n) {
-    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)', n);
+    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.on_error(h) needs one function: h receives the error, e.g. risky.on_error(e -> 0)', n);
     return a[0];
   },
   /* защищённый вызов: [значение, true] или [значение-ошибка, false] */
@@ -4220,7 +4170,7 @@ Object.assign(Interp.prototype, {
         return nat(o.name || 'call', args => { const [r, ok] = this.protCall(o, args, n); return ok ? r : this.callFn(h, [r], false, n); });
       });
       const u = this.ufcs(o, name, n, env); if (u) return u;
-      throw this.err('function has only .from(value) and .catch_error(handler)', n);
+      throw this.err('function has only .from(value) and .on_error(handler)', n);
     }
     if (o instanceof Stream) return this.iterMember(o, name, false, n, env) || (!ARR_ONLY.has(name) && this.ufcs(o, name, n, env)) || this.arrMember(Array.from(o), name, n, env, true);
     if (Array.isArray(o)) return this.iterMember(o, name, true, n, env) || this.arrMember(o, name, n, env, false);

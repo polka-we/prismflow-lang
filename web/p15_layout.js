@@ -1,7 +1,5 @@
-/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v], where/select) в токены ядра ===== */
+/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v]) в токены ядра ===== */
 const SYNTAX_DEFAULT = (typeof process !== 'undefined' && process.env && process.env.PRISM_SYNTAX) || 'v2';
-const LOWWORDS = new Set(['where', 'select']);
-const isLow = t => t && t.t === 'id' && LOWWORDS.has(t.v);
 const OPEN = '([{', CLOSE = ')]}';
 const endsExpr = t => !!t && (t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'next' || t.v === 'stop')) || (t.t === 'op' && CLOSE.includes(t.v)));
 const mk = (t, v, line, extra) => Object.assign({ t, v, line, col: 0, sp: true }, extra || {});
@@ -69,28 +67,6 @@ function bracketPass(src) {
   return out.filter(t => !t.del);
 }
 
-/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); в остальных местах это обычное имя */
-function softLowPass(src) {
-  const a = src.slice();
-  const startsExpr = t => t && (((t.t === 'op' || t.t === 'kw') && HOLE_BIN.has(t.v)) || (t.t === 'op' && t.v === '.') || t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
-  for (let k = 1; k + 1 < a.length; k++) {
-    const t = a[k];
-    if (t.t !== 'id' || (t.v !== 'sel' && t.v !== 'wh')) continue;
-    const pv = a[k - 1];
-    const cont = pv.t === 'nl' && k >= 2;
-    if (!(cont || endsExpr(pv))) continue;
-    if (!startsExpr(a[k + 1])) continue;
-    const first = cont || k === 1 || a[k - 2].t === 'nl';
-    let hdr = false;
-    if (first) for (let q = k + 1, d = 0; q < a.length && a[q].t !== 'nl' && a[q].t !== 'eof'; q++) {
-      if (a[q].t === 'op' && OPEN.includes(a[q].v)) d++; else if (a[q].t === 'op' && CLOSE.includes(a[q].v)) d--;
-      else if (d === 0 && a[q].t === 'op' && a[q].v === '=') { hdr = true; break; }
-    }
-    if (hdr) continue;
-    a[k] = Object.assign({}, t, { v: t.v === 'sel' ? 'select' : 'where' });
-  }
-  return a;
-}
 /* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
 const HOLE_BIN = new Set(['<', '<=', '>', '>=', '==', '!=', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '??', 'and', 'or', 'in']);
 function holePass(src) {
@@ -102,52 +78,6 @@ function holePass(src) {
     out.push(x);
   }
   return out;
-}
-/* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
-function wherePass(src) {
-  const a = src.slice();
-  for (let guard = 0; guard < 5000; guard++) {
-    const i = a.findIndex(isLow); if (i < 0) break;
-    const kw = a[i];
-    if (i > 0 && a[i - 1].t === 'op' && a[i - 1].v === '.') throw syntaxErr('`' + kw.v + '` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name', kw.line);
-    let s = i, d = 0;
-    for (let k = i - 1; k >= 0; k--) {
-      const x = a[k];
-      if (x.t === 'op' && CLOSE.includes(x.v)) { d++; s = k; continue; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { if (d === 0) { s = k + 1; break; } d--; s = k; continue; }
-      if (d > 0) { s = k; continue; }
-      if (x.t === 'nl') { const nx = a[k + 1]; if (nx && (isLow(nx) || (nx.t === 'op' && (nx.v === '.' || nx.v === '::')))) { s = k + 1; continue; } s = k + 1; break; }
-      if ((x.t === 'op' && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === ',')) || (x.t === 'cop' && x.comp)) { s = k + 1; break; }
-      if (x.t === 'kw' && (x.v === 'return' || x.v === 'else' || x.v === 'is')) { s = k + 1; break; }
-      s = k;
-    }
-    while (a[s] && a[s].t === 'nl') s++;
-    if (s >= i) throw syntaxErr('expected expression before ' + kw.v, kw.line);
-    let e = a.length; d = 0;
-    for (let k = i + 1; k < a.length; k++) {
-      const x = a[k];
-      if (x.t === 'eof') { e = k; break; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { d++; continue; }
-      if (x.t === 'op' && CLOSE.includes(x.v)) { if (d === 0) { e = k; break; } d--; continue; }
-      if (d === 0 && (x.t === 'nl' || isLow(x) || (x.t === 'op' && (x.v === '::' || x.v === ',')))) { e = k; break; }
-    }
-    const r = a.slice(i + 1, e);
-    if (!r.length) throw syntaxErr('expected expression after ' + kw.v, kw.line);
-    const rr = [];
-    r.forEach((x, m) => {
-      if (x.t === 'op' && x.v === '[' && r[m + 1] && r[m + 1].t === 'str' && r[m + 2] && r[m + 2].t === 'op' && r[m + 2].v === ']') { // ["имя"] = _["имя"]
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      } else if (x.t === 'op' && x.v === '.' && r[m + 1] && r[m + 1].t === 'id') {
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      }
-      rr.push(x);
-    });
-    const L = a.slice(s, i);
-    a.splice(s, e - s, mk('op', '(', L[0].line, { col: L[0].col }), ...L, mk('op', ')', kw.line), mk('op', '.', kw.line), mk('id', kw.v === 'where' ? 'filter' : 'map', kw.line), mk('op', '(', kw.line), ...rr, mk('op', ')', kw.line));
-  }
-  return a;
 }
 
 /* 3. отступы -> блоки */
@@ -273,7 +203,7 @@ function strJoinPass(toks) {
 }
 
 function toV1(toks, opts) {
-  let t = holePass(wherePass(softLowPass(bracketPass(strJoinPass(toks)))));
+  let t = holePass(bracketPass(strJoinPass(toks)));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }

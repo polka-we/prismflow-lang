@@ -610,7 +610,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.21.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.21.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -789,7 +789,7 @@ Object.assign(Interp.prototype, {
     }
   },
   catchHandler(a, n) {
-    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)', n);
+    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.on_error(h) needs one function: h receives the error, e.g. risky.on_error(e -> 0)', n);
     return a[0];
   },
   /* защищённый вызов: [значение, true] или [значение-ошибка, false] */
@@ -816,7 +816,7 @@ Object.assign(Interp.prototype, {
         return nat(o.name || 'call', args => { const [r, ok] = this.protCall(o, args, n); return ok ? r : this.callFn(h, [r], false, n); });
       });
       const u = this.ufcs(o, name, n, env); if (u) return u;
-      throw this.err('function has only .from(value) and .catch_error(handler)', n);
+      throw this.err('function has only .from(value) and .on_error(handler)', n);
     }
     if (o instanceof Stream) return this.iterMember(o, name, false, n, env) || (!ARR_ONLY.has(name) && this.ufcs(o, name, n, env)) || this.arrMember(Array.from(o), name, n, env, true);
     if (Array.isArray(o)) return this.iterMember(o, name, true, n, env) || this.arrMember(o, name, n, env, false);

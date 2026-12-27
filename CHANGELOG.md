@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.4 — 2026-12-27
+
+- Removed: `where` / `select` (they still worked and produced a confusing `expected "]", got ","` error). The error now says to use `.keep` / `.map`.
+- Removed: `x in xs`. Write `xs has x`.
+- Fixed: a lambda body can call without parentheses: `range(2):: v -> putln v`, `f = x -> putln x`.
+- Errors for removed methods name the replacement (`.filter` is now `.keep`, and so on); messages no longer suggest old names.
+- Docs: the tutorial no longer lists old names (moved to `docs/migrating-0.19.md`); fixed the playground reference; input is shown as `req.line`.
+
+## 0.21.3 — 2026-12-26
+
+- Documentation brought in line with the language: removed names (`.catch_error`, the `*_re` methods' old names, `comb`, `bisect_*`, `permutations`, `reduce`, `filter`, `where`/`select`, the "Short forms" section and others), `#` comments, wrong statements about `a[1.0]`, `_` in recursive calls and the JIT being off by default.
+- Installer: the check of a downloaded binary and the closing hint used `print`, which no longer exists.
+
 ## 0.21.2 — 2026-12-26
 
 - `sort` on integers or floats (and `sort(key)` with numeric keys) uses a radix sort: several times faster on large arrays, same result, still stable.

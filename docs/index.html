@@ -178,9 +178,9 @@ arr += 6     // добавить в конец
 arr -= 2     // убрать 2 с конца
 arr - 1      // новый массив без последнего
 arr + 9      // новый массив с 9 в конце
-arr.remove(0) // убрать по индексу
 arr.pop()     // убрать и вернуть последний
-arr.pop(1)    // убрать и вернуть по индексу
+arr.pop(0)    // убрать и вернуть по индексу
+arr.discard(x) // убрать первый равный x
 b := arr.copy() // независимая копия
 c := arr.deepcopy() // глубокая копия
 d := arr        // ссылка: оба имени меняют один массив</pre><p>Блоки пишутся <b>отступами</b>, фигурных скобок в языке нет. Типы: int, float, string, bool, none, массив, объект, error. Массивы и объекты передаются по ссылке; <code>b = a</code> для изменяемого <code>a</code> — ошибка: пишите <code>b := a</code> или <code>b = a.copy()</code>.</p></section>
@@ -209,12 +209,12 @@ find x =                    // ранний return
     none
 queue:: v                   // рабочий список: видит дописанное
     queue += v + 1
-a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>filter</code>/<code>flat_map</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
-      <section><h3>Стандартная библиотека</h3><pre>lcm factorial comb prod bit_count isqrt
+a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>keep</code>/<code>fmap</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
+      <section><h3>Стандартная библиотека</h3><pre>lcm factorial binom prod bit_count isqrt
 until iterate unfold
 slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate product
+transpose rotate cross
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod
 s.del(i) s.ins(i, t)   // строки: новая строка</pre><p>Библиотека написана на самом Prismflow. Встроенные имена можно перекрыть своей переменной: <code>sum := 0</code> допустимо.</p></section>
@@ -226,7 +226,7 @@ t[0].age   // 18</pre><p>Строки разной длины дают ошиб�
       <section><h3>Функции</h3><pre>sum a b = a + b         // выражение
 sum(a, b) = a + b       // со скобками
 greet name =            // "=" в конце строки и тело с отступом
-    print(name)
+    putln(name)
 fact 0 = 1              // по случаям
 fact < 0 = none         // условие на аргумент: < > <= >= == != %
 fact n = n * fact(n - 1)
@@ -258,7 +258,7 @@ p.dist(q)                // то же, что dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.dcopy()</code>.</p></section>
+q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.deepcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("чётное")
     is x &gt; 100 -&gt;
@@ -285,7 +285,7 @@ split(разд)  // по разделителю
 upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
 int float num unjson interpret nums parse(шаблон)
-par copy dcopy</pre></section>
+par copy deepcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
 user = [name: "Аня", age: 20]  // объект
 [] [:]                          // пустые: массив, объект
@@ -299,7 +299,8 @@ names = users
     .keep(.age &gt; 17)
     .map(.name)</pre><p><code>keep(f)</code> — фильтр, <code>map(f)</code> — преобразование. Ведущая <code>.имя</code> значит <code>_.имя</code>, а <code>["имя"]</code> — <code>_["имя"]</code> (то же поле: <code>obj.x</code> равно <code>obj["x"]</code>).</p></section>
       <section><h3>Строки</h3><pre>`{x} + 1 = {x + 1}`   // подстановка
-"многострочная"
+"первая строка"       // строки-литералы подряд
+"вторая строка"       // склеиваются через \n
 "{x}".interpret()     // из переменной
 a ?? "запасное"       // для none/error
 user?.name            // none, если user none
@@ -316,23 +317,23 @@ s.skip(1) s.take(3) s - 1
       <section><h3>Переносы строк</h3><pre>range(10)
     .keep(i -&gt; i &gt; 3)
     ::i
-        putln(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> или оператора. Старый синтаксис со скобками <code>{}</code>: первая строка <code>// syntax: v1</code>.</p></section>
+        putln(i)</pre><p>Блок открывает строка, которая кончается на <code>=</code> (заголовок функции), <code>-&gt;</code>, <code>::</code> (с именами или без) или <code>match</code>; тело пишется с бо́льшим отступом. Перенос внутри скобок не важен. Продолжением выражения считаются строки, которые начинаются с <code>.</code>, <code>::</code> или оператора.</p></section>
       <section><h3>Время и ожидание</h3><pre>time.wait(500)        // пауза в мс: программы или функции
 f() =                 // тело с time.wait ждёт только f
     time.wait(100)
 job = f()             // вызов вернул задачу сразу
 await job             // дождаться и получить результат
 await [a, b]          // дождаться всех
-time.program()        // мс с начала программы (float)
-time.time()           // местное время устройства
-time.world()          // мировое время UTC+0
+time.program          // мс с начала программы (float)
+time.time             // местное время устройства
+time.world            // мировое время UTC+0
 t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // среднее время fn в мс
 time.test(fn)         // один повтор</pre><p><code>await</code> не к задаче возвращает значение как есть. Тело <code>::</code> с <code>time.wait</code> идёт по очереди; <code>xs::имя</code> запускает функцию параллельно для каждого элемента.</p></section>
-      <section><h3>Ввод и модули</h3><pre>name = request.line()
-request.lines().take_while(_ != "stop")
-request.words()  // все слова ввода потоком
-request.ints()   // все целые числа ввода потоком
+      <section><h3>Ввод и модули</h3><pre>name = req.line
+req.lines.take_while(_ != "stop")
+req.words        // все слова ввода потоком
+req.ints         // все целые числа ввода потоком
 lib = from("my_lib")
 lib.square(3)</pre></section>
     </div>
@@ -344,9 +345,9 @@ arr += 6     // append
 arr -= 2     // remove 2 from the end
 arr - 1      // new array without the last item
 arr + 9      // new array with 9 appended
-arr.remove(0) // remove by index
 arr.pop()     // remove and return the last
-arr.pop(1)    // remove and return by index
+arr.pop(0)    // remove and return by index
+arr.discard(x) // remove the first item equal to x
 b := arr.copy() // independent copy
 c := arr.deepcopy() // deep copy
 d := arr        // reference: both names change one array</pre><p>Blocks are written with <b>indentation</b>, there are no curly braces. Types: int, float, string, bool, none, array, object, error. Arrays and objects are passed by reference; <code>b = a</code> for a mutable <code>a</code> is an error: write <code>b := a</code> or <code>b = a.copy()</code>.</p></section>
@@ -377,7 +378,7 @@ find x =                    // early return
     none
 queue:: v                   // worklist: sees appended items
     queue += v + 1
-a, b := b, a                // multiple assignment</pre><p><code>next</code>/<code>stop</code> work in <code>::</code> bodies and in <code>map</code>/<code>filter</code>/<code>flat_map</code> stages. <code>return</code> inside an <code>is</code>/<code>match</code> branch leaves the whole function. Bare method names work as functions: <code>.map(split)</code>.</p></section>
+a, b := b, a                // multiple assignment</pre><p><code>next</code>/<code>stop</code> work in <code>::</code> bodies and in <code>map</code>/<code>keep</code>/<code>fmap</code> stages. <code>return</code> inside an <code>is</code>/<code>match</code> branch leaves the whole function. Bare method names work as functions: <code>.map(split)</code>.</p></section>
       <section><h3>Schemas</h3><pre>t = [
   [18, "Kirill"]
   [19, "Alena"]
@@ -418,7 +419,7 @@ p.dist(q)                // same as dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.dcopy()</code>.</p></section>
+q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.deepcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("even")
     is x &gt; 100 -&gt;
@@ -445,14 +446,14 @@ split()  // on any whitespace, no empty pieces
 split(sep)  // on the separator
 upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
-remove(i) ins(i, s)  // strings: return a new string
+del(i) ins(i, s)  // strings: return a new string
 int float num unjson interpret nums parse(шаблон)
-par copy dcopy</pre></section>
-      <section><h3>Standard library</h3><pre>lcm factorial comb prod bit_count isqrt
+par copy deepcopy</pre></section>
+      <section><h3>Standard library</h3><pre>lcm factorial binom prod bit_count isqrt
 until iterate unfold
 slot slot_after partition_point
 heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate product
+transpose rotate cross
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod</pre><p>The library is written in Prismflow itself. Built-in names can be shadowed by your own variable: <code>sum := 0</code> is fine.</p></section>
       <section><h3>Arrays and objects</h3><pre>nums = [1, 2, 3]
@@ -468,14 +469,15 @@ names = users
     .keep(.age &gt; 17)
     .map(.name)</pre><p><code>keep(f)</code> filters, <code>map(f)</code> transforms. A leading <code>.name</code> means <code>_.name</code>, and <code>["name"]</code> means <code>_["name"]</code> (the same field: <code>obj.x</code> equals <code>obj["x"]</code>).</p></section>
       <section><h3>Strings</h3><pre>`{x} + 1 = {x + 1}`   // interpolation
-"multi-line"
+"first line"          // string-only lines in a row
+"second line"         // are joined with \n
 "{x}".interpret()     // from a variable
 a ?? "fallback"       // for none/error
 user?.name            // none if user is none
 [...a, 0, ...b]       // spread
 [...old, age: 19]
 [...a, ...b]          // merge objects
-s.re_all("\\d+")   // regular expressions: find_re, replace_re, split_re...
+s.re_all("\\d+")   // regular expressions: re_find, re_sub, re_split...
 xs.concat(ys)         // join arrays, inner ones stay
 xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
 f.on_error(e -&gt; 0)       // catch errors
@@ -485,23 +487,23 @@ s.skip(1) s.take(3) s - 1
       <section><h3>Line breaks</h3><pre>range(10)
     .keep(i -&gt; i &gt; 3)
     ::i
-        putln(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code>, <code>where</code>, <code>select</code> or an operator continue the expression. Old brace syntax: put <code>// syntax: v1</code> on the first line.</p></section>
+        putln(i)</pre><p>A block is opened by a line that ends with <code>=</code> (function header), <code>-&gt;</code>, <code>::</code> (with or without names) or <code>match</code>; the body is indented deeper. Line breaks inside brackets do not matter. Lines that start with <code>.</code>, <code>::</code> or an operator continue the expression.</p></section>
       <section><h3>Time and waiting</h3><pre>time.wait(500)        // pause in ms: the program or a function
 f() =                 // a body with time.wait waits only f
     time.wait(100)
 job = f()             // the call returned a task at once
 await job             // wait and get the result
 await [a, b]          // wait for all
-time.program()        // ms since program start (float)
-time.time()           // the device's local time
-time.world()          // world time UTC+0
+time.program          // ms since program start (float)
+time.time             // the device's local time
+time.world            // world time UTC+0
 t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // average time of fn in ms
 time.test(fn)         // a single run</pre><p><code>await</code> on a non-task returns the value as is. A <code>::</code> body with <code>time.wait</code> runs in sequence; <code>xs::name</code> starts the function in parallel for each item.</p></section>
-      <section><h3>Input, files, modules</h3><pre>name = request.line()
-request.lines().take_while(_ != "stop")
-request.words()  // all words of the input as a stream
-request.ints()   // all integers of the input as a stream
+      <section><h3>Input, files, modules</h3><pre>name = req.line
+req.lines.take_while(_ != "stop")
+req.words        // all words of the input as a stream
+req.ints         // all integers of the input as a stream
 lib = from("my_lib")
 lib.square(3)
 file.read("a.txt") http.get(url)  // host must allow it
@@ -615,7 +617,7 @@ function decSqrt(d) {
 class PrismError extends Error {
   constructor(msg, line, kind) { super(msg); this.line = line == null ? null : line; this.kind = kind || 'runtime'; this.file = null; this.col = null; }
 }
-class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (select, where, ...)', line); this.ctl = ctl; } }
+class LoopCtl extends PrismError { constructor(ctl, line) { super('`next`/`stop` are used outside a loop: they only work directly in the body of a `::` loop or of a stream stage (map, keep, ...)', line); this.ctl = ctl; } }
 /* «Did you mean»: как в Python — ближайшее по расстоянию Левенштейна имя, если оно достаточно близко */
 function levDist(a, b) {
   if (a.length > 60 || b.length > 60) return 99;
@@ -659,6 +661,8 @@ function afterHint(t) {   /* пояснение к «unexpected X after expressi
     if (t.v === ')' || t.v === ']' || t.v === '}') return ' (there is a closing bracket without an opening one)';
     if (t.v === '->') return ' (the statement is already complete). `->` belongs to a function: x -> expression';
   }
+  if (t.t === 'id' && (t.v === 'where' || t.v === 'wh')) return ' (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2) or users.keep(.age > 17))';
+  if (t.t === 'id' && (t.v === 'select' || t.v === 'sel')) return ' (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2) or users.map(.name))';
   if (t.t === 'id' || t.t === 'int' || t.t === 'num' || t.t === 'flt' || t.t === 'str' || t.t === 'istr') return ' (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)';
   return '';
 }
@@ -1355,6 +1359,7 @@ class Parser {
       else if (t.t === 'kw' && (t.v === 'and' || t.v === 'or' || t.v === 'in' || t.v === 'is')) op = t.v;
       else if (t.t === 'id' && t.v === 'has' && k === 0) op = 'has';   /* xs has x: после операнда */
       if (op === null) break;
+      if (op === 'in') throw syntaxErr('there is no `in`: write `xs has x` (the collection comes first; the opposite is `not xs has x`)', this.peek(k).line);
       if (k > 0 && (op === '-' || op === 'is')) break;
       const p = BIN_PREC[op];
       if (p < min) break;
@@ -1696,13 +1701,28 @@ class Parser {
     const body = this.parseStatements(true); this.expectOp('}');
     return { type: 'Lambda', params, body, isBlock: true, line };
   }
+  lambdaCmdAhead() {
+    const a = this.peek(0), b = this.peek(1);
+    if (a.t !== 'id' || !(['id', 'int', 'num', 'flt', 'str', 'istr'].includes(b.t) || (b.t === 'kw' && ['true', 'false', 'none'].includes(b.v)))) return false;
+    if (b.t === 'id' && b.v === 'has') return false;
+    if (!this.cmdAhead()) return false;
+    let depth = 0, comma = false;
+    for (let k = 0; ; k++) {
+      const x = this.peek(k);
+      if (x.t === 'nl' || x.t === 'eof') return true;
+      if (x.t !== 'op') continue;
+      if (x.v === '(' || x.v === '[' || x.v === '{') depth++;
+      else if (x.v === ')' || x.v === ']' || x.v === '}') { if (depth === 0) return !comma || x.v === '}'; depth--; }
+      else if (depth === 0 && x.v === ',') comma = true;
+    }
+  }
   parseLambdaHere() {
     const t = this.peek();
     const params = this.parseLambdaHead();
     const tryb = this.ntry || 0;
     let body, isBlock = false;
     if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
-    else body = this.withArrows(() => this.parseExpr());
+    else body = this.withArrows(() => (this.lambdaCmdAhead() ? this.parseCommand() : this.parseExpr()));
     ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     return { type: 'Lambda', params, body, isBlock, line: t.line };
   }
@@ -1837,10 +1857,8 @@ class Parser {
     return { type: 'Match', subject, arms, line: mt.line };
   }
 }
-/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v], where/select) в токены ядра ===== */
+/* ===== Prism v2: перевод нового синтаксиса (отступы, [k: v]) в токены ядра ===== */
 const SYNTAX_DEFAULT = (typeof process !== 'undefined' && process.env && process.env.PRISM_SYNTAX) || 'v2';
-const LOWWORDS = new Set(['where', 'select']);
-const isLow = t => t && t.t === 'id' && LOWWORDS.has(t.v);
 const OPEN = '([{', CLOSE = ')]}';
 const endsExpr = t => !!t && (t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'next' || t.v === 'stop')) || (t.t === 'op' && CLOSE.includes(t.v)));
 const mk = (t, v, line, extra) => Object.assign({ t, v, line, col: 0, sp: true }, extra || {});
@@ -1908,28 +1926,6 @@ function bracketPass(src) {
   return out.filter(t => !t.del);
 }
 
-/* sel / wh — короткие формы select / where: слово только между выражениями (a sel _*2); в остальных местах это обычное имя */
-function softLowPass(src) {
-  const a = src.slice();
-  const startsExpr = t => t && (((t.t === 'op' || t.t === 'kw') && HOLE_BIN.has(t.v)) || (t.t === 'op' && t.v === '.') || t.t === 'id' || t.t === 'num' || t.t === 'str' || t.t === 'istr' || (t.t === 'kw' && (t.v === 'true' || t.v === 'false' || t.v === 'none' || t.v === 'not')) || (t.t === 'op' && (t.v === '(' || t.v === '[' || t.v === '-' || t.v === '!')));
-  for (let k = 1; k + 1 < a.length; k++) {
-    const t = a[k];
-    if (t.t !== 'id' || (t.v !== 'sel' && t.v !== 'wh')) continue;
-    const pv = a[k - 1];
-    const cont = pv.t === 'nl' && k >= 2;
-    if (!(cont || endsExpr(pv))) continue;
-    if (!startsExpr(a[k + 1])) continue;
-    const first = cont || k === 1 || a[k - 2].t === 'nl';
-    let hdr = false;
-    if (first) for (let q = k + 1, d = 0; q < a.length && a[q].t !== 'nl' && a[q].t !== 'eof'; q++) {
-      if (a[q].t === 'op' && OPEN.includes(a[q].v)) d++; else if (a[q].t === 'op' && CLOSE.includes(a[q].v)) d--;
-      else if (d === 0 && a[q].t === 'op' && a[q].v === '=') { hdr = true; break; }
-    }
-    if (hdr) continue;
-    a[k] = Object.assign({}, t, { v: t.v === 'sel' ? 'select' : 'where' });
-  }
-  return a;
-}
 /* f(<2), a.find(*2), a sel .upper(): аргумент начинается с оператора (или .имя) — слева подразумевается `_` */
 const HOLE_BIN = new Set(['<', '<=', '>', '>=', '==', '!=', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '??', 'and', 'or', 'in']);
 function holePass(src) {
@@ -1941,52 +1937,6 @@ function holePass(src) {
     out.push(x);
   }
   return out;
-}
-/* 2. слова where / select: A where B select C -> (A).filter(B).map(C); ведущая .имя в B и C = _.имя */
-function wherePass(src) {
-  const a = src.slice();
-  for (let guard = 0; guard < 5000; guard++) {
-    const i = a.findIndex(isLow); if (i < 0) break;
-    const kw = a[i];
-    if (i > 0 && a[i - 1].t === 'op' && a[i - 1].v === '.') throw syntaxErr('`' + kw.v + '` is a word of the form `A where B select C`, not a method name; use .filter(...) and .map(...) instead, or pick another field name', kw.line);
-    let s = i, d = 0;
-    for (let k = i - 1; k >= 0; k--) {
-      const x = a[k];
-      if (x.t === 'op' && CLOSE.includes(x.v)) { d++; s = k; continue; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { if (d === 0) { s = k + 1; break; } d--; s = k; continue; }
-      if (d > 0) { s = k; continue; }
-      if (x.t === 'nl') { const nx = a[k + 1]; if (nx && (isLow(nx) || (nx.t === 'op' && (nx.v === '.' || nx.v === '::')))) { s = k + 1; continue; } s = k + 1; break; }
-      if ((x.t === 'op' && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === ',')) || (x.t === 'cop' && x.comp)) { s = k + 1; break; }
-      if (x.t === 'kw' && (x.v === 'return' || x.v === 'else' || x.v === 'is')) { s = k + 1; break; }
-      s = k;
-    }
-    while (a[s] && a[s].t === 'nl') s++;
-    if (s >= i) throw syntaxErr('expected expression before ' + kw.v, kw.line);
-    let e = a.length; d = 0;
-    for (let k = i + 1; k < a.length; k++) {
-      const x = a[k];
-      if (x.t === 'eof') { e = k; break; }
-      if (x.t === 'op' && OPEN.includes(x.v)) { d++; continue; }
-      if (x.t === 'op' && CLOSE.includes(x.v)) { if (d === 0) { e = k; break; } d--; continue; }
-      if (d === 0 && (x.t === 'nl' || isLow(x) || (x.t === 'op' && (x.v === '::' || x.v === ',')))) { e = k; break; }
-    }
-    const r = a.slice(i + 1, e);
-    if (!r.length) throw syntaxErr('expected expression after ' + kw.v, kw.line);
-    const rr = [];
-    r.forEach((x, m) => {
-      if (x.t === 'op' && x.v === '[' && r[m + 1] && r[m + 1].t === 'str' && r[m + 2] && r[m + 2].t === 'op' && r[m + 2].v === ']') { // ["имя"] = _["имя"]
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      } else if (x.t === 'op' && x.v === '.' && r[m + 1] && r[m + 1].t === 'id') {
-        const pv = r[m - 1];
-        if (!pv || ((pv.t === 'op' && !CLOSE.includes(pv.v)) || pv.t === 'cop') || (pv.t === 'kw' && ['and', 'or', 'not', 'is', 'in'].includes(pv.v))) rr.push(mk('id', '_', x.line));
-      }
-      rr.push(x);
-    });
-    const L = a.slice(s, i);
-    a.splice(s, e - s, mk('op', '(', L[0].line, { col: L[0].col }), ...L, mk('op', ')', kw.line), mk('op', '.', kw.line), mk('id', kw.v === 'where' ? 'filter' : 'map', kw.line), mk('op', '(', kw.line), ...rr, mk('op', ')', kw.line));
-  }
-  return a;
 }
 
 /* 3. отступы -> блоки */
@@ -2112,7 +2062,7 @@ function strJoinPass(toks) {
 }
 
 function toV1(toks, opts) {
-  let t = holePass(wherePass(softLowPass(bracketPass(strJoinPass(toks)))));
+  let t = holePass(bracketPass(strJoinPass(toks)));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }
@@ -2283,10 +2233,12 @@ class Interp {
     { const pre = name.startsWith('prefix '), post = name.startsWith('postfix '); if (pre || post || !/^[\p{L}_]/u.test(name)) return this.err((pre ? 'prefix ' : post ? 'postfix ' : '') + 'operator "' + (pre ? name.slice(7) : post ? name.slice(8) : name) + '" is not declared', n); }
     const c = []; for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) c.push(k);
     const sg = suggestName(name, c);
+    if (!sg && (name === 'where' || name === 'select')) return this.err('undefined variable "' + name + '" (there is no `' + name + '`: ' + (name === 'where' ? 'to filter write xs.keep(condition), e.g. xs.keep(<2))' : 'to transform write xs.map(f), e.g. xs.map(_ * 2))'), n);
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
-    if (name === 'reduce') return this.err(what + ' has no method .reduce (it is now .fold(init, f))', n);
+    const now = {filter: '.keep(condition)', where: '.keep(condition)', select: '.map(f)', reduce: '.fold(init, f)', flat_map: '.fmap(f)', contains: '.has(x)', catch_error: '.on_error(h)', reverse: '.rev()', unique: '.uniq()', enumerate: '.enum()', group_by: '.by(f)', to_list: '.list()', insert: '.ins(i, x)', index_of: '.pos(x)', last_index_of: '.rpos(x)', partition: '.part(condition)', window: '.windows(n)', chunk: '.chunks(n)', pad_left: '.padl(n)', pad_right: '.padr(n)', capitalize: '.cap()', starts_with: '.starts(s)', ends_with: '.ends(s)', strip_prefix: '.unpref(s)', strip_suffix: '.unsuf(s)', split_once: '.cut(sep)', to_string: 'str(x)', to_int: 'int(x)', to_float: 'float(x)', to_number: 'num(x)', len: '#x'};
+    if (Object.prototype.hasOwnProperty.call(now, name)) return this.err(what + ' has no method .' + name + ' (it is now ' + now[name] + ')', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
@@ -2717,11 +2669,11 @@ class Interp {
     if (Array.isArray(b)) return b.some(x => eq(x, a));
     if (b instanceof Uint8Array) {
       if (typeof a === 'bigint') return a >= 0n && a < 256n && b.includes(Number(a));
-      if (!(a instanceof Uint8Array)) throw this.err('"x in bytes" requires an int or bytes on the left, got ' + typeOf(a), n);
+      if (!(a instanceof Uint8Array)) throw this.err('`bytes has x` needs x to be an int or bytes, got ' + typeOf(a), n);
       if (a.length === 0) return true;
       for (let i = 0; i + a.length <= b.length; i++) { let j = 0; while (j < a.length && b[i + j] === a[j]) j++; if (j === a.length) return true; } return false;
     }
-    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('"x in string" requires a string on the left, got ' + typeOf(a), n); return b.includes(a); }
+    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('`text has x` needs x to be a string, got ' + typeOf(a), n); return b.includes(a); }
     if (isPlain(b)) return Object.prototype.hasOwnProperty.call(b, str(a));
     if (b instanceof Stream) {
       if (b.range && isNum(a)) {
@@ -2733,7 +2685,7 @@ class Interp {
       for (const y of b) if (eq(y, a)) return true;
       return false;
     }
-    throw this.err('"in" is not supported for ' + typeOf(b), n);
+    throw this.err('"has" is not supported for ' + typeOf(b), n);
   }
   evRaw(n, env) { return n.type === 'Call' ? this.evCall(n, env) : this.ev(n, env); }
   evIs(n, env) {
@@ -4526,7 +4478,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.21.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.21.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -4705,7 +4657,7 @@ Object.assign(Interp.prototype, {
     }
   },
   catchHandler(a, n) {
-    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)', n);
+    if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native)) throw this.err('.on_error(h) needs one function: h receives the error, e.g. risky.on_error(e -> 0)', n);
     return a[0];
   },
   /* защищённый вызов: [значение, true] или [значение-ошибка, false] */
@@ -4732,7 +4684,7 @@ Object.assign(Interp.prototype, {
         return nat(o.name || 'call', args => { const [r, ok] = this.protCall(o, args, n); return ok ? r : this.callFn(h, [r], false, n); });
       });
       const u = this.ufcs(o, name, n, env); if (u) return u;
-      throw this.err('function has only .from(value) and .catch_error(handler)', n);
+      throw this.err('function has only .from(value) and .on_error(handler)', n);
     }
     if (o instanceof Stream) return this.iterMember(o, name, false, n, env) || (!ARR_ONLY.has(name) && this.ufcs(o, name, n, env)) || this.arrMember(Array.from(o), name, n, env, true);
     if (Array.isArray(o)) return this.iterMember(o, name, true, n, env) || this.arrMember(o, name, n, env, false);

@@ -165,10 +165,12 @@ class Interp {
     { const pre = name.startsWith('prefix '), post = name.startsWith('postfix '); if (pre || post || !/^[\p{L}_]/u.test(name)) return this.err((pre ? 'prefix ' : post ? 'postfix ' : '') + 'operator "' + (pre ? name.slice(7) : post ? name.slice(8) : name) + '" is not declared', n); }
     const c = []; for (let e = env; e; e = e.parent) for (const k of e.vars.keys()) c.push(k);
     const sg = suggestName(name, c);
+    if (!sg && (name === 'where' || name === 'select')) return this.err('undefined variable "' + name + '" (there is no `' + name + '`: ' + (name === 'where' ? 'to filter write xs.keep(condition), e.g. xs.keep(<2))' : 'to transform write xs.map(f), e.g. xs.map(_ * 2))'), n);
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
-    if (name === 'reduce') return this.err(what + ' has no method .reduce (it is now .fold(init, f))', n);
+    const now = {filter: '.keep(condition)', where: '.keep(condition)', select: '.map(f)', reduce: '.fold(init, f)', flat_map: '.fmap(f)', contains: '.has(x)', catch_error: '.on_error(h)', reverse: '.rev()', unique: '.uniq()', enumerate: '.enum()', group_by: '.by(f)', to_list: '.list()', insert: '.ins(i, x)', index_of: '.pos(x)', last_index_of: '.rpos(x)', partition: '.part(condition)', window: '.windows(n)', chunk: '.chunks(n)', pad_left: '.padl(n)', pad_right: '.padr(n)', capitalize: '.cap()', starts_with: '.starts(s)', ends_with: '.ends(s)', strip_prefix: '.unpref(s)', strip_suffix: '.unsuf(s)', split_once: '.cut(sep)', to_string: 'str(x)', to_int: 'int(x)', to_float: 'float(x)', to_number: 'num(x)', len: '#x'};
+    if (Object.prototype.hasOwnProperty.call(now, name)) return this.err(what + ' has no method .' + name + ' (it is now ' + now[name] + ')', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
   }
@@ -599,11 +601,11 @@ class Interp {
     if (Array.isArray(b)) return b.some(x => eq(x, a));
     if (b instanceof Uint8Array) {
       if (typeof a === 'bigint') return a >= 0n && a < 256n && b.includes(Number(a));
-      if (!(a instanceof Uint8Array)) throw this.err('"x in bytes" requires an int or bytes on the left, got ' + typeOf(a), n);
+      if (!(a instanceof Uint8Array)) throw this.err('`bytes has x` needs x to be an int or bytes, got ' + typeOf(a), n);
       if (a.length === 0) return true;
       for (let i = 0; i + a.length <= b.length; i++) { let j = 0; while (j < a.length && b[i + j] === a[j]) j++; if (j === a.length) return true; } return false;
     }
-    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('"x in string" requires a string on the left, got ' + typeOf(a), n); return b.includes(a); }
+    if (typeof b === 'string') { if (typeof a !== 'string') throw this.err('`text has x` needs x to be a string, got ' + typeOf(a), n); return b.includes(a); }
     if (isPlain(b)) return Object.prototype.hasOwnProperty.call(b, str(a));
     if (b instanceof Stream) {
       if (b.range && isNum(a)) {
@@ -615,7 +617,7 @@ class Interp {
       for (const y of b) if (eq(y, a)) return true;
       return false;
     }
-    throw this.err('"in" is not supported for ' + typeOf(b), n);
+    throw this.err('"has" is not supported for ' + typeOf(b), n);
   }
   evRaw(n, env) { return n.type === 'Call' ? this.evCall(n, env) : this.ev(n, env); }
   evIs(n, env) {

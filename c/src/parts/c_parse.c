@@ -103,6 +103,8 @@ static const char *after_hint(Tok *t) {   /* пояснение к «unexpected 
         }
     }
     if (t->t == TK_OP && !strcmp(t->o, "->")) return " (the statement is already complete). `->` belongs to a function: x -> expression";
+    if (t->t == TK_ID && (id_is(t, "where") || id_is(t, "wh"))) return " (there is no `where`: to filter write xs.keep(condition), e.g. xs.keep(<2) or users.keep(.age > 17))";
+    if (t->t == TK_ID && (id_is(t, "select") || id_is(t, "sel"))) return " (there is no `select`: to transform write xs.map(f), e.g. xs.map(_ * 2) or users.map(.name))";
     if (t->t == TK_ID || t->t == TK_INT || t->t == TK_FLT || t->t == TK_STR || t->t == TK_ISTR) return " (two values in a row: separate call arguments with commas inside parentheses, f(a, b), or join the values with an operator)";
     return "";
 }
@@ -805,6 +807,7 @@ static Node *parseBinaryFrom(Parser *p, Node *left, int min) {
         else if (t->t == TK_KW && (kw_is(t, "and") || kw_is(t, "or") || kw_is(t, "in") || kw_is(t, "is"))) os = t->str->s;
         else if (t->t == TK_ID && id_is(t, "has")) os = "has";   /* xs has x: после операнда */
         if (!os) break;
+        if (!strcmp(os, "in")) pfail(p, t, "there is no `in`: write `xs has x` (the collection comes first; the opposite is `not xs has x`)");
         int op = opCode(os);
         if (op < 0) break;
         if (k > 0 && (op == OP_SUB || op == OP_IS)) break;
@@ -1083,6 +1086,23 @@ static Node *parseBraceLambda(Parser *p) {
     Node *n = mknode(p, N_LAMBDA, line); n->cl = c; n->ncl = 1; return n;
 }
 
+/* тело функции `x -> put x` без скобок: только когда два значения стоят подряд (раньше это всегда было ошибкой).
+   Внутри скобок запятая принадлежит внешнему вызову, поэтому там команда берётся, лишь если запятых нет. */
+static int lambdaCmdAhead(Parser *p) {
+    Tok *a = peek(p, 0), *b = peek(p, 1);
+    if (a->t != TK_ID || !(b->t == TK_ID || b->t == TK_INT || b->t == TK_FLT || b->t == TK_STR || b->t == TK_ISTR || kw_is(b, "true") || kw_is(b, "false") || kw_is(b, "none"))) return 0;
+    if (b->t == TK_ID && id_is(b, "has")) return 0;
+    if (!cmdAhead(p)) return 0;
+    int depth = 0, comma = 0;
+    for (int k = 0; ; k++) {
+        Tok *x = peek(p, k);
+        if (x->t == TK_NL || x->t == TK_EOF) return 1;
+        if (x->t != TK_OP) continue;
+        if (is_open(x)) depth++;
+        else if (is_close(x)) { if (depth == 0) return !comma || x->o[0] == '}'; depth--; }
+        else if (depth == 0 && !strcmp(x->o, ",")) comma = 1;
+    }
+}
 static Node *parseLambdaHere(Parser *p) {
     Tok *t = peek(p, 0);
     Clause *c = (Clause *)amalloc(p->vm, sizeof(Clause));
@@ -1093,7 +1113,7 @@ static Node *parseLambdaHere(Parser *p) {
     skipNl(p); expectOp(p, "->"); skipNl(p);
     int tryb = p->ntry;
     if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
-    else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    else { int sv = p->noArrow; p->noArrow = 0; c->expr = lambdaCmdAhead(p) ? parseCommand(p) : parseExpr(p); p->noArrow = sv; }
     wrapTry(p, c, tryb);
     Node *n = mknode(p, N_LAMBDA, t->line); n->cl = c; n->ncl = 1; return n;
 }
@@ -1411,7 +1431,7 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     lex(vm, src, len, &raw, 1);
     strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
-    soft_low_pass(vm, &raw); where_pass(vm, &raw); hole_pass(vm, &raw);
+      hole_pass(vm, &raw);
     lambda_block_pass(vm, &raw);
     layout_pass(vm, &raw, &tv);
     Parser p; memset(&p, 0, sizeof p); p.vm = vm; p.t = tv.v; p.n = tv.n;

@@ -30,7 +30,7 @@ putln [1,2,3].fold(0, _1+_2)
 big = 10**30
 putln range(big, big+3).join(",")
 putln #range(big) == big
-putln (big - 1) in range(big)
+putln range(big) has (big - 1)
 putln int(1.5 * 10.0**300) % 1000007
 putln range(big).take(2).join(",")
 s = range(10)

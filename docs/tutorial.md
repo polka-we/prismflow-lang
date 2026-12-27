@@ -68,7 +68,7 @@ precision(0)
 
 Exact numbers are slower than doubles: at `precision(30)` addition and multiplication are about 3–4 times slower (around 0.07 µs against 0.02 µs), and division takes about 3 µs, over a hundred times slower. Turn them on where you need the precision.
 
-Indexes and counters are `int` only: `a[1.0]` gives an error, so write `a[int(1.0)]`.
+Indexes and counters are `int` only: a whole `float` such as `a[1.0]` is accepted, and `a[2.5]` is an error.
 
 ### Strings, bool and none
 
@@ -109,7 +109,7 @@ putln("hello".sort(), "hello".sort(c -> -c.ord()))   // ehllo ollhe
 
 ### Regular expressions
 
-Patterns are written as strings and used through methods whose names end in `_re`. All of them work on the characters of a string (the positions are character indices, as everywhere else).
+Patterns are written as strings and used through methods whose names start with `re_`. All of them work on the characters of a string (the positions are character indices, as everywhere else).
 
 ```
 text = "Order 12: 3 pcs, order 345: 10 pcs"
@@ -128,14 +128,14 @@ putln("(".re_find("("))                             // error("invalid pattern: u
 
 | Method | Result |
 |---|---|
-| `matches_re(p)` | `true` if the whole string matches |
-| `contains_re(p)` | `true` if the pattern matches somewhere |
-| `find_re(p)` | the first match or `none`: an object `[text:, start:, end:, groups:, named:]` |
-| `find_all_re(p)` | an array of such objects, non-overlapping, from left to right |
-| `replace_re(p, r)` | replaces every match; `r` is a string (`$0` the whole match, `$1`..`$99` groups, `${name}`, `$$` a dollar sign) or a function that gets the match and returns a string |
-| `split_re(p)` | splits on the matches (an empty match splits between characters) |
+| `re_full(p)` | `true` if the whole string matches |
+| `re_has(p)` | `true` if the pattern matches somewhere |
+| `re_find(p)` | the first match or `none`: an object `[text:, start:, end:, groups:, named:]` |
+| `re_all(p)` | an array of such objects, non-overlapping, from left to right |
+| `re_sub(p, r)` | replaces every match; `r` is a string (`$0` the whole match, `$1`..`$99` groups, `${name}`, `$$` a dollar sign) or a function that gets the match and returns a string |
+| `re_split(p)` | splits on the matches (an empty match splits between characters) |
 
-`groups` holds the text of each group in order (`none` for a group that took no part), `named` holds the named ones. A bad pattern, a bad replacement or a pattern that backtracks for too long (the step limit protects the program from hanging on something like `(a+)+c`) gives an `error` value, which you can handle with `.catch_error`. A pattern that is not a string is a normal runtime error.
+`groups` holds the text of each group in order (`none` for a group that took no part), `named` holds the named ones. A bad pattern, a bad replacement or a pattern that backtracks for too long (the step limit protects the program from hanging on something like `(a+)+c`) gives an `error` value, which you can handle with `.on_error`. A pattern that is not a string is a normal runtime error.
 
 What is supported: literal characters; `.` (any character except a line break); classes `[abc]`, `[^abc]`, `[a-z]`; `\d` `\w` `\s` and their negations `\D` `\W` `\S`; anchors `^` `$` (whole string) and `\b` `\B`; groups `(...)`, `(?:...)` and `(?<name>...)`; alternation `|`; repeats `*` `+` `?` `{n}` `{n,}` `{n,m}` with a lazy variant (`*?`, `+?`, `??`, `{n,m}?`); the escapes `\n` `\t` `\r` `\xNN` `\uXXXX` `\u{...}` and `\.`-style escaped symbols. Flags go at the very start: `(?i)` ignores case, `(?m)` makes `^` and `$` work per line, `(?s)` lets `.` match a line break. `\d` is only `0`-`9`; `\w` is letters (including Cyrillic, Greek and other scripts with letter case, and CJK), digits and `_`. Not supported: backreferences (`\1`), look-ahead and look-behind, possessive repeats; they give a clear error.
 
@@ -176,26 +176,7 @@ putln(n + 9, n - 1, n)  // [2, 9] [] [2]: without := the original array does not
 `a.discard(x)` removes the first element equal to `x` (in place) and returns `true`, or `false` if there is none; `a.pop(i)` removes by index. On an object, `o.remove(key)` deletes the key and returns its value (`none` if the key was not there). `gcd` and `lcm` take any number of ints, or one array of ints: `gcd(12, 18, 30)` is `6`, `lcm(2, 3, 4)` is `12`.
 
 
-**One name per operation.** Since 0.20 every operation has a single middle-length name (no short and long forms). Value names are nouns or properties, stream stages are verbs, and `f(x)` is the same as `x.f`:
-
-| Name | Replaces | | Name | Replaces |
-|---|---|---|---|---|
-| `keep` | `filter`, `select`, `where` | | `fmap` | `flat_map` |
-| `part` | `partition` | | `fold` | `reduce` |
-| `pos` / `rpos` | `index_of` / `last_index_of` | | `rev` | `reverse` |
-| `uniq` | `unique` | | `enum` | `enumerate` |
-| `chunks` / `windows` | `chunk` / `window` | | `by` | `group_by` |
-| `list` / `obj` | `to_list` / `to_obj` | | `ins` | `insert` |
-| `padl` / `padr` | `pad_left` / `pad_right` | | `cap` | `capitalize` |
-| `cut` | `split_once` | | `starts` / `ends` | `starts_with` / `ends_with` |
-| `unpref` / `unsuf` | `strip_prefix` / `strip_suffix` | | `discard` | `remove_value` |
-| `re_full` `re_has` `re_find` `re_all` `re_sub` `re_split` | `matches_re` … `split_re` | | `deepcopy` | `dcopy` |
-| `del(i)` | string `remove(i)` | | `pop(i)` | array `remove(i)` |
-| `on_error` | `catch_error` | | `int` `float` `str` `num` | `to_int` `to_float` `to_string` `to_number` |
-| `json` / `unjson` | `json_str` / string `.json()` | | `ords` `pick` `cross` | `permutations` `combinations` `product` |
-| `slot` / `slot_after` | `bisect_left` / `bisect_right` | | `binom` | `comb` |
-
-`min(f)` and `max(f)` replace `min_by`/`max_by`. `concat` stays (no `cat`), `count` is for strings only, `repeat` is gone (use `*`). Old names give an ordinary "no such method" error; the `prismmigrate` tool (see the end of this tutorial) converts 0.19 programs.
+`min(f)` and `max(f)` pick the element by the key `f`. `count` is for strings only; repeat a string or an array with `*`.
 
 ```
 st := [1, 2, 3, 4]
@@ -363,7 +344,7 @@ greet name =
     text = `Hello, {name}!`
     putln(text)
     return #text
-putln(greet("Anna"))             // Hello, Anna! then 11
+putln(greet("Anna"))             // Hello, Anna! then 12
 ```
 
 A line `name =` with a body below it and no parameters is a value that is computed once. If the body contains `_`, you get a function of one parameter, and `k = _` at the start of the body gives the parameter a name. The block value is its last expression.
@@ -401,7 +382,7 @@ putln(describe([age: 18, x: 1]), describe([7, 8]), describe(5))
 // eighteen array, first is 7 something else
 ```
 
-A case can test a condition on the argument: `name < 0 = …`. The same operators work as in `is` (`<`, `>`, `<=`, `>=`, `==`, `!=`, `%` and others). You can also write the general case with `_`: a line `name = _ * …` right after the specific cases is one more case of the same function. But `_` inside a call argument is a separate function, so in recursion `fact(_ - 1)` is not the same as `fact(n - 1)`. For recursion, it is better to name the parameter.
+A case can test a condition on the argument: `name < 0 = …`. The same operators work as in `is` (`<`, `>`, `<=`, `>=`, `==`, `!=`, `%` and others). You can also write the general case with `_`: a line `name = _ * …` right after the specific cases is one more case of the same function.
 
 ```
 sign < 0 = -1
@@ -448,7 +429,7 @@ m = [[1, 2], [3, 4]]
 putln(m.map(_.map(_ * 2)))         // [[2, 4], [6, 8]]: _ is the nearest one
 ```
 
-A function is an ordinary value: you can pass and return its name, for example `range(1, 5).reduce(0, add)`.
+A function is an ordinary value: you can pass and return its name, for example `range(1, 5).fold(0, add)`.
 
 ## Streams instead of loops
 
@@ -548,7 +529,7 @@ putln(people.sort([-_.age, _.name]).map(_.name))   // ["Boris", "Anna", "Vera"]
 
 ### In parallel: ::par
 
-`xs::par x -> ...` processes the elements in parallel, so you cannot change outer variables inside it. `par` on a stream with state (`.from(...)`, `request.lines()`) is an error with an explanation.
+`xs::par x -> ...` processes the elements in parallel, so you cannot change outer variables inside it. `par` on a stream with state (`.from(...)`, `req.lines`) is an error with an explanation.
 
 ## Without while: next, stop, return
 
@@ -556,7 +537,7 @@ The language will not get a `while`: repetition is set by streams and `::`. For 
 
 ### next and stop
 
-`next` skips the current element, and `stop` ends the traversal. They work in the body of `::` and in the stream stages `map`, `keep`, `fmap` (and in `select`/`where`). In `map`, `next` drops the element from the result, and `stop` cuts the stream off. They are reserved words, and outside a loop or a stream stage they are an error. A function declared by name cannot end the iteration of the code that called it, so `next` or `stop` inside such a function is an error with an explanation: use `return` there, or move the check into the loop body. You cannot use them in `::par`.
+`next` skips the current element, and `stop` ends the traversal. They work in the body of `::` and in the stream stages `map`, `keep`, `fmap`. In `map`, `next` drops the element from the result, and `stop` cuts the stream off. They are reserved words, and outside a loop or a stream stage they are an error. A function declared by name cannot end the iteration of the code that called it, so `next` or `stop` inside such a function is an error with an explanation: use `return` there, or move the check into the loop body. You cannot use them in `::par`.
 
 ```
 s := 0
@@ -571,7 +552,7 @@ putln(range(10).map(x -> is x % 3 == 0 -> next else -> x * 10).list())
 
 ### return in branches
 
-A `return` inside an `is`/`else`/`match` branch, including a one-line one, exits the whole function, even from nested `::`. This is how you write "find the first match". In an ordinary block (not in a branch), `return` still just sets the block value, as before. In `map`/`filter` and other stages, `return` exits the lambda of that stage.
+A `return` inside an `is`/`else`/`match` branch, including a one-line one, exits the whole function, even from nested `::`. This is how you write "find the first match". In an ordinary block (not in a branch), `return` still just sets the block value, as before. In `map`/`keep` and other stages, `return` exits the lambda of that stage.
 
 ```
 find_first xs t =
@@ -647,16 +628,16 @@ putln(f0)                                                  // 55
 
 ## Standard library
 
-Part of the library is written in Prismflow itself (the file `lib/prelude.pr`) and is available without importing. You can shadow built-in and library names with your own variable: `sum := 0` or `comb := 1` creates a new variable.
+Part of the library is written in Prismflow itself (the file `lib/prelude.pr`) and is available without importing. You can shadow built-in and library names with your own variable: `sum := 0` or `binom := 1` creates a new variable.
 
 | What | Functions |
 | --- | --- |
-| Numbers | `lcm`, `factorial`, `comb`, `prod`, `bit_count`, `isqrt` (an error value for a negative number) |
+| Numbers | `lcm`, `factorial`, `binom`, `prod`, `bit_count`, `isqrt` (an error value for a negative number) |
 | Streams | `until(condition)` — a stream up to and including the first match, `iterate(f, x)` (same as `f.from(x)`), `unfold(f, start)` — `f` returns `[value, next]` or `none` |
-| Sorted arrays | `bisect_left(xs, x)`, `bisect_right(xs, x)`, `partition_point(xs, condition)` |
+| Sorted arrays | `slot(xs, x)`, `slot_after(xs, x)`, `partition_point(xs, condition)` |
 | Heap (min) | `heap_push(h, x)`, `heap_pop(h)`, `heap_peek(h)`; `h` is a mutable array, and the elements are compared as numbers, strings or arrays |
 | Arrays | `transpose`, `rotate(xs, k)` |
-| Combinatorics | `product(xs, ys)`, `combinations(xs, k)`, `permutations(xs)`; the result is an array of arrays |
+| Combinatorics | `cross(xs, ys)`, `pick(xs, k)`, `ords(xs)`; the result is an array of arrays |
 
 ```
 putln(lcm(4, 6), isqrt(99), bit_count(255), binom(5, 2))    // 12 9 8 10
@@ -670,7 +651,7 @@ putln(slot([1, 3, 3, 5], 3), slot_after([1, 3, 3, 5], 3))          // 1 3
 
 The heap works well with `[priority, value]` pairs: arrays are compared element by element. A sorted array is already a valid heap.
 
-Strings are immutable, so `s.del(i)` and `s.ins(i, text)` return a new string (the index counts characters, and a negative index counts from the end): `"abcde".remove(1)` gives `"acde"`, and `"ac".insert(1, "b")` gives `"abc"`.
+Strings are immutable, so `s.del(i)` and `s.ins(i, text)` return a new string (the index counts characters, and a negative index counts from the end): `"abcde".del(1)` gives `"acde"`, and `"ac".ins(1, "b")` gives `"abc"`.
 
 You can call your own functions as methods on streams too, including infinite ones: `nr.from(n).until(...)`.
 
@@ -799,7 +780,7 @@ A search that finds nothing returns `none`: `[1, 2, 3].find(_ > 5) ?? "not found
 
 ### Catching errors: `.on_error`
 
-A runtime error (a wrong type, `1 + none`, a call of something that is not a function, too deep recursion) normally stops the program with a message and a line number. To handle it instead, put `.catch_error(handler)` on a function. `f.catch_error(h)` is a new function: it calls `f`, and if `f` fails or returns an `error`, it returns `h(e)` in place of the result. To make one call right away, defer it with `f:(args)` and add `.catch_error(h)`. On an `error` value it simply calls the handler with that value.
+A runtime error (a wrong type, `1 + none`, a call of something that is not a function, too deep recursion) normally stops the program with a message and a line number. To handle it instead, put `.on_error(handler)` on a function. `f.on_error(h)` is a new function: it calls `f`, and if `f` fails or returns an `error`, it returns `h(e)` in place of the result. To make one call right away, defer it with `f:(args)` and add `.on_error(h)`. On an `error` value it simply calls the handler with that value.
 
 ```
 parse s = s.int()
@@ -820,28 +801,28 @@ The handler receives an error with the fields `.message`, `.kind` (`"RuntimeErro
 
 ## Input, output and modules
 
-`putln(a, b, ...)` prints the values separated by spaces and ends the line. `put(a, b, ...)` prints them without a line break and shows the partial line at once, so `put("\r" + i)` redraws one console line (a progress counter; end it with a plain `putln()`). Both return their single argument (and `none` for any other number of arguments), so `x = putln(f(1))` prints and keeps the value. At the start of a line, a call may drop its parentheses: `putln a, b`; chains read right to left, `f g x` is `f(g(x))`, and commas belong to the innermost call. The browser playground shows the partial line and handles `\r` the same way. Input goes through the `request` object. `request.line()` reads one line, and `request.lines()` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
+`putln(a, b, ...)` prints the values separated by spaces and ends the line. `put(a, b, ...)` prints them without a line break and shows the partial line at once, so `put("\r" + i)` redraws one console line (a progress counter; end it with a plain `putln()`). Both return their single argument (and `none` for any other number of arguments), so `x = putln(f(1))` prints and keeps the value. At the start of a line, a call may drop its parentheses: `putln a, b`; chains read right to left, `f g x` is `f(g(x))`, and commas belong to the innermost call. The browser playground shows the partial line and handles `\r` the same way. Input goes through the `req` object. `req.line` reads one line, and `req.lines` gives a stream of all the remaining lines (it is a stream with state, so `par` cannot be applied to it).
 
 ```
 putln("What is your name?")
-name = request.line()
+name = req.line
 putln(`Hello, {name}!`)
 
 // the sum of numbers up to the word stop
-total = request.lines()
+total = req.lines
     .take_while(_ != "stop")
     .map(_.int())
     .fold(0, _1 + _2)
 putln("sum: " + total)
 ```
 
-`request.ints()` and `request.words()` are streams of all the integers and all the words of the input. Lines are read whole: if you take only some of the numbers from a line, the rest of that line is lost. A token that is not an integer is an error in `request.ints()`.
+`req.ints` and `req.words` are streams of all the integers and all the words of the input. Lines are read whole: if you take only some of the numbers from a line, the rest of that line is lost. A token that is not an integer is an error in `req.ints`.
 
 ```
 // input: 3 / 10 20 30 / hello world
-[n] = request.ints().take(1).list()
-putln(request.ints().take(n).sum())     // 60
-putln(request.words().list())        // ["hello", "world"]
+[n] = req.ints.take(1).list()
+putln(req.ints.take(n).sum())     // 60
+putln(req.words.list())        // ["hello", "world"]
 ```
 
 In the playground, you can fill in the input beforehand in the "Prepared input" field, or type lines right under the output window. The end of input is the button or Ctrl+D.
@@ -892,7 +873,7 @@ r match
 
 ### HTTP
 
-The response is an object `[status:, ok:, body:, headers:]`. Statuses 400 and above are returned as `error("http.get: HTTP 404")`, and the body of such a response is not lost: the error has the fields `.status`, `.body`, `.headers` and `.url` (and `.ok` is `false`). A failure to connect gives `.status` equal to `0` and an empty body. You can read them straight from the value (`r.status`, `r.body.json()`) or in a handler: `http.get:(url).catch_error(e -> e.body)`. Header names are written with an underscore instead of a hyphen, so `content_type` is `Content-Type`. The response works the same way: `r.headers.content_type`.
+The response is an object `[status:, ok:, body:, headers:]`. Statuses 400 and above are returned as `error("http.get: HTTP 404")`, and the body of such a response is not lost: the error has the fields `.status`, `.body`, `.headers` and `.url` (and `.ok` is `false`). A failure to connect gives `.status` equal to `0` and an empty body. You can read them straight from the value (`r.status`, `r.body.json()`) or in a handler: `http.get:(url).on_error(e -> e.body)`. Header names are written with an underscore instead of a hyphen, so `content_type` is `Content-Type`. The response works the same way: `r.headers.content_type`.
 
 ```
 r = http.get("https://example.com/api")
@@ -909,7 +890,7 @@ The request body is a string only. You turn an object into JSON explicitly with 
 
 ### JSON
 
-`s.unjson` parses JSON into arrays, objects, numbers, strings, bool and `none`. Integers stay `int`, and very large ones become big `int`s. Fractional numbers are `float`, or decimal under `precision(n)`. `json_str(x)` builds a JSON string from a value. Parsing invalid JSON returns `error("invalid JSON at position N: …")`.
+`s.unjson` parses JSON into arrays, objects, numbers, strings, bool and `none`. Integers stay `int`, and very large ones become big `int`s. Fractional numbers are `float`, or decimal under `precision(n)`. `json(x)` builds a JSON string from a value. Parsing invalid JSON returns `error("invalid JSON at position N: …")`.
 
 ```
 d = "[a: 1]".unjson()                      // error(...): in JSON, keys are in quotes
@@ -1061,7 +1042,6 @@ In the playground, waiting time does not count toward the ten-second run limit, 
 | Anonymous | `x -> x + 1`, `_ + 1`, `_1 + _2` |
 | Partial call | `add(1, _)` |
 | Iteration | `xs::f`, `xs::x -> ...`, `xs::i,x -> ...`, `xs::par x -> ...` |
-| Filter / map | `xs where .a > 1 select .b` |
 | Type | `type P [x, y = 0]` |
 | Branching by pattern | `v match` + `is ... ->` branches + `else ->` |
 | Fallback / safe access | `a ?? b`, `a?.b` |
@@ -1070,7 +1050,7 @@ In the playground, waiting time does not count toward the ten-second run limit, 
 | Exit a function | `is c -> return x` |
 | Swap / multiple assignment | `a, b := b, a` |
 
-A block is opened by a line that ends with `=` (a function header with parameters), `->`, `::` (with or without names) or `match`. The body is written with a larger indent. Line breaks inside brackets do not matter, and a line that starts with `.`, `::`, `where` or `select` continues the previous expression. The value of a block is its last expression. An early exit and an explicit result use `return`. A block with no expressions is `none`.
+A block is opened by a line that ends with `=` (a function header with parameters), `->`, `::` (with or without names) or `match`. The body is written with a larger indent. Line breaks inside brackets do not matter, and a line that starts with `.` or `::` continues the previous expression. The value of a block is its last expression. An early exit and an explicit result use `return`. A block with no expressions is `none`.
 
 ### Built-in functions
 
@@ -1089,7 +1069,7 @@ A block is opened by a line that ends with `=` (a function header with parameter
 | `random()` | a number from 0 to 1 |
 | `error(text)` | create an error value |
 | `from("module")` | load a module |
-| `request.line()`, `request.lines()` | read a line / a stream of lines |
+| `req.line`, `req.lines` | read a line / a stream of lines |
 | `time.…` | time, waiting, benchmarks |
 
 ### Methods
@@ -1119,7 +1099,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `first()`, `last()`, `take(n)`, `skip(n)`, `rev()` | the first / last character (`none` if empty), the first `n` characters, all but the first `n`, reversed |
 | `del(i)`, `ins(i, text)` | a new string without / with the text at the index (a negative index counts from the end) |
 | `is_digit()`, `is_alpha()` | `true` if the string is not empty and has only ASCII digits / ASCII letters |
-| `int`, `float`, `num` | parse the text (spaces around are allowed); an `error` value if it is not a number. `to_number()` gives an `int` for `"12"` and a `float` for `"1.5"`. `to_float()` wants plain decimal notation (no `1e3`); for another base use `int("ff", 16)` |
+| `int`, `float`, `num` | parse the text (spaces around are allowed); an `error` value if it is not a number. `num` gives an `int` for `"12"` and a `float` for `"1.5"`. For another base use `int("ff", 16)` |
 | `unjson`, `interpret()` | parse JSON; substitute `{name}` from the current variables |
 
 **Arrays and streams.** A function argument `f` is a lambda, a hole `_`, or a function name. `#xs` is the length (it applies to the whole chain on its right: `#xs.keep(f)` is the length of the filtered array, `(#xs).str` is a method on the length).
@@ -1166,7 +1146,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 
 **Functions:** `f.from(start)` is an infinite stream of repeated application.
 
-**Input:** `request.line()`, `request.lines()`, `request.words()`, `request.ints()`.
+**Input:** `req.line`, `req.lines`, `req.words`, `req.ints`.
 
 ## Additions: bits, math, streams, errors
 
@@ -1181,7 +1161,7 @@ putln(1 << 10, 1024 >> 3)    // 1024 128
 
 ### Math and text
 
-The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).to_string(2)`. Strings: `.repeat(n)`, `.pad_left(n, c)`, `.pad_right(n, c)`, `.center(n, c)`, `.count(sub)`, `.last_index_of(sub)`, `.split_once(sep)` (`[left, right]` or `none`), `.strip_prefix(p)`, `.strip_suffix(s)`, `.capitalize()`, `.is_digit()`, `.is_alpha()` (ASCII letters only). `.upper()` / `.lower()` / `.capitalize()` use full Unicode case rules (`"straße".upper()` is `STRASSE`).
+The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).str(2)`. Strings: `s * n`, `.padl(n, c)`, `.padr(n, c)`, `.center(n, c)`, `.count(sub)`, `.rpos(sub)`, `.cut(sep)` (`[left, right]` or `none`), `.unpref(p)`, `.unsuf(s)`, `.cap()`, `.is_digit()`, `.is_alpha()` (ASCII letters only). `.upper()` / `.lower()` / `.cap()` use full Unicode case rules (`"straße".upper()` is `STRASSE`).
 
 ```
 putln(pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))   // 1 12 [-4, 1]
@@ -1227,8 +1207,8 @@ After the specific cases of a function you can write `name = value`. This is a g
 - `/` on integers without `precision` gives a plain double (`1/3` → `0.3333333333333333`). `div(a, b)` rounds down: `div(-7, 2)` is `-4`, matching `divmod(-7, 2) == [-4, 1]`; `%` agrees with it: `-7 % 2` is `1`.
 - On an empty array `.sum()` gives `0`, while `.avg()`, `.min()` and `.max()` give `none`.
 - `precision(n)` applies to the whole program, imported modules included: calling it in a module changes the precision in the main file too.
-- `request.ints()` with no limit reads all the remaining input, and a second call returns an empty array. With `.take(n)` the input is read line by line, only as many lines as needed, and the rest of the last line read is discarded: for `1 2 3` / `4 5`, `request.ints().take(2)` gives `[1, 2]` and the next `request.ints()` gives `[4, 5]`.
-- `s.del(i)` and `s.ins(i, x)` on a string return a new string (strings are immutable), while on an array they change it in place.
+- `req.ints` with no limit reads all the remaining input, and a second call returns an empty array. With `.take(n)` the input is read line by line, only as many lines as needed, and the rest of the last line read is discarded: for `1 2 3` / `4 5`, `req.ints.take(2)` gives `[1, 2]` and the next `req.ints` gives `[4, 5]`.
+- `s.del(i)` and `s.ins(i, x)` on a string return a new string (strings are immutable). Arrays are changed in place with `pop(i)` and `ins(i, x)`.
 
 ### Error texts
 
@@ -1337,7 +1317,7 @@ sq x = x * x
 /// 2D point.
 type Point [x, y]
 
-putln(doc(sq))     # Squares a number.
+putln(doc(sq))     // Squares a number.
 ```
 `///` lines right above a function or `type` are its documentation; a blank line detaches them. `prismflow --doc file.pr` prints all of them as Markdown.
 
@@ -1357,27 +1337,27 @@ The condition after `when` must be a `bool`; an arm whose pattern matches but wh
 
 ### bytes
 ```
-b = bytes("héllo")      # UTF-8 bytes; also bytes([104, 105]) and bytes(16) (zeros)
+b = bytes("héllo")      // UTF-8 bytes; also bytes([104, 105]) and bytes(16) (zeros)
 putln(b.hex(), b[0], b[1..3], #b)
-putln(bytes_from_int(258, 2))            # <bytes 02 01>  (little-endian; "big" for big-endian)
+putln(bytes_from_int(258, 2))            // <bytes 02 01>  (little-endian; "big" for big-endian)
 putln(b.uint(0, 2), b.find(bytes("llo")))
-data = file.read_bytes("photo.png")      # needs --files
+data = file.read_bytes("photo.png")      // needs --files
 ```
 Bytes are immutable. `.str()` gives an `error` value if the bytes are not valid UTF-8. `hex_decode(text)` and `base64_decode(text)` build bytes; `.hex()` and `.base64()` go back.
 
 ### Dates (UTC)
 ```
-t = time.make(2024, 2, 29, 13, 5)        # seconds since 1970
-putln(time.format(t, "%A %e %B %Y"))     # Thursday 29 February 2024
+t = time.make(2024, 2, 29, 13, 5)        // seconds since 1970
+putln(time.format(t, "%A %e %B %Y"))     // Thursday 29 February 2024
 putln(time.date(t).weekday, time.parse("2024-03-01") - t)
 ```
 `time.now()`, `time.make`, `time.date`, `time.format`, `time.parse`. Everything is UTC; there are no time zones. Bad input gives an `error` value.
 
 ### JSON and CSV
 ```
-putln(json([a: [1, 2], b: "x"], 2))          # pretty-printed
-rows = csv_records("name,age\nAnn,30\n")           # [[name: "Ann", age: "30"]]
-putln(csv_str(rows))                              # back to text
+putln(json([a: [1, 2], b: "x"], 2))          // pretty-printed
+rows = csv_records("name,age\nAnn,30\n")           // [[name: "Ann", age: "30"]]
+putln(csv_str(rows))                              // back to text
 ```
 `csv_parse` returns arrays of strings, `csv_records` objects keyed by the header row. Quotes, doubled quotes, embedded commas and line breaks follow RFC 4180; `csv_parse(text, ";")` changes the separator. All values read from CSV are strings.
 
@@ -1386,11 +1366,11 @@ If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `t
 
 ## Shortcuts
 
-`req` is a short name for the `request` object (the same object). `req.int` reads a line as an integer and `req.word` reads it trimmed; `req.int(n)` / `req.word(n)` read `n` lines into an array.
+`req` is a short name for the `req` object (the same object). `req.int` reads a line as an integer and `req.word` reads it trimmed; `req.int(n)` / `req.word(n)` read `n` lines into an array.
 
-`crange(b)` is `range(1, b + 1)`: a closed range, `crange(a, b)` and `crange(a, b, step)` include the end. Since 0.20 there are no other short or long aliases: every operation has exactly one name (see "One name per operation"). Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enum`, `.fold`. `.keep`, `.take_while` and `.skip_while` return a string (`"a1b2".keep(is_digit)` is `"12"`).
+`crange(b)` is `range(1, b + 1)`: a closed range, `crange(a, b)` and `crange(a, b, step)` include the end. Every operation has exactly one name. Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enum`, `.fold`. `.keep`, `.take_while` and `.skip_while` return a string (`"a1b2".keep(is_digit)` is `"12"`).
 
-Values that mean an integer are accepted where an int is expected (indexes, slices, `range`, `take`, `skip`, `repeat`, `pad_left`, `"ab" * k`):
+Values that mean an integer are accepted where an int is expected (indexes, slices, `range`, `take`, `skip`, `padl`, `padr`, `"ab" * k`):
 `list[4 / 2]`, `range(4 / 2)`, `list[a > b]` (`true` is 1, `false` is 0). A float that is not whole (`list[2.5]`) is still an error.
 
 A function header may put a condition on a parameter: `f n < 0 = -n`. For an unnamed parameter, `_` in the body is the argument itself:
@@ -1441,7 +1421,7 @@ putln(range(1, 50).keep(is_prime).list())
 // [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
 ```
 
-Trial division checks every candidate against all smaller numbers. When you need many answers, build the primes once with the sieve of Eratosthenes and then only look numbers up: `n in primes` is several times faster, and asking the sieve directly (`sieve[n]`, one array access) is hundreds of times faster on large ranges.
+Trial division checks every candidate against all smaller numbers. When you need many answers, build the primes once with the sieve of Eratosthenes and then only look numbers up: `primes has n` is several times faster, and asking the sieve directly (`sieve[n]`, one array access) is hundreds of times faster on large ranges.
 
 ```
 limit = 5000
@@ -1535,9 +1515,9 @@ The input is the number of nodes `n` and `n - 1` edges. A traversal element hold
 
 ```
 // input: 5 / 1 2 / 1 3 / 2 4 / 3 5
-[n] = request.ints().take(1).list()
+[n] = req.ints.take(1).list()
 adj := [[]] * (n + 1)
-request.ints().take(2 * (n - 1)).chunks(2).list() :: e ->
+req.ints.take(2 * (n - 1)).chunks(2).list() :: e ->
     adj[e[0]] += e[1]
     adj[e[1]] += e[0]
 kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
@@ -1549,7 +1529,7 @@ putln([[1, 0]].expand_bfs(kids).map(_[0]).list())   // [1, 2, 3, 4, 5]
 
 ```
 a.find(>2)            // = a.find(_ > 2)
-a.map(*2              // = a.map(_ * 2))
+a.map(*2)             // = a.map(_ * 2)
 o.items().map((k, v) -> k + "=" + v)
 o.map_values(_ * 2).filter_values(>1)
 words.max(#_)        // element with the longest length
@@ -1584,8 +1564,8 @@ query("#b").on_click::
 `name(params) = body` is an expression: it defines `name` and returns the function, so it fits inside a call.
 
 ```
-putln([1, 2, 3].map(inc(x) = x + 1))   # [2, 3, 4]
-putln([5].map(f(n) = is n <= 1 -> 1 else -> n * f(n - 1)))   # [120]
+putln([1, 2, 3].map(inc(x) = x + 1))   // [2, 3, 4]
+putln([5].map(f(n) = is n <= 1 -> 1 else -> n * f(n - 1)))   // [120]
 ```
 
 A function stored in an object field sees the object as `this` when called as `o.f()`:
@@ -1593,7 +1573,7 @@ A function stored in an object field sees the object as `this` when called as `o
 ```
 c = [n: 0, add: k -> this.n += k]
 c.add(2)
-putln(c.n)   # 2
+putln(c.n)   // 2
 ```
 
 `this` is not set for plain calls or UFCS (`add(c, 2)`).
@@ -1610,9 +1590,9 @@ c = [n: 0, add(k): this.n += k, get(): this.n]
 
 ```
 x := 5
-x.changes.keep(<0):: x := 0          # x never stays negative
+x.changes.keep(<0):: x := 0          // x never stays negative
 x.changes.with_old():: new, old -> putln(`{old} -> {new}`)
-x.changes.take(3):: v -> putln(v) # stage take, skip, take_while, skip_while, window, enumerate, unique, sel, wh
+x.changes.take(3):: v -> putln(v)          // stage take, skip, take_while, skip_while, windows, enum, uniq, keep, map
 ```
 
 `stop` inside the handler ends the watch. `x.guard(f)` passes each value assigned to `x` through `f` before storing it: `x.guard(max(_, 0))`; `x.guard(none)` removes it. In-place changes of arrays and objects (`a[i] := …`) are not tracked, and while anything is watched the JIT is off.
@@ -1624,27 +1604,8 @@ test "add":
     assert_eq(add(1, 2), 3)
 ```
 
-New array functions: `drop`, `drop_while`, `flatten`, `count_by`, `shuffle`, `sample`.
+New array functions: `shuffle`, `sample`.
 
 ### Performance tip: growing arrays
 
 In a loop, append with `a += x` (pushes in place). `a := a + [x]` creates a new array each iteration, and the old copies stay in memory until the program ends, so long loops can hit the memory limit.
-
-## Moving from 0.19 to 0.20
-
-Version 0.20 renames most of the library and changes a few pieces of syntax. There is no compatibility mode: old names give ordinary errors. The main changes:
-
-- `xs has x` instead of `x in xs` (arrays, strings, object keys; `not xs has x`).
-- `#x` is the length (it applies to the whole chain on its right: `#xs.keep(f)`, and `(#xs).str` for a method on the number). `len`, `.len`, `.count()` are gone.
-- Output is `put` and `putln` only; they return their single argument.
-- `x ~= f` means `x := f(x)`.
-- A call may drop its parentheses at the start of a line and on the right of `x = …`: `putln a, b`, `f g x` is `f(g(x))`.
-- A method or a hole takes an argument the same way: `2.div 3`, `_1 _2` is `_1(_2)`. Inside another call it takes one argument (commas belong to the outer call); at the start of a line `xs.ins 0, 5` takes them all.
-- `put (a).b` (space before the parenthesis) prints `a.b`; `put(a).b` calls `.b` on what `put` returns.
-- Module functions without arguments need no parentheses: `req.line`, `req.ints`, `time.program`.
-- Consecutive lines that hold only one string each are joined with `\n` (instead of `"""`).
-- `x.f` without parentheses is a call `f(x)`; there are no bound method references (use `_.f` or a lambda).
-- One name per operation (see the table in "One name per operation" above), `where` / `select` as words are gone.
-- New: `pairs`, `dedupe`, `runs`, `tally`, `index_by`, `top`, `at_max` / `at_min`, `ok` / `errors` / `or`, `nums`, `parse`, paths (`at`, `set`, `upd`, `paths`), grid helpers (`cells`, `find_all`, `near`, `near8`, `walk`, `dist`).
-
-**Migrator.** `python3 tools/prismmigrate.py file.pr ...` rewrites 0.19 programs in place (a copy stays as `file.pr.bak`; `--stdout` prints the result, `-o out.pr` writes elsewhere). It converts names, `len`, `in`, `print`/`write`, `"""`, `where`/`select`. It guesses the receiver of `.remove`/`.rem` from literals and from the variable's declaration (array: `pop(i)`, string: `del(i)`, object: `remove(key)`), turns `.repeat(n)` into `* n`, `write(a, b)` into one `put` with interpolation. Places it still cannot decide (a `.remove` on a value of unknown type) are left as they are and reported as `MANUAL:` on stderr. Always run your tests after migrating.

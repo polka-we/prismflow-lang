@@ -1,5 +1,5 @@
 11
 7
-RuntimeError (line 6): function has only .from(value) and .catch_error(handler)
+RuntimeError (line 6): function has only .from(value) and .on_error(handler)
 6 | putln(inc.nope())
   |          ^

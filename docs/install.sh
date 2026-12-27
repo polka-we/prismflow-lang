@@ -47,7 +47,7 @@ try_binary() {
   fetch "$B/prismflow-linux-$A" "$TMP/prismflow" 2>/dev/null || return 1
   fetch "$B/prismcheck-linux-$A" "$TMP/prismcheck" 2>/dev/null || return 1
   chmod +x "$TMP/prismflow" "$TMP/prismcheck"
-  "$TMP/prismflow" -e 'print(1)' >/dev/null 2>&1 || return 1   # does it run here?
+  "$TMP/prismflow" -e 'putln 1' >/dev/null 2>&1 || return 1   # does it run here?
   put "$TMP/prismflow" "$BIN/prismflow"; put "$TMP/prismcheck" "$BIN/prismcheck"
 }
 
@@ -68,4 +68,4 @@ try_binary || build_source
 chmod +x "$BIN/prismflow" "$BIN/prismcheck"
 say "Installed: $BIN/prismflow, $BIN/prismcheck"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add to PATH:  export PATH=\"$BIN:\$PATH\"";; esac
-say "Try:  prismflow -e 'print(\"hello\")'   or   prismflow program.pr"
+say "Try:  prismflow -e 'putln \"hello\"'   or   prismflow program.pr"

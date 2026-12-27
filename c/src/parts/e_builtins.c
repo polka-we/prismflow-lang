@@ -1725,13 +1725,19 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
     return call_fn(vm, b->v, args, cnt, 0, line, mp);
 }
 
+/* подсказка для убранного имени метода: чем его заменить сейчас */
+static const char *now_named(const char *old) {
+    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".windows(n)"}, {"chunk", ".chunks(n)"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}};
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
+    return NULL;
+}
 static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "to_obj", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
 static const char *const STR_METHODS[] = { "sort", "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
     const char *sg = suggest_list(name, list);
     (void)env;
-    if (!strcmp(name, "reduce")) rt(vm, line, "%s has no method .reduce (it is now .fold(init, f))", what);
+    if (now_named(name)) rt(vm, line, "%s has no method .%s (it is now %s)", what, name, now_named(name));
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
@@ -1859,7 +1865,7 @@ static Value call_caught(VM *vm, Fn *w, Value *args, int nargs, int line) {
 }
 static int is_deferred_call(Fn *f) { return f->target && !f->mname && f->nb >= 0 && !f->chand; }
 static Value fn_catch_error(VM *vm, Value recv, Value *a, int n, int line) {
-    if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function: h receives the error, e.g. risky.catch_error(e -> 0)");
+    if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".on_error(h) needs one function: h receives the error, e.g. risky.on_error(e -> 0)");
     if (recv.t == T_FN && is_deferred_call(recv.u.fn)) {   /* f:(args).catch_error(h): вызвать сразу */
         Value r;
         if (prot_call(vm, recv, NULL, 0, line, &r)) return r;
@@ -1956,7 +1962,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
             if (MEQ(name->s, "message")) return V_str(recv.u.s);
             if (MEQ(name->s, "or")) { if (n != 1) rt(vm, line, ".or(default) needs one argument"); return a[0]; }
             if (MEQ(name->s, "catch_error")) {   /* значение-ошибка: h(e); так работает и f(x).catch_error(h), если f вернула error */
-                if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".catch_error(h) needs one function");
+                if (n != 1 || !(a[0].t == T_FN || a[0].t == T_NAT)) rt(vm, line, ".on_error(h) needs one function");
                 return call_fn(vm, a[0], &recv, 1, 0, line, NULL);
             }
             { Obj *ex = err_ex(recv); if (ex && obj_find(ex, name) >= 0) { rt(vm, line, "\"%s\" is a field of the error, not a method: write e.%s without ()", name->s, name->s); } }
@@ -1987,7 +1993,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
                 st.u.sm->other = n ? a[0] : V_none(); return st;
             }
             r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
-            rt(vm, line, "function has only .from(value) and .catch_error(handler)"); break;
+            rt(vm, line, "function has only .from(value) and .on_error(handler)"); break;
     }
     *found = 0; return V_none();
 }
@@ -2003,11 +2009,11 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
         Obj *ex = err_ex(o); if (ex) { int j = obj_find(ex, name); if (j >= 0) return ex->v[j]; }
         return V_none();
     }
-    if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (strcmp(name->s, "catch_error") && (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT))) rtc(vm, gc, line, "function has only .from(value) and .catch_error(handler)"); }
+    if (o.t == T_FN || o.t == T_NAT) { Var *ub = strcmp(name->s, "from") ? env_find(env, name, NULL) : NULL; if (strcmp(name->s, "catch_error") && (!ub || !(ub->v.t == T_FN || ub->v.t == T_NAT))) rtc(vm, gc, line, "function has only .from(value) and .on_error(handler)"); }
     if (o.t == T_STR || o.t == T_ARR || o.t == T_STREAM || o.t == T_INT || o.t == T_FLT || o.t == T_DEC || o.t == T_BOOL) {   /* x.f без скобок = f(x) */
         int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found);
         if (found) return r;
-        { if (!strcmp(name->s, "reduce")) rtc(vm, gc, line, "%s has no method .reduce (it is now .fold(init, f))", type_of(o)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
+        { if (now_named(name->s)) rtc(vm, gc, line, "%s has no method .%s (it is now %s)", type_of(o), name->s, now_named(name->s)); rtc(vm, gc, line, "%s has no method .%s", type_of(o), name->s); }
     }
     if (o.t == T_FN || o.t == T_NAT) { /* w.upper без вызова — ссылка на метод с привязанным получателем */
         Fn *b = (Fn *)amalloc(vm, sizeof(Fn));

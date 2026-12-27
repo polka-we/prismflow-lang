@@ -3,7 +3,7 @@
 `make` → `prism` / `prismflow` binaries. `tests/run.sh` runs the full suite. Public API: `include/prism.h`.
 Sources live in `src/parts/*.c`; `tools/amalgamate.sh` produces the single-file `src/prism.c`.
 
-## JIT (optional, off by default)
+## JIT (on by default on x86-64 and ARM64)
 
 Hot numeric loops and functions are compiled to machine code by default on x86-64 and ARM64; `--no-jit` / `PRISM_JIT=0` disables it.
 Mode 1 runs a portable IR, mode 2 emits native x86-64 / AArch64. Unsupported code falls back to the interpreter.
