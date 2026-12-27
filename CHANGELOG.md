@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.5 — 2026-12-27
+
+- JIT: `%` with float operands is compiled.
+- JIT: a branch it cannot compile (strings, a value of another type, a call to `putln`) no longer stops the whole loop from being compiled; those iterations run in the interpreter. If such a branch is taken often, the compiled loop is switched off.
+- New flag `--jit-why`: which loops were compiled, and why the others were not.
+- A float/`%`/string-heavy search loop from a user report: about 18 s → 0.8 s on x86-64.
+
 ## 0.21.4 — 2026-12-27
 
 - Removed: `where` / `select` (they still worked and produced a confusing `expected "]", got ","` error). The error now says to use `.keep` / `.map`.

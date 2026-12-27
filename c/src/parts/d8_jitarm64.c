@@ -356,6 +356,7 @@ static int jit_a64_gen(JKern *k, uint32_t *buf, int cap) {
                 else if (ag_isf(g, j->a)) { A_STRD(g->loc[j->a], 31, g->spillbase); A_LDRX(0, 31, g->spillbase); }
                 else A_MOV(0, g->loc[j->a]);
                 AG_B(AL_DONE); break;
+            case JO_DEOPT: AG_B(AL_DEOPT); break;
             case JO_CONT: AG_B(AL_CONT); break;
             case JO_STOP: AG_B(AL_STOP); break;
         }

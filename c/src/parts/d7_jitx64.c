@@ -276,6 +276,7 @@ static int jit_native_compile(JKern *k) {
                 g_x_set(g, j->d, 0); break; }
             case JO_NEGF: x_movi(b, RAX, (int64_t)0x8000000000000000ULL); X_MOVQ_X_R(b, 1, RAX); g_x_to(g, j->a, 0); X_XORPD(b, 0, 1); g_x_set(g, j->d, 0); break;
             case JO_NOP: break;
+            case JO_DEOPT: g_jump(g, -1, L_DEOPT); break;
             case JO_SQRT: g_x_to(g, j->a, 0); X_SD_RR(b, 0x51, 0, 0); g_x_set(g, j->d, 0); break;
             case JO_DIVI: {
                 int sh = jit_pow2_slot(k, j->b);

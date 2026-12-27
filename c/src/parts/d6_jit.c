@@ -14,7 +14,7 @@
    ------------------------------------------------------------------------------------------------ */
 enum { JT_I = 1, JT_F = 2, JT_B = 3, JT_C = 4 };   /* JT_C — код символа строки: только сравнение с литералом-символом */
 enum { JO_CI, JO_CF, JO_MOV, JO_ADDI, JO_SUBI, JO_MULI, JO_MODI, JO_NEGI, JO_ADDF, JO_SUBF, JO_MULF, JO_DIVF, JO_NEGF,
-       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH, JO_STREQ };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
+       JO_I2F, JO_CMPI, JO_CMPF, JO_NOT, JO_XS, JO_RNGF, JO_F2I, JO_ROW, JO_NOP, JO_SQRT, JO_DIVI, JO_LDM, JO_ELV, JO_LEN, JO_JMP, JO_JT, JO_JF, JO_LBL, JO_LDEL, JO_STEL, JO_LDC, JO_STC, JO_CONT, JO_STOP, JO_CALLS, JO_RET, JO_MATH, JO_PUSH, JO_STREQ, JO_DEOPT };   /* CALLS d=результат, a=первый из imm подряд идущих слотов-аргументов; RET a — вернуть слот (только для функций целиком) */
 #define JAK_STR 5   /* вид «массива» для строки только из ASCII: байты, элемент — код символа (JT_C) */
 enum { JC_EQ, JC_NE, JC_LT, JC_GT, JC_LE, JC_GE };
 #define JIT_MAXSL 400
@@ -37,6 +37,7 @@ typedef struct JKern {
     Str *absent[8]; int absrc[8]; int nabs;
     Str *gname[JIT_MAXG]; Clause *gcl[JIT_MAXG]; int gsrc[JIT_MAXG], gnat[JIT_MAXG], ng; uint8_t gstg[JIT_MAXG];   /* gstg>0 — стадия конвейера номер gstg-1: функция берётся не по имени, а из цепочки */   /* вызываемые имена: должны при привязке находиться на тех же функциях */
     uint8_t apush[JIT_MAXAR]; int pipek;   /* apush[a]=1: в массив a пишется через += (JO_PUSH); pipek: ядро конвейера */
+    int nrare, rline, rcline; const char *rwhy, *rfn; int64_t ndeopt, niters;   /* nrare: веток, которые выполняет только интерпретатор (JO_DEOPT) */
     int narr, nstore, nldc, iterk;   /* iterk: 0 — цикл по range, иначе вид массива, по которому идёт цикл (9 — массив строк-символов) */
     uint8_t *fuse;   /* fuse[i] = 1: CMPI в позиции i сливается со следующим JT/JF */
     int nest, logcap;   /* nest: в ядре есть вложенные циклы — журнал отката ограничен JIT_LOGCAP записями (переполнение — откат итерации) */
@@ -63,6 +64,7 @@ typedef struct JScope { Str *name; int slot, ty, mut; Str *an; Env *ae; int asrc
 typedef struct JC {
     VM *vm; Env *fenv; JKern *k; Str *pname;
     int ok; const char *why;
+    int line, why_line; const char *fname, *why_fn;   /* для --jit-why */
     uint8_t sty[JIT_MAXSL];
     JScope sc[64]; int nsc;
     int carr[8][4], ncarr;   /* константные строки литерального массива при развороте цикла: слоты элементов */
@@ -78,7 +80,7 @@ typedef struct JC {
     struct { int out, idx, row; } rc[8]; int nrc;   /* уже вычисленные JO_ROW: (массив, индекс) → строка; сбрасывается меткой и записью в индекс */
 } JC;
 
-static void jc_fail(JC *c, const char *why) { if (c->ok) { c->ok = 0; c->why = why; } }
+static void jc_fail(JC *c, const char *why) { if (c->ok) { c->ok = 0; c->why = why; c->why_line = c->line; c->why_fn = c->fname; } }
 static int jc_slot(JC *c, int ty) {
     if (c->k->nslots >= JIT_MAXSL) { jc_fail(c, "too many slots"); return 0; }
     c->sty[c->k->nslots] = (uint8_t)ty; return c->k->nslots++;
@@ -86,13 +88,14 @@ static int jc_slot(JC *c, int ty) {
 static void jc_emit(JC *c, int op, int d, int a, int b, int64_t imm, int cc, int ib, int g) {
     if (c->k->n >= JIT_MAXCODE) { jc_fail(c, "body too large"); return; }
     if (op == JO_LBL) c->nrc = 0;
-    else if (op != JO_JMP && op != JO_JT && op != JO_JF && op != JO_STEL && op != JO_PUSH && op != JO_STC && op != JO_ROW && op != JO_CONT && op != JO_STOP)
+    else if (op != JO_JMP && op != JO_JT && op != JO_JF && op != JO_STEL && op != JO_PUSH && op != JO_STC && op != JO_ROW && op != JO_CONT && op != JO_STOP && op != JO_DEOPT)
         for (int q = 0; q < c->nrc; q++) if (c->rc[q].idx == d) c->rc[q--] = c->rc[--c->nrc];
     JI *i = &c->k->code[c->k->n++]; i->op = (uint8_t)op; i->d = d; i->a = a; i->b = b; i->imm = imm; i->cc = (uint8_t)cc; i->ib = (uint8_t)ib; i->g = (uint8_t)g;
 }
 static int jc_label(JC *c) { return c->k->nlbl++; }
 static void jc_lbl(JC *c, int l) { jc_emit(c, JO_LBL, l, 0, 0, 0, 0, 0, 0); }
 
+#define JIT_FMOD 9   /* номер fmod в JIT_MATH */
 static int ak_ty(int ak) { return ak == JAK_STR ? JT_C : ak == AK_BOOL ? JT_B : ak == AK_INT ? JT_I : JT_F; }
 static int vt_ty(VT t) { return t == T_INT ? JT_I : t == T_FLT ? JT_F : t == T_BOOL ? JT_B : 0; }
 
@@ -180,7 +183,15 @@ static int jc_bin(JC *c, int op, int a, int b, int ib, int64_t imm) {
         int d = jc_slot(c, JT_F); jc_emit(c, JO_DIVF, d, a, b, 0, 0, 0, 0); return d;
     }
     if (op == OP_MOD) {
-        if (ta != JT_I || tb != JT_I) { jc_fail(c, "% needs ints"); return 0; }
+        if (ta == JT_B || tb == JT_B) { jc_fail(c, "% of bool"); return 0; }
+        if (ta != JT_I || tb != JT_I) {   /* дробный остаток: fmod со знаком делителя, как в интерпретаторе; делитель 0 — откат */
+            if (ib) { int t = jc_slot(c, JT_I); jc_emit(c, JO_CI, t, 0, 0, imm, 0, 0, 0); b = t; ib = 0; }
+            a = jc_i2f(c, a, 1); b = jc_i2f(c, b, 1);
+            int z = jc_slot(c, JT_F), q = jc_slot(c, JT_B), l = jc_label(c), d = jc_slot(c, JT_F);
+            jc_emit(c, JO_CF, z, 0, 0, 0, 0, 0, 0); jc_emit(c, JO_CMPF, q, b, z, 0, JC_EQ, 0, 0); jc_emit(c, JO_JF, q, 0, 0, l, 0, 0, 0);
+            jc_emit(c, JO_DEOPT, 0, 0, 0, 0, 0, 0, 0); jc_lbl(c, l);
+            c->k->hascall = 1; jc_emit(c, JO_MATH, d, a, b, 0, 0, 0, JIT_FMOD); return d;
+        }
         if (ib && imm <= 0) { jc_fail(c, "% by non-positive constant"); return 0; }
         int d = jc_slot(c, JT_I); jc_emit(c, JO_MODI, d, a, b, imm, 0, ib, 0); return d;
     }
@@ -362,7 +373,7 @@ static int jc_expr(JC *c, Node *n) {
         case N_CALL: return jc_call(c, n);
         case N_MATCH: { int v = jc_val(c, n); if (c->ok && v < 0) jc_fail(c, "match without a value"); return v < 0 ? 0 : v; }
         case N_IS: { int v = jc_val(c, n); if (c->ok && v < 0) jc_fail(c, "is without a value"); return v < 0 ? 0 : v; }
-        default: jc_fail(c, "unsupported expression"); return 0;
+        default: jc_fail(c, "this expression is not compiled (strings, arrays or objects are built here)"); return 0;
     }
 }
 static void jc_stmt(JC *c, Node *s);
@@ -472,6 +483,33 @@ static void jc_assign(JC *c, Node *s) {
     }
     jc_fail(c, "unsupported assignment target");
 }
+/* Ветка, которую машинный код не умеет (строки, другой тип…), не отменяет весь цикл: вместо неё ставится выход.
+   Итерация откатывается и целиком выполняется интерпретатором, потом цикл продолжается в машинном коде.
+   Только в циклах: в ядрах-функциях и конвейерах отката итерации нет. */
+static int jc_blockval(JC *c, Node **list, int n);
+typedef struct JSnap { JC c; JKern k; } JSnap;
+static int jc_rare_ok(const JC *c) { return !c->k->pipek && !c->k->fn && !c->root; }
+static JSnap *jc_snap(const JC *c) { JSnap *s = (JSnap *)malloc(sizeof *s); if (s) { s->c = *c; s->k = *c->k; } return s; }
+static void jc_back(JC *c, const JSnap *s) { *c->k = s->k; *c = s->c; }
+static void jc_rare(JC *c, int line, const char *why, const char *fn, int cline) {
+    JKern *k = c->k;
+    if (!k->nrare++) { k->rline = line; k->rwhy = why; k->rfn = fn; k->rcline = cline; }
+    jc_emit(c, JO_DEOPT, 0, 0, 0, 0, 0, 0, 0);
+}
+/* тело ветки: значение (слот) или -1. want != 0 — значение другого типа тоже уводит ветку в интерпретатор */
+static int jc_arm(JC *c, Node *arm, int wantval, int want) {
+    JSnap *s = jc_rare_ok(c) && c->ok ? jc_snap(c) : NULL;
+    int line = arm->b && arm->b->line ? arm->b->line : arm->line, v = -1;
+    c->line = line;
+    if (wantval) v = arm->flag ? jc_blockval(c, arm->list, arm->n) : jc_val(c, arm->b);
+    else if (arm->flag) jc_block(c, arm->list, arm->n); else jc_stmt(c, arm->b);
+    if (s) {
+        if (!c->ok) { const char *why = c->why, *fn = c->why_fn; int wl = c->why_line; jc_back(c, s); jc_rare(c, line, why, fn, wl); v = -1; }
+        else if (want && v >= 0 && c->sty[v] != want) { jc_back(c, s); jc_rare(c, line, "value of a different type", c->fname, line); v = -1; }
+        free(s);
+    }
+    return v;
+}
 static void jc_is(JC *c, Node *n) {
     int lend = jc_label(c);
     for (int i = 0; c->ok && i < n->n; i++) {
@@ -481,7 +519,7 @@ static void jc_is(JC *c, Node *n) {
             if (c->sty[cs] != JT_B) { jc_fail(c, "is condition is not bool"); return; }
             lnext = jc_label(c); jc_emit(c, JO_JF, cs, 0, 0, lnext, 0, 0, 0);
         }
-        if (arm->flag) jc_block(c, arm->list, arm->n); else jc_stmt(c, arm->b);
+        (void)jc_arm(c, arm, 0, 0);
         if (!arm->a) { jc_lbl(c, lend); return; }
         jc_emit(c, JO_JMP, 0, 0, 0, lend, 0, 0, 0);
         jc_lbl(c, lnext);
@@ -502,6 +540,7 @@ static void jc_return(JC *c, Node *s) {
     jc_mov_ret(c, v); jc_emit(c, JO_JMP, 0, 0, 0, c->retlbl, 0, 0, 0);
 }
 /* значение блока: последний оператор даёт значение. -1 — значения нет (все пути уходят через return) */
+static int jc_val_is(JC *c, Node *n, int want);
 static int jc_blockval(JC *c, Node **list, int n) {
     int mark = c->nsc, v = -1;
     for (int i = 0; c->ok && i < n; i++) {
@@ -516,7 +555,19 @@ static int jc_val(JC *c, Node *n) {
     if (n->type == N_MATCH) return jc_match(c, n, 1);
     if (n->type == N_ASSIGN || n->type == N_FOREACH) { jc_stmt(c, n); return -1; }   /* значение не берётся: годится только для вызова-оператора */
     if (n->type != N_IS) return jc_expr(c, n);
+    JSnap *s = jc_rare_ok(c) ? jc_snap(c) : NULL;
+    int v = jc_val_is(c, n, 0);
+    if (s && !c->ok && !strcmp(c->why, "is arms differ in type")) {   /* типы веток разные: общий тип берём у else, остальные — в интерпретатор */
+        jc_back(c, s);
+        Node *last = n->n ? n->list[n->n - 1] : NULL; int want = 0;
+        if (last && !last->a) { int t = last->flag ? jc_blockval(c, last->list, last->n) : jc_val(c, last->b); if (c->ok && t >= 0) want = c->sty[t]; jc_back(c, s); }
+        v = jc_val_is(c, n, want);
+    }
+    free(s); return v;
+}
+static int jc_val_is(JC *c, Node *n, int want) {
     int rs = -1, lend = jc_label(c);
+    if (want) rs = jc_slot(c, want);
     for (int i = 0; c->ok && i < n->n; i++) {
         Node *arm = n->list[i]; int lnext = -1;
         if (arm->a) {
@@ -524,7 +575,7 @@ static int jc_val(JC *c, Node *n) {
             if (c->sty[cs] != JT_B) { jc_fail(c, "is condition is not bool"); return -1; }
             lnext = jc_label(c); jc_emit(c, JO_JF, cs, 0, 0, lnext, 0, 0, 0);
         }
-        int v = arm->flag ? jc_blockval(c, arm->list, arm->n) : jc_val(c, arm->b);
+        int v = jc_arm(c, arm, 1, want);
         if (!c->ok) return -1;
         if (v >= 0) {
             if (rs < 0) rs = jc_slot(c, c->sty[v]); else if (c->sty[v] != c->sty[rs]) { jc_fail(c, "is arms differ in type"); return -1; }
@@ -566,7 +617,7 @@ static int jc_match(JC *c, Node *n, int wantval) {
                 if (rs < 0) rs = jc_slot(c, c->sty[v]); else if (c->sty[v] != c->sty[rs]) { jc_fail(c, "match arms differ in type"); break; }
                 jc_emit(c, JO_MOV, rs, v, 0, 0, 0, 0, 0);
             }
-        } else if (arm->flag) jc_block(c, arm->list, arm->n); else jc_stmt(c, arm->b);
+        } else (void)jc_arm(c, arm, 0, 0);
         if (arm->op == 2) { jc_lbl(c, lend); c->nsc = mark; return rs; }
         jc_emit(c, JO_JMP, 0, 0, 0, lend, 0, 0, 0);
         jc_lbl(c, lnext);
@@ -610,7 +661,8 @@ static double jm_log2(double x, double y) { (void)y; return log2(x); }
 static double jm_log10(double x, double y) { (void)y; return log10(x); }
 static double jm_log(double x, double y) { (void)y; return log(x); }
 static double jm_atan2(double x, double y) { return atan2(x, y); }
-static double (*const JIT_MATH[])(double, double) = { jm_sin, jm_cos, jm_tan, jm_atan, jm_exp, jm_log2, jm_log10, jm_log, jm_atan2 };
+static double jm_fmod(double x, double y) { double r = fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return r; }
+static double (*const JIT_MATH[])(double, double) = { jm_sin, jm_cos, jm_tan, jm_atan, jm_exp, jm_log2, jm_log10, jm_log, jm_atan2, jm_fmod };
 static const char *const JIT_MNAME[] = { "sin", "cos", "tan", "atan", "exp", "log2", "log10", "log", "atan2" };
 #define JIT_NMATH 9
 static int jc_native(JC *c, Node *n, int nat) {
@@ -774,6 +826,7 @@ static int jc_call(JC *c, Node *n) {
 static int jc_inline(JC *c, Fn *f, Clause *cl, int gid, const int *as) {
     /* состояние вызывающего */
     Env *sfenv = c->fenv; Str *spn = c->pname; int ssb = c->scbase, ssrc = c->src, sret = c->retslot, sretl = c->retlbl, sl = c->lend, sst = c->lstop, snsc = c->nsc;
+    const char *sfn = c->fname; int sline = c->line; c->fname = f->name ? f->name->s : sfn;
     c->fenv = f->env; c->pname = NULL; c->scbase = c->nsc; c->src = gid + 1; c->inlloop[c->inl & 7] = c->nloop; c->inl++; c->stk[c->nstk++] = cl;
     int nvok = c->callnv; c->callnv = 0;
     JScope alc[8]; int hac[8]; memcpy(alc, c->alv, sizeof alc); memcpy(hac, c->hasal, sizeof hac); memset(c->hasal, 0, sizeof c->hasal);
@@ -791,6 +844,7 @@ static int jc_inline(JC *c, Fn *f, Clause *cl, int gid, const int *as) {
     if (c->ok && val >= 0) jc_mov_ret(c, val);
     if (c->ok) { jc_lbl(c, c->retlbl); if (c->retslot < 0) { if (nvok) { int z = jc_slot(c, JT_I); jc_emit(c, JO_CI, z, 0, 0, 0, 0, 0, 0); c->retslot = z; } else jc_fail(c, "function returns no value"); } }
     int res = c->retslot;
+    c->fname = sfn; c->line = sline;
     c->nstk--; c->inl--; c->fenv = sfenv; c->pname = spn; c->scbase = ssb; c->src = ssrc; c->retslot = sret; c->retlbl = sretl; c->lend = sl; c->lstop = sst; c->nsc = snsc;
     return c->ok ? res : 0;
 }
@@ -953,6 +1007,7 @@ static void jc_loop(JC *c, Node *s) {
 }
 static void jc_stmt(JC *c, Node *s) {
     if (!c->ok) return;
+    if (s->line) c->line = s->line;
     switch (s->type) {
         case N_FOREACH: jc_loop(c, s); return;
         case N_ASSIGN: jc_assign(c, s); return;
@@ -1034,7 +1089,7 @@ static void jc_term(JC *c, int term, int v) {
 static int jit_debug = -1;
 /* Строки a[i] с индексом, не меняющимся во внутреннем цикле, берутся один раз перед циклом (JO_ROW — несколько обращений к памяти и два сохранения в ctx) */
 static int jit_op_writes(const JI *j) {
-    switch (j->op) { case JO_JT: case JO_JF: case JO_JMP: case JO_LBL: case JO_NOP: case JO_STEL: case JO_PUSH: case JO_STC: case JO_CONT: case JO_STOP: case JO_ROW: case JO_RET: return 0; default: return 1; }
+    switch (j->op) { case JO_JT: case JO_JF: case JO_JMP: case JO_LBL: case JO_NOP: case JO_STEL: case JO_PUSH: case JO_STC: case JO_CONT: case JO_STOP: case JO_ROW: case JO_RET: case JO_DEOPT: return 0; default: return 1; }
 }
 /* Копии «t = a op b; x = t» → «x = a op b». Только для операций, где совпадение приёмника с источником безопасно, и для временных слотов, встречающихся ровно дважды. */
 static int jit_count_uses(const JKern *k, int *uses) {   /* обращения к слотам (чтение + запись); 0 — встретилась незнакомая операция */
@@ -1054,7 +1109,7 @@ static int jit_count_uses(const JKern *k, int *uses) {   /* обращения �
             case JO_LEN: uses[j->d]++; break;
             case JO_STREQ: uses[j->d]++; break;
             case JO_MATH: uses[j->d]++; uses[j->a]++; uses[j->b]++; break;
-            case JO_NOP: case JO_JMP: case JO_LBL: case JO_CONT: case JO_STOP: break;
+            case JO_NOP: case JO_JMP: case JO_LBL: case JO_CONT: case JO_STOP: case JO_DEOPT: break;
             default: return 0;
         }
     }
@@ -1079,7 +1134,7 @@ static void jit_hoist_consts(JKern *k) {
     for (int i = 0; i < k->n; i++) {
         const JI *j = &k->code[i];
         switch (j->op) {
-            case JO_JT: case JO_JF: case JO_JMP: case JO_LBL: case JO_NOP: case JO_STEL: case JO_PUSH: case JO_STC: case JO_CONT: case JO_STOP: case JO_ROW: break;
+            case JO_JT: case JO_JF: case JO_JMP: case JO_LBL: case JO_NOP: case JO_STEL: case JO_PUSH: case JO_STC: case JO_CONT: case JO_STOP: case JO_ROW: case JO_DEOPT: break;
             default: wr[j->d]++;
         }
     }
@@ -1135,6 +1190,7 @@ static int jit_hoist_rows(JKern *k) {
     }
     return 1;
 }
+static int jit_why_on(void);
 static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, JPipe *pipe) {
     if (jit_debug < 0) jit_debug = getenv("PRISM_JITDEBUG") != NULL;
     JKern *k = (JKern *)calloc(1, sizeof *k);
@@ -1212,6 +1268,13 @@ static JKern *jit_compile(VM *vm, Clause *cl, Env *fenv, Str *pname, Arr *iter, 
     }
     if (jit_debug) fprintf(stderr, "[jit] %s line %d: %s%s%s (%d ops, %d slots)\n", pipe ? "pipeline" : "loop", !cl ? 0 : cl->isBlock && cl->nbody ? cl->body[0]->line : cl->expr ? cl->expr->line : 0,
                            c.ok ? "compiled" : "refused: ", c.ok ? "" : c.why, "", k->n, k->nslots);
+    if (jit_why_on()) {
+        int ln = !cl ? 0 : cl->isBlock && cl->nbody ? cl->body[0]->line : cl->expr ? cl->expr->line : 0;
+        const char *what = pipe ? "pipeline" : "loop";
+        if (!c.ok) fprintf(stderr, "jit-why: line %d: %s not compiled: %s (line %d%s%s)\n", ln, what, c.why, c.why_line ? c.why_line : ln, c.why_fn ? ", in " : "", c.why_fn ? c.why_fn : "");
+        else if (k->nrare) fprintf(stderr, "jit-why: line %d: %s compiled; the branch at line %d stays in the interpreter: %s (line %d%s%s)\n", ln, what, k->rline, k->rwhy, k->rcline, k->rfn ? ", in " : "", k->rfn ? k->rfn : "");
+        else fprintf(stderr, "jit-why: line %d: %s compiled\n", ln, what);
+    }
     if (!c.ok) { free(k->code); free(k); return NULL; }
     return k;
 }
@@ -1457,6 +1520,7 @@ static inline int jit_exec_op(JKern *k, JCtx *x, int64_t *s, const JI *j, int *p
                     s[j->d] = r; break; }
                 case JO_NOT: s[j->d] = !s[j->a]; break;
                 case JO_NOP: break;
+                case JO_DEOPT: return 1;
                 case JO_SQRT: s[j->d] = jb(sqrt(jd(s[j->a]))); break;
                 case JO_MATH: s[j->d] = jb(JIT_MATH[j->g](jd(s[j->a]), jd(s[j->b]))); break;
                 case JO_DIVI: { int64_t b = s[j->b]; if (b <= 0) return 1; int64_t q = s[j->a] / b; if (s[j->a] % b < 0) q--; s[j->d] = q; break; }
@@ -1573,6 +1637,7 @@ static int jit_mode(VM *vm) {
 }
 /* 0 — не подошло/деоптимизация (продолжает интерпретатор с it->i), 1 — цикл выполнен целиком */
 static int jit_try_pipe(VM *vm, Clause *c, Env *fenv, Iter *it);
+static int jit_why_on(void) { static int on = -1; if (on < 0) on = getenv("PRISM_JITWHY") != NULL; return on; }
 static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it) {
     if (it->kind == SK_MAP || it->kind == SK_FILTER) return jit_try_pipe(vm, c, fenv, it);
     int isarr = it->kind == SK_ARR, kk = 0;
@@ -1594,6 +1659,7 @@ static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it) {
     if (isarr) { x.araw[0] = it->a->kind ? it->a->raw : (void *)it->a->g; x.an[0] = it->a->n; x.aobj[0] = it->a; x.acap[0] = it->a->cap; }
     if (!jit_bind(vm, k, fenv, &x, NULL)) { if (++c->jdeopt > 8) c->jstate = 2; return 0; }
     x.start = it->i; x.end = isarr ? it->a->n : it->e; x.step = st;
+    int64_t entry = it->i;
     int r;
     for (;;) {
         if (getenv("PRISM_JITA64")) r = jit_a64_check(k, &x, getenv("PRISM_JITA64"));
@@ -1605,6 +1671,14 @@ static int jit_try(VM *vm, Clause *c, Env *fenv, Iter *it) {
         break;
     }
     jit_sync(k, &x);
+    if (k->nrare) {   /* есть ветки для интерпретатора: сколько бы раз ни выходили, лишь бы редко (не чаще 1 раза на 16 итераций) */
+        k->niters += ((r == 2 ? x.deopt_i : x.end) - entry) / st;
+        if (r != 2) return 1;
+        it->i = x.deopt_i;
+        if (++k->ndeopt > 8 && k->ndeopt * 16 > k->niters) { c->jstate = 2; if (jit_why_on()) fprintf(stderr, "jit-why: compiled loop switched off: the interpreter-only branch at line %d is taken too often\n", k->rline); }
+        else it->resume = 1;
+        return 0;
+    }
     if (r == 2) { if (jit_debug > 0) fprintf(stderr, "[jit] deopt at i=%lld (loop %p)\n", (long long)x.deopt_i, (void *)c); it->i = x.deopt_i; if (it->kind == SK_RANGE && it->jres < 32) { it->jres++; it->resume = 1; } else if (++c->jdeopt > 8) c->jstate = 2; return 0; }
     return 1;
 }

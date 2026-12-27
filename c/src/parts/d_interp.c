@@ -1353,7 +1353,7 @@ static Value ev_foreach_body(VM *vm, Node *n, Value src, Value f) {
                 if (__builtin_expect(vm->ctl, 0)) { int cc = vm->ctl; if (cc == 3) break; vm->ctl = 0; if (cc == 2) break; }
                 if (__builtin_expect(it->resume, 0)) {   /* JIT вышел из кода на одной итерации: она выполнена здесь, остаток снова пробуем в машинном коде */
                     it->resume = 0;
-                    if (isr && jit_try(vm, c, f.u.fn->env, it)) break;
+                    if ((isr || it->kind == SK_ARR) && jit_try(vm, c, f.u.fn->env, it)) break;
                 }
             }
             if (env) env_release(vm, env);

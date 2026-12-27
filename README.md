@@ -131,6 +131,8 @@ PRISM_JIT=0 prism prog.pr    # same via environment; --no-jit also turns it off
 ```
 
 The JIT handles loops over a `range` with numbers, booleans and compact arrays, and recursive functions over numbers.
+A rarely taken branch with strings or a value of another type does not stop a loop from being compiled: those iterations
+run in the interpreter. `prism --jit-why prog.pr` prints which loops were compiled and why others were not.
 Anything else runs in the interpreter; when a value does not fit (another type, overflow into a big integer) execution
 falls back to the interpreter. The JIT is off in `--sandbox`. Embedders: `prism_set_jit(vm, mode)`.
 

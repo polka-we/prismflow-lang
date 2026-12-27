@@ -5,7 +5,7 @@ Sources live in `src/parts/*.c`; `tools/amalgamate.sh` produces the single-file 
 
 ## JIT (on by default on x86-64 and ARM64)
 
-Hot numeric loops and functions are compiled to machine code by default on x86-64 and ARM64; `--no-jit` / `PRISM_JIT=0` disables it.
+Hot numeric loops and functions are compiled to machine code by default on x86-64 and ARM64; `--no-jit` / `PRISM_JIT=0` disables it. `--jit-why` prints which loops were compiled and why others were not.
 Mode 1 runs a portable IR, mode 2 emits native x86-64 / AArch64. Unsupported code falls back to the interpreter.
 Sources: `src/parts/d6_jit.c` (compiler/IR/runtime), `d7_jitx64.c`, `d8_jitarm64.c`. Tests: `tests/jit/fuzz.sh`
 (random programs, interpreter vs JIT) and `tests/jit/a64_check.sh` (needs `llvm-mc`; emulates generated AArch64).
