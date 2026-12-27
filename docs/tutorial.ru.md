@@ -1533,6 +1533,7 @@ putln([[1, 0]].expand_bfs(kids).map(_[0]).list())   // [1, 2, 3, 4, 5]
 ```
 a.find(>2)            // = a.find(_ > 2)
 a.map(*2)             // = a.map(_ * 2)
+a.map([0])            // = a.map(_[0]); `[a, b]` остаётся массивом
 o.items().map((k, v) -> k + "=" + v)
 o.map_values(_ * 2).filter_values(>1)
 words.max(#_)        // слово с наибольшей длиной

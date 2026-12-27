@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.7 — 2026-12-27
+
+- Fixed: the automatic `_` did not apply before `[` and `#`: `.map([0])`, `.keep([0] > 0)`, `.sort([1])`, `.map([1..])`, `.map(#)` now work. `[a, b]`, `[]` and brackets with `_` inside are still array literals.
+
 ## 0.21.6 — 2026-12-27
 
 - New flag `--jit-dump DIR`: saves the generated machine code (raw bytes), one file per loop or recursive function; works on x86-64 and ARM64.

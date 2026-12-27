@@ -142,6 +142,33 @@ function layoutPass(src) {
 }
 
 /* 4. многострочная лямбда внутри скобок: f(x ->⏎    тело⏎) — тело идёт до сдвига влево или до закрывающей скобки */
+// `.map([0])`, `.keep([0] > 2)`, `.map(#)`: ведущий `[` или одинокий `#` в методе, ждущем функцию, относится к элементу
+const FN_METHODS = new Set(['map', 'keep', 'fmap', 'sort', 'by', 'group', 'uniq', 'min', 'max', 'min_by', 'max_by', 'all', 'any', 'take_while', 'skip_while', 'drop_while', 'until', 'index_by', 'map_values', 'filter_values']);
+function indexHolePass(toks) {
+  const op = (t, v) => t && t.t === 'op' && t.v === v;
+  for (let i = 0; i + 3 < toks.length; i++) {
+    if (!(op(toks[i], '.') || op(toks[i], '?.')) || toks[i + 1].t !== 'id' || !op(toks[i + 2], '(')) continue;
+    let a = i + 3; while (toks[a] && toks[a].t === 'nl') a++;
+    const br = op(toks[a], '['), hash = op(toks[a], '#') && (op(toks[a + 1], ')') || op(toks[a + 1], ','));
+    if (!br && !hash) continue;
+    if (br) {
+      if (!FN_METHODS.has(toks[i + 1].v)) continue;
+      let d = 0, comma = false, hole = false, empty = false;
+      for (let k = a; k < toks.length && toks[k].t !== 'eof'; k++) {
+        const t = toks[k];
+        if (op(t, '(') || op(t, '[') || op(t, '{')) d++;
+        else if (op(t, ')') || op(t, ']') || op(t, '}')) { if (!d) break; d--; if (!d && k === a + 1) empty = true; }
+        else if (op(t, ',')) { if (!d) break; if (d === 1) comma = true; }
+        if (t.t === 'id' && /^_\d*$/.test(t.v)) hole = true;
+      }
+      if (comma || hole || empty) continue;
+    }
+    const u = Object.assign({}, toks[a], { t: 'id', v: '_' });
+    if (br) { u.adj = true; toks[a].sp = false; toks[a].adj = true; toks.splice(a, 0, u); }
+    else { u.sp = false; toks.splice(a + 1, 0, u); }
+  }
+  return toks;
+}
 function lambdaBlockPass(src) {
   const a = src.slice();
   let depth = 0;
@@ -203,7 +230,7 @@ function strJoinPass(toks) {
 }
 
 function toV1(toks, opts) {
-  let t = holePass(bracketPass(strJoinPass(toks)));
+  let t = indexHolePass(holePass(bracketPass(strJoinPass(toks))));
   if (!opts || opts.layout !== false) t = layoutPass(lambdaBlockPass(t));
   return t;
 }

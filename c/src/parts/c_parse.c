@@ -1425,6 +1425,35 @@ static int mark_hw(Node *n) {
     return h;
 }
 
+/* `.map([0])`, `.keep([0] > 2)`, `.sort([1])`, `.map(#)`: в методе, который ждёт функцию, ведущий `[` или одинокий `#`
+   относится к элементу (`_[0]`, `#_`), а не начинает новый массив. Если в аргументе уже есть `_`, ничего не меняется. */
+static void index_hole_pass(VM *vm, TokVec *tv) {
+    static const char *FNM[] = { "map", "keep", "fmap", "sort", "by", "group", "uniq", "min", "max", "min_by", "max_by", "all", "any",
+        "take_while", "skip_while", "drop_while", "until", "index_by", "map_values", "filter_values", NULL };
+    for (int i = 0; i + 3 < tv->n; i++) {
+        if (!(op_is(&tv->v[i], ".") || op_is(&tv->v[i], "?.")) || tv->v[i + 1].t != TK_ID || !op_is(&tv->v[i + 2], "(")) continue;
+        int a = i + 3; while (a < tv->n - 1 && tv->v[a].t == TK_NL) a++;
+        int br = op_is(&tv->v[a], "["), hash = op_is(&tv->v[a], "#") && a + 1 < tv->n && (op_is(&tv->v[a + 1], ")") || op_is(&tv->v[a + 1], ","));
+        if (!br && !hash) continue;
+        if (br) {
+            int known = 0; for (int q = 0; FNM[q]; q++) if (!strcmp(tv->v[i + 1].str->s, FNM[q])) known = 1;
+            if (!known) continue;
+            int d = 0, comma = 0, hole = 0, items = 0, k = a;
+            for (; k < tv->n && tv->v[k].t != TK_EOF; k++) {
+                const Tok *t = &tv->v[k];
+                if (op_is(t, "(") || op_is(t, "[") || op_is(t, "{")) d++;
+                else if (op_is(t, ")") || op_is(t, "]") || op_is(t, "}")) { if (!d) break; d--; if (!d && k == a + 1) items = -1; }
+                else if (op_is(t, ",")) { if (!d) break; if (d == 1) comma = 1; }
+                if (t->t == TK_ID && t->str->s[0] == '_') { const char *s = t->str->s + 1; while (*s >= '0' && *s <= '9') s++; if (!*s) hole = 1; }
+            }
+            if (comma || hole || items < 0) continue;   /* [a, b] — литерал; [] — пустой массив */
+        }
+        Tok u = tv->v[a]; u.t = TK_ID; u.str = intern(vm, "_", 1); u.o[0] = 0;
+        if (br) { u.adj = 1; tv->v[a].sp = 0; tv->v[a].adj = 1; tv_splice(vm, tv, a, 0, &u, 1); }
+        else { u.sp = 0; tv_splice(vm, tv, a + 1, 0, &u, 1); }
+    }
+}
+
 static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     doc_scan(src, len, 1, NULL);
     TokVec raw = { 0 }, tv = { 0 };
@@ -1432,6 +1461,7 @@ static Node **parse_program(VM *vm, const char *src, int len, int *outn) {
     strjoin_pass(vm, &raw);
     bracket_pass(vm, &raw);
       hole_pass(vm, &raw);
+    index_hole_pass(vm, &raw);
     lambda_block_pass(vm, &raw);
     layout_pass(vm, &raw, &tv);
     Parser p; memset(&p, 0, sizeof p); p.vm = vm; p.t = tv.v; p.n = tv.n;
