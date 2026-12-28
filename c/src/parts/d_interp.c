@@ -663,6 +663,7 @@ static Value call_fn_raw(VM *vm, Value fv, Value *args, int nargs, int par, int 
     Fn *f = fv.u.fn;
     if (f->chand) return call_caught(vm, f, args, nargs, line);
     if (f->target) {
+        if (f->nb == -3) return host_call(vm, f, args, nargs, line);   /* функция хоста */
         if (f->mname && f->nb == -1) {   /* несвязанный метод: первый аргумент — получатель */
             if (nargs < 1) rt(vm, line, "method .%s needs a value to call it on", f->mname->s);
             int found; Value r = call_method_vis(vm, args[0], f->mname, args + 1, nargs - 1, NULL, NULL, line, &found);

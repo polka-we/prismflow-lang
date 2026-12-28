@@ -50,6 +50,22 @@ static void gc_roots(VM *vm, GC *g) {
     for (GM *m = g_gm.next; m != &g_gm; m = m->next) gc_scan(g, m + 1, (char *)(m + 1) + m->sz);
     GM_UNLOCK();
 }
+/* функции хоста, на которые в программе больше нет ссылок: хост может их забыть */
+static void gc_hosts(VM *vm, GC *g) {
+    int w = 0;
+    for (int i = 0; i < vm->nhl; i++) {
+        char *p = (char *)vm->hl[i].p; int live = 0;
+        for (size_t k = 0; k < g->nbl; k++) if (p > g->bl[k].lo && p < g->bl[k].hi) { live = (((Hdr *)p - 1)->fl & H_MARK) != 0; break; }
+        if (live) { vm->hl[w++] = vm->hl[i]; continue; }
+        if (vm->ndead == vm->capdead) {
+            int nc = vm->capdead ? vm->capdead * 2 : 64; uint32_t *nd = (uint32_t *)realloc(vm->dead, sizeof(uint32_t) * (size_t)nc);
+            if (!nd) { vm->hl[w++] = vm->hl[i]; continue; }
+            vm->dead = nd; vm->capdead = nc;
+        }
+        vm->dead[vm->ndead++] = vm->hl[i].id;
+    }
+    vm->nhl = w;
+}
 __attribute__((noinline)) static void gc_collect(VM *vm) {
     if (!gc_ok(vm) || !vm->blocks) return;
     GC g; memset(&g, 0, sizeof g);
@@ -78,6 +94,7 @@ __attribute__((noinline)) static void gc_collect(VM *vm) {
     while (g.sp) { Hdr *h = g.st[--g.sp]; if (!(h->fl & H_NOSCAN)) gc_scan(&g, h + 1, (char *)(h + 1) + h->sz); }
     if (g.failed) goto done;                  /* разметка неполная — ничего не освобождаем */
     vm->gcruns++;
+    if (vm->nhl) gc_hosts(vm, &g);
     /* отметки, поставленные до сборки, больше не откатываются (свободные куски и освобождённые блоки могли оказаться выше них);
        2 — «из-за сборщика»: свёртка под такой отметкой поставит её заново. Отметки после сборки откатываются как обычно */
     for (int i = 0; i < vm->nmk; i++) if (!vm->mk[i].esc) vm->mk[i].esc = 2;

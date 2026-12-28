@@ -76,6 +76,9 @@ typedef struct Intern { Str *s; struct Intern *next; } Intern;
 typedef struct Mod { Str *name; char *src; Obj *exp; int state; } Mod;
 typedef struct Mark { struct Block *blk; size_t used; int id, esc; } Mark;
 struct VM {
+    Arr *exp, *expfree;   /* функции, отданные хосту (f_embed.c): корни для сборщика */
+    PrismHostFn hostfn; void *hostud; int busy;   /* функции хоста (Python), вложенные вызовы */
+    struct HostRef { void *p; uint32_t id; } *hl; int nhl, caphl, hlnext; uint32_t *dead; int ndead, capdead; void *encbuf;
     void *rentab;   /* таблица переименованных методов (e_builtins.c) */
     struct WTgt **wt; int nwt, cwt;   /* цели слежения */
     Mod *mods; int nmods, capmods; char *moddir, *natdir; int curnat; int sandbox;
@@ -126,6 +129,7 @@ static void fail(VM *vm, int line, const char *fmt, ...) {
 
 /* ---------------------------------------------------------------- память: арена */
 static void gc_collect(VM *vm);
+static Value host_call(VM *vm, Fn *f, Value *args, int nargs, int line);
 /* объект в арене: заголовок (размер, флаги) и данные; освобождённые сборщиком куски связаны в списки */
 typedef struct { uint32_t sz, fl; } Hdr;
 #define H_MARK 1u

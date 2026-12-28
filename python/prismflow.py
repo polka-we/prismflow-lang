@@ -10,17 +10,21 @@ import codecs
 import ctypes as C
 import importlib.abc
 import importlib.util
+import itertools
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import threading
 import types
+import urllib.error
+import urllib.request
 from decimal import Decimal
 
-__all__ = ["load", "PrismError"]
+__all__ = ["load", "allow", "PrismError", "PrismFunction"]
 
 
 class PrismError(Exception):
@@ -69,6 +73,15 @@ class _Result(C.Structure):
 
 _OUT = C.CFUNCTYPE(None, C.c_void_p, C.c_size_t, C.c_void_p)
 _IN = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_size_t, C.c_void_p)
+_HOST = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_void_p, C.c_size_t, C.POINTER(C.c_void_p), C.POINTER(C.c_size_t))
+
+
+class _HttpResponse(C.Structure):
+    _fields_ = [("status", C.c_int), ("body", C.c_void_p), ("blen", C.c_size_t), ("headers", C.c_void_p), ("error", C.c_void_p)]
+
+
+_HTTP = C.CFUNCTYPE(C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_void_p, C.c_size_t, C.c_int,
+                    C.POINTER(_HttpResponse), C.c_void_p)
 
 
 def _open_library():
@@ -89,6 +102,14 @@ def _open_library():
         ("prism_set_module_dir", None, [vm, C.c_char_p]),
         ("prism_set_file_root", None, [vm, C.c_char_p]),
         ("prism_set_memory_limit", None, [vm, C.c_size_t]),
+        ("prism_call_value", _Result, [vm, C.c_uint32, C.c_char_p, C.c_size_t, pp, ps]),
+        ("prism_drop", None, [vm, C.c_uint32]),
+        ("prism_alloc", C.c_void_p, [C.c_size_t]),
+        ("prism_set_host_handler", None, [vm, _HOST, C.c_void_p]),
+        ("prism_host_dead", C.c_int, [vm, C.POINTER(C.c_uint32), C.c_int]),
+        ("prism_set_http_handler", None, [vm, _HTTP, C.c_void_p]),
+        ("prism_set_server", None, [vm, C.c_int]),
+        ("prism_set_native_dir", None, [vm, C.c_char_p]),
     ]:
         f = getattr(lib, name)
         f.restype, f.argtypes = res, args
@@ -99,13 +120,23 @@ _lib = _open_library()
 
 
 # ---------------------------------------------------------------- one thread with a deep stack runs all Prism code
-# (deep recursion works from any caller thread, and the engine is never entered twice at once)
+# (deep recursion works from any caller thread, and the engine is never entered twice at once).
+# Python functions called by Prism run back on the thread that made the call.
+class _Channel:
+    def __init__(self):
+        self.to_engine = queue.SimpleQueue()
+        self.to_caller = queue.SimpleQueue()
+        self.dead = False
+
+
 class _Worker:
     def __init__(self):
         self.pid = None
         self.thread = None
         self.lock = threading.Lock()
         self.depth = 0
+        self.local = threading.local()
+        self.channel = None   # of the call the engine is executing now
 
     def _start(self):
         self.jobs = queue.SimpleQueue()
@@ -126,34 +157,72 @@ class _Worker:
         self.thread, self.pid = t, os.getpid()
 
     @staticmethod
-    def _loop(jobs):
+    def _serve(fn, channel):
+        try:
+            channel.to_caller.put(("done", True, fn()))
+        except BaseException as e:
+            channel.to_caller.put(("done", False, e))
+
+    def _loop(self, jobs):
         while True:
-            fn, box, done = jobs.get()
-            try:
-                box.append((True, fn()))
-            except BaseException as e:
-                box.append((False, e))
-            if done is not None:
-                done.release()
-            fn = box = done = None
+            fn, channel = jobs.get()
+            self.channel = channel
+            if channel is None:   # clean-up job, nobody waits for it
+                fn()
+            else:
+                self._serve(fn, channel)
+            fn = channel = self.channel = None
+
+    def callback(self, fn):
+        """Engine side: run fn on the caller's thread, serving the calls it makes meanwhile."""
+        channel = self.channel
+        if channel is None or channel.dead:
+            return 1, b"the Python caller is gone"
+        channel.to_caller.put(("callback", fn))
+        while True:
+            kind, value = channel.to_engine.get()
+            if kind == "return":
+                return value
+            self._serve(value, channel)
 
     def run(self, fn):
         if threading.current_thread() is self.thread:
             return fn()
+        channel = getattr(self.local, "channel", None)
+        if channel is not None:   # a call from inside a callback
+            channel.to_engine.put(("job", fn))
+            return self._wait(channel)
         with self.lock:
             if self.pid != os.getpid():   # first use, or a forked child
                 self._start()
-        box, done = [], threading.Lock()
-        done.acquire()
-        self.jobs.put((fn, box, done))
-        done.acquire()   # released by the worker
-        ok, value = box.pop()
-        if ok:
-            return value
+        channel = _Channel()
+        self.jobs.put((fn, channel))
         try:
-            raise value
-        finally:
-            value = None
+            return self._wait(channel)
+        except KeyboardInterrupt:
+            channel.dead = True
+            channel.to_engine.put(("return", (1, b"interrupted")))
+            raise
+
+    def _wait(self, channel):
+        while True:
+            message = channel.to_caller.get()
+            if message[0] == "done":
+                _, ok, value = message
+                if ok:
+                    return value
+                try:
+                    raise value
+                finally:
+                    value = message = None
+            previous = getattr(self.local, "channel", None)
+            self.local.channel = channel
+            try:
+                result = message[1]()
+            finally:
+                self.local.channel = previous
+            channel.to_engine.put(("return", result))
+            message = result = None
 
 
 _worker = _Worker()
@@ -190,9 +259,16 @@ def _text(s):
     return s.encode("utf-8", "surrogateescape")
 
 
-def _encode(v, out, depth=0):
+def _encode(v, out, vm, depth=0):
     if depth > 200:
         raise ValueError("argument is nested too deeply (does it contain itself?)")
+    ref = getattr(v, "_prism_ref", None) if callable(v) else None
+    if ref is not None and ref[0] is vm:   # a function of the same module goes back as itself
+        if isinstance(ref[1], int):
+            out += b"f" + struct.pack("<I", ref[1])
+        else:
+            _blob(out, b"g", _text(ref[1]))
+        return
     if v is None:
         out += b"N"
     elif isinstance(v, bool):
@@ -220,7 +296,7 @@ def _encode(v, out, depth=0):
     elif isinstance(v, (list, tuple, range)):
         out += b"a" + struct.pack("<I", len(v))
         for x in v:
-            _encode(x, out, depth + 1)
+            _encode(x, out, vm, depth + 1)
     elif isinstance(v, dict):
         out += b"o" + struct.pack("<I", len(v))
         for k, x in v.items():
@@ -228,16 +304,34 @@ def _encode(v, out, depth=0):
                 raise TypeError("dict keys must be str to become a Prismflow object, got %s" % type(k).__name__)
             k = _text(k)
             out += struct.pack("<I", len(k)) + k
-            _encode(x, out, depth + 1)
+            _encode(x, out, vm, depth + 1)
+    elif callable(v):
+        number = next(vm.numbers)
+        vm.callbacks[number] = v
+        out += b"h" + struct.pack("<I", number)
     else:
         raise TypeError("cannot pass %s to Prismflow" % type(v).__name__)
 
 
-class _Function:
-    """Marker for a function inside a returned value."""
+class PrismFunction:
+    """A Prismflow function received by Python (returned value or callback argument)."""
+
+    def __init__(self, vm, number):
+        self._prism_ref = (vm, number)
+
+    def __call__(self, *args, **kwargs):
+        vm, number = self._prism_ref
+        return vm.invoke(number, args, kwargs)
+
+    def __del__(self):
+        vm, number = self._prism_ref
+        vm.dropped.append(number)   # released at the next call
+
+    def __repr__(self):
+        return "<Prismflow function from %s>" % os.path.basename(self._prism_ref[0].path)
 
 
-def _decode(buf, pos):
+def _decode(buf, pos, vm):
     tag = buf[pos:pos + 1]
     pos += 1
     if tag == b"N":
@@ -256,13 +350,15 @@ def _decode(buf, pos):
         x = _join(struct.unpack_from("<%dI" % n, buf, pos), 0, n) if n else 0
         return (-x if neg else x), pos + 4 * n
     if tag == b"f":
-        return _Function, pos
+        return PrismFunction(vm, struct.unpack_from("<I", buf, pos)[0]), pos + 4
+    if tag == b"h":   # a Python function coming back
+        return vm.callbacks.get(struct.unpack_from("<I", buf, pos)[0]), pos + 4
     n = struct.unpack_from("<I", buf, pos)[0]
     pos += 4
     if tag == b"a":
         items = []
         for _ in range(n):
-            x, pos = _decode(buf, pos)
+            x, pos = _decode(buf, pos, vm)
             items.append(x)
         return items, pos
     if tag == b"o":
@@ -271,7 +367,7 @@ def _decode(buf, pos):
             kl = struct.unpack_from("<I", buf, pos)[0]
             pos += 4
             k = buf[pos:pos + kl].decode("utf-8", "surrogateescape")
-            d[k], pos = _decode(buf, pos + kl)
+            d[k], pos = _decode(buf, pos + kl, vm)
         return d, pos
     data = buf[pos:pos + n]
     pos += n
@@ -287,24 +383,63 @@ def _decode(buf, pos):
     raise PrismError("bad data from the engine")
 
 
-def _has_function(v):
-    if v is _Function:
-        return True
-    if isinstance(v, list):
-        return any(map(_has_function, v))
-    if isinstance(v, dict):
-        return any(map(_has_function, v.values()))
-    return False
-
-
 # ---------------------------------------------------------------- one VM per .pr file
 def _check(r):
     if not r.ok:
         raise PrismError(r.message.decode("utf-8", "replace"), r.line)
 
 
+def _copy(data):
+    """A malloc'ed, zero-terminated copy that the engine will free."""
+    p = _lib.prism_alloc(len(data) + 1)
+    if not p:
+        raise MemoryError
+    C.memmove(p, data + b"\0", len(data) + 1)
+    return p
+
+
+def _http(method, url, headers, body, blen, timeout_ms, response, _):
+    rs = response[0]
+    try:
+        url = url.decode("utf-8", "surrogateescape")
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("url must start with http:// or https://")
+        request = urllib.request.Request(url, data=C.string_at(body, blen) if blen else None,
+                                         method=method.decode("ascii", "replace"))
+        for line in headers.decode("latin-1").split("\n"):
+            name, colon, value = line.partition(":")
+            if colon:
+                request.add_header(name.strip(), value.strip())
+        try:
+            answer = urllib.request.urlopen(request, timeout=max(timeout_ms, 1) / 1000)
+        except urllib.error.HTTPError as e:   # 4xx/5xx are responses too
+            answer = e
+        with answer:
+            data = answer.read()
+            text = "".join("%s: %s\r\n" % kv for kv in answer.headers.items())
+            rs.status = answer.code
+        rs.headers = _copy(text.encode("latin-1", "replace"))
+        rs.body, rs.blen = _copy(data), len(data)
+        return 0
+    except BaseException as e:
+        try:
+            rs.error = _copy(str(getattr(e, "reason", e)).encode("utf-8", "replace"))
+        except BaseException:
+            pass
+        return 1
+
+
+_http_cb = _HTTP(_http)
+_defaults = {"files": None, "memory_mb": None, "http": False, "server": False, "native": None}
+
+
+def allow(files=None, memory_mb=None, http=False, server=False, native=None):
+    """Permissions for the .pr modules imported after this call (see load)."""
+    _defaults.update(files=files, memory_mb=memory_mb, http=http, server=server, native=native)
+
+
 class _VM:
-    def __init__(self, path, files=None, memory_mb=None):
+    def __init__(self, path, files=None, memory_mb=None, http=False, server=False, native=None):
         with open(path, "rb") as f:
             self.source = f.read()   # kept alive: the engine quotes it in error messages
         if self.source.startswith(codecs.BOM_UTF8):
@@ -316,6 +451,11 @@ class _VM:
         self.pending = b""
         self.out_cb = _OUT(self._write)
         self.in_cb = _IN(self._read)
+        self.host_cb = _HOST(self._host)
+        self.callbacks = {}   # number -> Python function the program still refers to
+        self.numbers = itertools.count(1)
+        self.dropped = []     # PrismFunction numbers to release
+        self.failure = None   # exception raised by the last failed callback
         self.vm = None
 
         def start():
@@ -331,6 +471,13 @@ class _VM:
                 _lib.prism_set_file_root(vm, os.fsencode(files))
             if memory_mb:
                 _lib.prism_set_memory_limit(vm, memory_mb << 20)
+            _lib.prism_set_host_handler(vm, self.host_cb, None)
+            if http:
+                _lib.prism_set_http_handler(vm, _http_cb, None)
+            if server:
+                _lib.prism_set_server(vm, 1)
+            if native is not None:
+                _lib.prism_set_native_dir(vm, os.fsencode(native))
             self.vm = vm
             _check(_lib.prism_run(vm, self.source))
 
@@ -348,27 +495,91 @@ class _VM:
         C.memmove(buf, chunk + b"\0", len(chunk) + 1)
         return len(chunk)
 
-    def invoke(self, name, args=None):
-        data = None
-        if args is not None:
-            data = bytearray(struct.pack("<I", len(args)))
-            for a in args:
-                _encode(a, data)
-            data = bytes(data)
+    def _encode_args(self, args, kwargs):
+        data = bytearray(struct.pack("<I", len(args)))
+        for a in args:
+            _encode(a, data, self)
+        data += struct.pack("<I", len(kwargs))
+        for k, v in kwargs.items():
+            k = _text(k)
+            data += struct.pack("<I", len(k)) + k
+            _encode(v, data, self)
+        return bytes(data)
+
+    def _host(self, _, number, args, alen, out, olen):
+        """Called by the engine when the program calls a Python function."""
+        try:
+            raw = C.string_at(args, alen)
+
+            def run():   # on the caller's thread
+                try:
+                    values, pos = [], 4
+                    for _ in range(struct.unpack_from("<I", raw, 0)[0]):
+                        value, pos = _decode(raw, pos, self)
+                        values.append(value)
+                    result = bytearray()
+                    _encode(self.callbacks[number](*values), result, self)
+                    return 0, bytes(result)
+                except BaseException as e:
+                    self.failure = e
+                    if isinstance(e, PrismError):   # from a nested call: do not stack prefixes
+                        text = re.sub(r"^RuntimeError \(line \d+\): ", "", str(e).split("\n")[0])
+                    else:
+                        text = "Python %s: %s" % (type(e).__name__, e)
+                    return 1, text.encode("utf-8", "replace")[:390]
+
+            status, payload = _worker.callback(run)
+            out[0] = _copy(payload)
+            olen[0] = len(payload)
+            return status
+        except BaseException as e:   # never let an exception reach ctypes: it would look like success
+            self.failure = e
+            return 1
+
+    def invoke(self, target, args=None, kwargs=None):
+        """target: a name or a function number; args None reads the value of a name."""
+        data = None if args is None else self._encode_args(args, kwargs or {})
 
         def go():
+            while self.dropped:
+                _lib.prism_drop(self.vm, self.dropped.pop())
             out, n = C.c_void_p(), C.c_size_t()
             if data is None:
-                r = _lib.prism_get(self.vm, _text(name), C.byref(out), C.byref(n))
+                r = _lib.prism_get(self.vm, _text(target), C.byref(out), C.byref(n))
+            elif isinstance(target, int):
+                r = _lib.prism_call_value(self.vm, target, data, len(data), C.byref(out), C.byref(n))
             else:
-                r = _lib.prism_call(self.vm, _text(name), data, len(data), C.byref(out), C.byref(n))
+                r = _lib.prism_call(self.vm, _text(target), data, len(data), C.byref(out), C.byref(n))
+            dead = (C.c_uint32 * 256)()
+            while True:
+                count = _lib.prism_host_dead(self.vm, dead, 256)
+                for i in range(count):
+                    self.callbacks.pop(dead[i], None)
+                if count < 256:
+                    break
             _check(r)
             try:
                 return C.string_at(out, n.value)
             finally:
                 _lib.prism_release(out)
 
-        value = _decode(_worker.run(go), 0)[0]
+        try:
+            raw = _worker.run(go)
+        except PrismError as e:
+            failure, self.failure = self.failure, None
+            if failure is not None:
+                if not isinstance(failure, Exception):   # KeyboardInterrupt, SystemExit
+                    raise failure
+                if isinstance(failure, PrismError):
+                    if str(failure).split("\n")[0].split(": ", 1)[-1] in str(e):
+                        raise failure   # the innermost error, with its own line
+                elif "Python %s" % type(failure).__name__ in str(e):
+                    raise e from failure
+            raise
+        failure, self.failure = self.failure, None
+        if failure is not None and not isinstance(failure, Exception):
+            raise failure
+        value = _decode(raw, 0, self)[0]
         if isinstance(value, PrismError):
             raise value
         return value
@@ -386,7 +597,7 @@ class _VM:
     def __del__(self):
         vm = getattr(self, "vm", None)
         if vm and _worker.pid == os.getpid() and not sys.is_finalizing():
-            _worker.jobs.put((lambda: _lib.prism_free(vm), [], None))
+            _worker.jobs.put((lambda: _lib.prism_free(vm), None))
 
 
 class PrismModule(types.ModuleType):
@@ -397,35 +608,34 @@ class PrismModule(types.ModuleType):
         if vm is None or name.startswith("__") or name not in vm.names():
             raise AttributeError("module %r has no attribute %r" % (self.__name__, name))
         value = vm.invoke(name)
-        if value is _Function:
-            def call(*args):
-                result = vm.invoke(name, args)
-                if _has_function(result):
-                    raise TypeError("%s returned a function; functions cannot be passed to Python yet" % name)
-                return result
+        if not isinstance(value, PrismFunction):
+            return value
 
-            call.__name__ = call.__qualname__ = name
-            call.__module__ = self.__name__
-            self.__dict__[name] = call   # next access is a plain attribute
-            return call
-        if _has_function(value):
-            raise TypeError("%r contains functions; they cannot be passed to Python yet" % name)
-        return value
+        def call(*args, **kwargs):
+            return vm.invoke(name, args, kwargs)
+
+        call.__name__ = call.__qualname__ = name
+        call.__module__ = self.__name__
+        call._prism_ref = (vm, name)
+        self.__dict__[name] = call   # next access is a plain attribute
+        return call
 
     def __dir__(self):
         vm = self.__dict__.get("_prism_vm")
         return sorted(set(self.__dict__) | set(vm.names() if vm else ()))
 
 
-def load(path, name=None, files=None, memory_mb=None):
+def load(path, name=None, files=None, memory_mb=None, http=False, server=False, native=None):
     """Load a .pr file by path.
 
-    files: folder that file.* may access (off by default); memory_mb: memory limit (default 256).
+    Everything outside the program is off by default.
+    files: folder that file.* may access; http: allow http.get/post/...; server: allow http.listen/serve;
+    native: folder with native modules (.so, not sandboxed); memory_mb: memory limit (default 256).
     """
     path = os.fspath(path)
     module = PrismModule(name or os.path.splitext(os.path.basename(path))[0])
     module.__file__ = os.path.abspath(path)
-    module._prism_vm = _VM(path, files, memory_mb)
+    module._prism_vm = _VM(path, files, memory_mb, http, server, native)
     return module
 
 
@@ -442,7 +652,7 @@ class _Loader(importlib.abc.Loader):
         if old is not None:   # importlib.reload: forget the cached functions
             for name in old.names():
                 module.__dict__.pop(name, None)
-        module._prism_vm = _VM(self.path)
+        module._prism_vm = _VM(self.path, **_defaults)
 
 
 class _Finder(importlib.abc.MetaPathFinder):

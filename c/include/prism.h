@@ -6,12 +6,13 @@
 #define PRISM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.22.0"
+#define PRISM_VERSION "0.23.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -27,6 +28,10 @@ typedef int (*PrismReadFn)(char *buf, size_t cap, void *user);
 typedef struct PrismHttpResponse { int status; char *body; size_t blen; char *headers; char *error; } PrismHttpResponse;
 typedef int (*PrismHttpFn)(const char *method, const char *url, const char *headers, const char *body, size_t body_len,
                            int timeout_ms, PrismHttpResponse *resp, void *user);
+
+/* A host function passed into the program (Python callable). Return 0 and put the encoded result into *out,
+ * or non-zero with an error message in *out. *out must come from prism_alloc; the engine frees it. */
+typedef int (*PrismHostFn)(void *user, uint32_t id, const unsigned char *args, size_t alen, unsigned char **out, size_t *olen);
 
 typedef struct PrismResult {
     int ok;               /* 1 - программа выполнена, 0 - ошибка */
@@ -79,12 +84,18 @@ char *prism_profile_report(PrismVM *vm);   /* malloc'ed text, free() it */
 const char *prism_version(void);
 
 /* Calling functions of the program from the host (used by the Python module). Run the source with prism_run first.
- * Values are exchanged as a compact byte string, see src/parts/f_embed.c. args: u32 count, then the values.
+ * Values are exchanged as a compact byte string, see src/parts/f_embed.c. args: u32 count, values, u32 count of named ones, then (u32 length, name, value) for each.
  * *out is malloc'ed (free it with prism_release). */
 PrismResult prism_call(PrismVM *vm, const char *name, const void *args, size_t alen, unsigned char **out, size_t *olen);
 PrismResult prism_get(PrismVM *vm, const char *name, unsigned char **out, size_t *olen);
 char *prism_names(PrismVM *vm);   /* top-level names, one per line, malloc'ed */
 void prism_release(void *ptr);
+void *prism_alloc(size_t n);
+/* functions: a Prism function returned to the host has a number; call it, then drop it when no longer needed */
+PrismResult prism_call_value(PrismVM *vm, uint32_t fn, const void *args, size_t alen, unsigned char **out, size_t *olen);
+void prism_drop(PrismVM *vm, uint32_t fn);
+void prism_set_host_handler(PrismVM *vm, PrismHostFn fn, void *user);
+int prism_host_dead(PrismVM *vm, uint32_t *ids, int max);   /* host function numbers the program no longer references */
 
 /* Static checker (no execution): syntax, undeclared names, wrong calls, constant reassignment, unused names...
  * Fills out[0..max) and returns the number of diagnostics. severity: 2 = error, 1 = warning. col is 1-based,

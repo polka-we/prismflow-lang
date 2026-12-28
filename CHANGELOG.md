@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0 — 2026-12-29
+
+- Python: functions can be passed to Prism and returned from it (callbacks run on the caller's thread and may call back).
+- Python: named arguments; `http.*`, the web server and native modules can be allowed (`load(..., http=True, server=True, native=dir)`, `prismflow.allow(...)`).
+- C API: `prism_call_value`, `prism_drop`, `prism_set_host_handler`, `prism_host_dead`, `prism_alloc`. `prism_call` arguments now end with a list of named arguments.
+
 ## 0.22.0 — 2026-12-29
 
 - Python: `import prismflow` lets Python import `.pr` files and call their functions (`python/`, see `python/README.md`).
