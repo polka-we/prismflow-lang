@@ -98,6 +98,16 @@ bash tests/run.sh            # 700+ tests
 Needs only a C99 compiler and pthreads. A JS version: `node web/run.js file.pr`
 (run `sh web/mk_engine.sh` once).
 
+## From Python
+
+```python
+import prismflow          # enables the import hook
+import calc               # loads calc.pr
+calc.add(2, 3)
+```
+
+Install with `python3 python/install.py` (needs a C compiler). Details: [python/README.md](python/README.md).
+
 ## Embedding in C
 
 ```c

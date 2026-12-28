@@ -1,4 +1,0 @@
-p = [1, 2]
-match p
-    [a, b] -> putln(a + b)
-    _ -> putln("?")

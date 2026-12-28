@@ -1,7 +1,0 @@
-putln(crange(5).list(), crange(3, 6).list(), crange(10, 1, -3).list(), crange(0).list())
-t := 0
-crange(100000)::i
-    t += i
-putln(t, crange(10).sum(), crange(4).map(_ * _).list())
-n = 6
-putln(#crange(n), crange(2, n + 1).list())

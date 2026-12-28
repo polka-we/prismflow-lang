@@ -1,1 +1,0 @@
-putln(range(3).fmap(n -> [n, n]).list(), range(10).part(_ % 2 == 0), [1, 2].fmap(n -> n * 10).list())

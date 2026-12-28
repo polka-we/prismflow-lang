@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.21.7"
+#define PRISM_VERSION "0.22.0"
 
 typedef struct PrismVM PrismVM;
 
@@ -77,6 +77,14 @@ void prism_set_trace(PrismVM *vm, int mode, const char *only, int all);   /* 0 o
 char *prism_docs(const char *source);   /* Markdown from /// comments, malloc'ed */
 char *prism_profile_report(PrismVM *vm);   /* malloc'ed text, free() it */
 const char *prism_version(void);
+
+/* Calling functions of the program from the host (used by the Python module). Run the source with prism_run first.
+ * Values are exchanged as a compact byte string, see src/parts/f_embed.c. args: u32 count, then the values.
+ * *out is malloc'ed (free it with prism_release). */
+PrismResult prism_call(PrismVM *vm, const char *name, const void *args, size_t alen, unsigned char **out, size_t *olen);
+PrismResult prism_get(PrismVM *vm, const char *name, unsigned char **out, size_t *olen);
+char *prism_names(PrismVM *vm);   /* top-level names, one per line, malloc'ed */
+void prism_release(void *ptr);
 
 /* Static checker (no execution): syntax, undeclared names, wrong calls, constant reassignment, unused names...
  * Fills out[0..max) and returns the number of diagnostics. severity: 2 = error, 1 = warning. col is 1-based,

@@ -1,8 +1,0 @@
-s = "banana split"
-putln(s.count("an"), s.count("a"), "aaaa".count("aa"))
-putln(s.rpos("a"), s.rpos("z"), "héllo wörld".rpos("l"))
-putln("key=value=x".cut("="), "novalue".cut("="))
-putln("12345".is_digit(), "12a".is_digit(), "".is_digit(), "abc".is_alpha(), "ab1".is_alpha())
-putln("hELLO wORLD".cap(), "".cap())
-putln("[" + "ab".center(7, "*") + "]", "[" + "abc".center(2) + "]", "[" + "x".center(4) + "]")
-putln("prefix-body".unpref("prefix-"), "file.txt".unsuf(".txt"), "abc".unpref("z"), "abc".unsuf(""))

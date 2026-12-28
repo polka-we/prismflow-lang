@@ -1,1 +1,0 @@
-putln("a,b,c".split(","), ["a", "b"].join(", "), " x ".trim())

@@ -1,5 +1,0 @@
-o := [a: 1]
-range(30) :: i ->
-    o["k" + i.str()] := "v" + i.str()
-    o.last := [i, i * 2]
-putln(o.k7, o.k29, o.last)

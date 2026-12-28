@@ -1,3 +1,0 @@
-a = request.line()
-b = request.line()
-putln(a, b, request.line())

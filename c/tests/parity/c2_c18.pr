@@ -1,1 +1,0 @@
-putln(type(1), type(1.5), type("s"), type([1]), type([a: 1]), type(none), type(true), type(putln))

@@ -1,2 +1,0 @@
-people = [[name: "a", age: 3], [name: "b", age: 30]]
-putln(people.keep(age > 10).map(name))

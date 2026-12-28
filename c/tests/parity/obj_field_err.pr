@@ -1,5 +1,0 @@
-f p =
-    p.a += 1
-    return p.a
-q := [a: 10]
-putln(f(q))

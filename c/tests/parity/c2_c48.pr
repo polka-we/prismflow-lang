@@ -1,5 +1,0 @@
-words = "a b a c b a".split(" ")
-cnt = [:]
-words :: w ->
-    cnt[w] = (cnt[w] ?? 0) + 1
-putln(cnt)

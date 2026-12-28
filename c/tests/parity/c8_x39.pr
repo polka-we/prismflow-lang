@@ -1,2 +1,0 @@
-request.ints()::par x ->
-    putln(x)

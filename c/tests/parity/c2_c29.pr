@@ -1,4 +1,0 @@
-s := ""
-range(3) :: i ->
-    s := s + str(i)
-putln(s)

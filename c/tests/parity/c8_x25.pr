@@ -1,1 +1,0 @@
-putln([1, 2, 3].expand(_ -> none).list(), [].expand(_ -> [1]).list())

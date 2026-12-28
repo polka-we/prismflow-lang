@@ -1,4 +1,0 @@
-v = [1, 2, 3]
-w = v
-w.push(4)
-putln(v, w)

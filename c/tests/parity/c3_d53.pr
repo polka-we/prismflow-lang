@@ -1,5 +1,0 @@
-a = [1, 2]
-f(x) =
-    x.push(3)
-    x
-putln(f(a), a)

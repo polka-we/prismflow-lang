@@ -1,4 +1,0 @@
-e = error("плохо")
-putln(e, type(e))
-r = e ?? "запас"
-putln(r)

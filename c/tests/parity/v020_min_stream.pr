@@ -1,6 +1,0 @@
-xs = [3, 1, 2].map(_ * 2)
-putln min(xs)
-putln max(range(10))
-putln min(range(1, 6).map(_ * _))
-putln max(range(0))
-putln max range(5).map("s" + _)

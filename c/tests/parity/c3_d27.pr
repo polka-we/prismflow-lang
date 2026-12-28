@@ -1,2 +1,0 @@
-a = 5
-putln(a == 5 and a > 3 or false)

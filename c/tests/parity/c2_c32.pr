@@ -1,4 +1,0 @@
-nested = [[1, 2], [3, 4]]
-nested :: row ->
-    row :: v ->
-        putln(v)

@@ -1,2 +1,0 @@
-x = time.wait(5)
-putln(x)

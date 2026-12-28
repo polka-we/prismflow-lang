@@ -88,6 +88,16 @@ bash tests/run.sh
 
 Редкая ветка со строками или значением другого типа не мешает скомпилировать цикл: такие итерации выполняет интерпретатор. `prism --jit-why prog.pr` показывает, какие циклы скомпилированы и почему остальные нет. `prism --jit-dump out prog.pr` сохраняет машинный код; посмотреть: `objdump -D -b binary -m aarch64 out/файл.bin` (на x86-64: `-m i386:x86-64`).
 
+## Из Python
+
+```python
+import prismflow          # включает импорт .pr
+import calc               # загружает calc.pr
+calc.add(2, 3)
+```
+
+Установка: `python3 python/install.py` (нужен компилятор C, в Termux `pkg install python clang`). Подробности: [python/README.md](python/README.md).
+
 ## Нативные модули (C, C++, Rust)
 
 Библиотеки на C, C++ или Rust подключаются через `from("name")` по небольшому стабильному C ABI (`c/include/prism_ext.h`):

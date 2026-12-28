@@ -1,2 +1,0 @@
-putln(range(10).take(3).map(_ * 2).list())
-putln(range(1000000000).take(3).list())

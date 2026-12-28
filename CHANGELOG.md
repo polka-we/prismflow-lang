@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0 — 2026-12-29
+
+- Python: `import prismflow` lets Python import `.pr` files and call their functions (`python/`, see `python/README.md`).
+- C API: `prism_call`, `prism_get`, `prism_names`, `prism_release` — call functions of a loaded program from the host.
+
 ## 0.21.7 — 2026-12-27
 
 - Fixed: the automatic `_` did not apply before `[` and `#`: `.map([0])`, `.keep([0] > 0)`, `.sort([1])`, `.map([1..])`, `.map(#)` now work. `[a, b]`, `[]` and brackets with `_` inside are still array literals.

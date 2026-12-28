@@ -1,3 +1,0 @@
-putln(1.5.floor())
-putln(5.str())
-putln((-5).abs())

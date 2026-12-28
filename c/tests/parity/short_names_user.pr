@@ -1,5 +1,0 @@
-xs = [1, 2, 3]
-rev a = #a
-cnt a = 42
-putln(xs.rev(), cnt(xs), "abc".rev())
-putln(xs.rev(), #xs)

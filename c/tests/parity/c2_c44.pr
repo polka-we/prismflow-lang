@@ -1,5 +1,0 @@
-f(x) =
-    x is
-        1 -> "a"
-        else -> "b"
-putln(f(1), f(2))

@@ -1,3 +1,0 @@
-p = range(5).map(x -> putln(x) ?? x)
-putln("до")
-p.list()

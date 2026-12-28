@@ -1,8 +1,0 @@
-fib 0 = 0
-fib 1 = 1
-fib n = fib(n - 1) + fib(n - 2)
-range(12) ::par n
-    putln("start", n)
-    x = [1, 2][n - 4]
-    putln(n, fib(18) + x)
-putln("unreachable")

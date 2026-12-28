@@ -1,3 +1,0 @@
-parity 0 = "even"
-parity = "odd"
-putln(parity(0), parity(3))

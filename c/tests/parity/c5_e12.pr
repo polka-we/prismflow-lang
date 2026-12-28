@@ -1,6 +1,0 @@
-g(n) =
-    time.wait(n)
-    putln("g", n)
-[30, 10, 20] ::par n ->
-    g(n)
-putln("done")

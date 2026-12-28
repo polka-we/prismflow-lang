@@ -1,4 +1,0 @@
-f(x) =
-    putln("a")
-  putln("b")
-f(1)

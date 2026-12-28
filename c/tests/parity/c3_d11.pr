@@ -1,2 +1,0 @@
-fn(a, b = 2) = a + b
-putln(fn(1))

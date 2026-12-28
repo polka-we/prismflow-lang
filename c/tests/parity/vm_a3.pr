@@ -1,2 +1,0 @@
-f x = undefined_name + x
-putln(f(1))

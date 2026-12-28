@@ -1,3 +1,0 @@
-putln(list(range(3)), list("abc"), list([1, 2]))
-putln(range(4).keep(_ % 2 == 0).list())
-putln(#list(range(5).map(_ * 2)))

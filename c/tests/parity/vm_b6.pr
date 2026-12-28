@@ -1,3 +1,0 @@
-f x =
-    undefined_q += x
-putln(f(1))

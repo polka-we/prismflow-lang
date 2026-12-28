@@ -1,3 +1,0 @@
-t = [1, "a", none, true, 1.5, [1], [k: 1]]
-t :: v ->
-    putln(type(v), v)

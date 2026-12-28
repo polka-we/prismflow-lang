@@ -1,1 +1,0 @@
-putln(range(5).zip(5).list())

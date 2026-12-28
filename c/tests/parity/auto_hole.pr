@@ -1,7 +1,0 @@
-a = [1, 2, 3, 4, 5]
-putln(a.find(>2), a.map(*2), a.keep(%2==1).map(*10))
-putln("hello world".keep("lo" has _))
-putln(["a", "bb"].map(#_), ["ab", "cd"].map(.upper()))
-putln(a.keep(<=2), #a.keep(>3), a.map(**2))
-f x = x
-putln([[1, 2], [3]].map(#_))

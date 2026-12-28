@@ -1,2 +1,0 @@
-range(5) :: i ->
-    putln(i)

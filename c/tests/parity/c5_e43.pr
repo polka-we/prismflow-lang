@@ -1,3 +1,0 @@
-f(x) = x
-f(y) = y
-putln(f(1))

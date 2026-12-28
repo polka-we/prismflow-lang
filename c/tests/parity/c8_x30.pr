@@ -1,2 +1,0 @@
-r = range(2).expand(n -> [n + 10].keep(_ < 12))
-putln(type(r), r.list())

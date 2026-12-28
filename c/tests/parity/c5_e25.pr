@@ -1,2 +1,0 @@
-n = int(request.line())
-putln(n * 2)

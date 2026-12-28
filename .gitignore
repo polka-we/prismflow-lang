@@ -8,3 +8,5 @@ web/p35_prelude.js
 *.tar.gz
 *.bak
 .DS_Store
+python/libprism.so
+__pycache__/

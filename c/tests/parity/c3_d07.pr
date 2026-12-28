@@ -1,5 +1,0 @@
-Animal = type [name, sound]
-speak(a: Animal) = a.name + " " + a.sound
-d = Animal("pes", "gav")
-putln(d.speak())
-putln(speak(d))

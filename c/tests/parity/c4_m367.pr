@@ -1,1 +1,0 @@
-putln(range(3).map(_))

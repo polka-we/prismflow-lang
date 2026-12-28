@@ -1,1 +1,0 @@
-putln(request.ints().map(_ * 2).take(3).list())

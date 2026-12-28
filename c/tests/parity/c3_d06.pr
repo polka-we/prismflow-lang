@@ -1,3 +1,0 @@
-f(x) = x + 1
-putln([1, 2, 3].map(f))
-putln(range(3).map(f).list())

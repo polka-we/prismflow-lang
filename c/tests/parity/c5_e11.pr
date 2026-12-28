@@ -1,6 +1,0 @@
-g(n) =
-    time.wait(n * 30)
-    putln("g", n)
-[3, 1, 2] :: n ->
-    g(n)
-putln("done")

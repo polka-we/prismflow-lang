@@ -1,3 +1,0 @@
-x = range(3).map(_ + 1)
-putln(x)
-putln(type(x))

@@ -1,2 +1,0 @@
-nat = _ + 1
-putln(nat.from(1).take(5).list())

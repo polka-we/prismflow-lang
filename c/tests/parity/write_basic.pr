@@ -1,7 +1,0 @@
-put("a 1")
-put("- [2, 3]")
-putln("b")
-putln("c")
-put("x")
-put("y")
-putln()

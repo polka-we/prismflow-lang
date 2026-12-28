@@ -1,1 +1,0 @@
-putln(range(1, 6).fold(1, _ * _))

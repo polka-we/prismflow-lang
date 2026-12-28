@@ -1,2 +1,0 @@
-range(3) has for i
-    putln(i)

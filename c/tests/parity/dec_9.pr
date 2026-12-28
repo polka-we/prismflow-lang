@@ -1,5 +1,0 @@
-r = range(1000).par().map(x -> x * 0.5d).sum()
-putln(r)
-precision(20)
-q = range(10).par().map(x -> x / 3).sum()
-putln(q)

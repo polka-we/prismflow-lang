@@ -1,4 +1,0 @@
-f = x -> x + 1
-putln(f(1))
-g = (a, b) -> a * b
-putln(g(2, 3))

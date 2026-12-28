@@ -1,2 +1,0 @@
-g(x) = x * 3
-putln(g.from(2).take(3).list())

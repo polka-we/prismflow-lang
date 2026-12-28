@@ -1,4 +1,0 @@
-out := []
-range(50) :: i ->
-    out += [i, "s" + i.str()]
-putln(#out, out[49], out[3])

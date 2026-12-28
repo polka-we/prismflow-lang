@@ -1,9 +1,0 @@
-f n =
-    a = n + 1
-    range(a).map(x -> x * 2)
-putln(f(3).list())
-g n = range(n).map(x -> x * 2)
-putln(g(3).list())
-h n =
-    range(n).map(x -> x * 2)
-putln(h(3).list())

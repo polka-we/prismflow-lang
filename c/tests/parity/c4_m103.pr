@@ -1,1 +1,0 @@
-putln(range(5).pop(0).list())

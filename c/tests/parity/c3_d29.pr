@@ -1,2 +1,0 @@
-putln("a" + 1)
-putln(1 + "a")

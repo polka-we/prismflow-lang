@@ -1,4 +1,0 @@
-v = [k: 1]
-v match
-    [k: 1] -> putln("one")
-    _ -> putln("else")
