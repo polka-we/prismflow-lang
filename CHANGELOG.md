@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.4 — 2026-12-29
+- Build fix: GCC 14 refused to compile the C engine (`strncasecmp` without `<strings.h>`, present since 0.13.0), so the GitHub release workflow failed. The language itself is unchanged.
+
 ## 0.23.3 — 2026-12-29
 - Packaging fix: archives of 0.22.0–0.23.2 did not contain the `.pr` test programs and examples under `c/`, so `make test` (and the release workflow) failed. The language itself is unchanged.
 
