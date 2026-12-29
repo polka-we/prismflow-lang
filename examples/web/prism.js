@@ -424,7 +424,7 @@ class Parser {
     if (this.isOp('->')) {
       this.next(); this.skipNl();
       if (this.isOp('{')) return { body: this.parseBlock(), isBlock: true };
-      return { body: this.withArrows(() => this.parseExpr()), isBlock: false };
+      return { body: this.withArrows(() => (this.cmdAhead() ? this.parseCommand() : this.parseExpr())), isBlock: false };
     }
     return { body: this.parseBlock(), isBlock: true };
   }
@@ -603,7 +603,7 @@ class Parser {
     } else {
       this.next(); this.skipNl();
       const col = []; col.kind = "d"; this.slots.push(col);
-      try { body = this.withArrows(() => this.parseExpr()); } finally { this.slots.pop(); }
+      try { body = this.withArrows(() => (this.cmdAhead() ? this.parseCommand() : this.parseExpr())); } finally { this.slots.pop(); }
       if (col.length === 1 && col[0] === '_1') {   /* f <0 = _ : дырка — значение аргумента с условием */
         const an = params.filter(p => p.k === 'cond' && p.anon);
         if (an.length === 1) { an[0].name = '_1'; col.length = 0; }
@@ -709,7 +709,8 @@ class Parser {
         else if (')]}'.includes(x.v)) { if (depth === 0) break; depth--; }
         else if (depth === 0 && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === '::' || x.v === ':')) return false;
       } else if (x.t === 'cop' && x.comp && depth === 0) return false;
-      else if (depth === 0 && x.t === 'kw' && (x.v === 'is' || x.v === 'match' || x.v === 'when' || x.v === 'else' || x.v === 'as')) return false;
+      else if (depth === 0 && x.t === 'kw' && (x.v === 'is' || x.v === 'match' || x.v === 'when' || x.v === 'as')) return false;
+      else if (depth === 0 && x.t === 'kw' && x.v === 'else') break;
     }
     return true;
   }
@@ -782,7 +783,7 @@ class Parser {
     const tryb = this.ntry || 0;
     let body, isBlock = false;
     if (this.isOp('{')) { body = this.parseBlock(); isBlock = true; }
-    else body = this.withArrows(() => this.parseExpr());
+    else body = this.withArrows(() => (this.cmdAhead() ? this.parseCommand() : this.parseExpr()));
     ({ body, isBlock } = this.tryWrap(tryb, body, isBlock));
     return { type: 'Assign', target: { type: 'Ident', name: nm.v, line: nm.line }, op: '=', value: { type: 'Lambda', params, body, isBlock, line: nm.line }, line: nm.line };
   }
@@ -3991,7 +3992,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.23.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.23.1', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }

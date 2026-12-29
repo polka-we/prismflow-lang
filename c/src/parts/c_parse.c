@@ -404,6 +404,8 @@ static Pat *headParam(Parser *p, int inParens) {
     return NULL;
 }
 static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int mode);
+static int cmdAhead(Parser *p);
+static Node *parseCommand(Parser *p);
 /* crange(b) → range(1, b + 1), crange(a, b) → range(a, b + 1): остаётся обычным range, поэтому JIT и замкнутые формулы работают как раньше;
    если программа сама объявляет функцию crange — вызовы не трогаем */
 static Node *crangeSugar(Parser *p, Node *c) {
@@ -498,7 +500,7 @@ static Node *headTail(Parser *p, Str *name, int line, Pat **params, int np, int 
         next(p); skipNl(p);
         Slot col; pushSlot(p, &col, 'd');
         int sv = p->noArrow; p->noArrow = 0;
-        Node *body = parseExpr(p);
+        Node *body = cmdAhead(p) ? parseCommand(p) : parseExpr(p);
         p->noArrow = sv; popSlot(p);
         if (col.n == 1 && col.nm[0] == pi(p, "_1")) {   /* f <0 = _ : дырка — значение аргумента с условием */
             int na = 0, wa = -1; for (int i = 0; i < np; i++) if (params[i]->k == P_COND && params[i]->anon) { na++; wa = i; }
@@ -533,13 +535,15 @@ static void wrapTry(Parser *p, Clause *c, int before) {
     c->expr = sc;
 }
 static void parseFnBody0(Parser *p, Clause *c);
+static int cmdAhead(Parser *p);
+static Node *parseCommand(Parser *p);
 static void parseFnBody(Parser *p, Clause *c) { int b = p->ntry; parseFnBody0(p, c); wrapTry(p, c, b); }
 static void parseFnBody0(Parser *p, Clause *c) {
     skipNl(p);
     if (isOp(p, "->", 0)) {
         next(p); skipNl(p);
         if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; return; }
-        int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; c->isBlock = 0; return;
+        int sv = p->noArrow; p->noArrow = 0; c->expr = cmdAhead(p) ? parseCommand(p) : parseExpr(p); p->noArrow = sv; c->isBlock = 0; return;
     }
     c->body = parseBlock(p, &c->nbody); c->isBlock = 1;
 }
@@ -641,7 +645,8 @@ static int cmdAhead(Parser *p) {
             if (is_open(x)) depth++; else if (is_close(x)) { if (depth == 0) break; depth--; }
             else if (depth == 0 && (is_assign_op(x) || !strcmp(x->o, "->") || !strcmp(x->o, "::") || !strcmp(x->o, ":"))) return 0;
         } else if (x->t == TK_COP && x->i && depth == 0) return 0;
-        else if (depth == 0 && x->t == TK_KW && (kw_is(x, "is") || kw_is(x, "match") || kw_is(x, "when") || kw_is(x, "else") || kw_is(x, "as"))) return 0;
+        else if (depth == 0 && x->t == TK_KW && (kw_is(x, "is") || kw_is(x, "match") || kw_is(x, "when") || kw_is(x, "as"))) return 0;
+        else if (depth == 0 && x->t == TK_KW && kw_is(x, "else")) break;
     }
     return 1;
 }
@@ -727,7 +732,7 @@ static Node *parseFnExpr(Parser *p) {
     expectOp(p, "="); skipNl(p);
     int tryb = p->ntry;
     if (isOp(p, "{", 0)) { c->body = parseBlock(p, &c->nbody); c->isBlock = 1; }
-    else { int sv = p->noArrow; p->noArrow = 0; c->expr = parseExpr(p); p->noArrow = sv; }
+    else { int sv = p->noArrow; p->noArrow = 0; c->expr = cmdAhead(p) ? parseCommand(p) : parseExpr(p); p->noArrow = sv; }
     wrapTry(p, c, tryb);
     Node *lam = mknode(p, N_LAMBDA, nm->line); lam->cl = c; lam->ncl = 1;
     Node *id = mknode(p, N_IDENT, nm->line); id->name = nm->str;

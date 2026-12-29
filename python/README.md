@@ -14,6 +14,8 @@ import calc               # calc.pr, searched in sys.path
 
 calc.add(2, 3)            # 5
 calc.squares(4)           # [0, 1, 4, 9]
+
+from calc import *        # also: from calc import add
 ```
 
 ## Install

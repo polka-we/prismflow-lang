@@ -605,6 +605,8 @@ class PrismModule(types.ModuleType):
 
     def __getattr__(self, name):
         vm = self.__dict__.get("_prism_vm")
+        if name == "__all__" and vm is not None:   # for `from calc import *`
+            return [n for n in vm.names() if n.isidentifier() and not n.startswith("_")]
         if vm is None or name.startswith("__") or name not in vm.names():
             raise AttributeError("module %r has no attribute %r" % (self.__name__, name))
         value = vm.invoke(name)

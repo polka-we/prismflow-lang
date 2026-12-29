@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.1 — 2026-12-29
+
+- A call without parentheses now works in one-line function bodies (`p a = putln a`), and before `else` on the same line.
+- Python: `from calc import *` imports the module's names (it silently imported nothing).
+
 ## 0.23.0 — 2026-12-29
 
 - Python: functions can be passed to Prism and returned from it (callbacks run on the caller's thread and may call back).

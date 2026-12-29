@@ -180,6 +180,12 @@ with tempfile.TemporaryDirectory() as d:
     os.environ["no_proxy"] = "127.0.0.1"
     assert web.get(url) == "hello" and web.post(url, "x") == 404
     server.shutdown()
+    ns = {}
+    exec("from pf_demo import *", ns)
+    assert ns["add"](2, 3) == 5 and ns["TABLE"]["name"] == "a" and ns["fact"](5) == 120
+    assert not any(n.startswith("_prism") for n in ns)
+    exec("from pf_demo import add as plus", ns)
+    assert ns["plus"](1, 1) == 2
     raises(TypeError, lambda: m.id({1: 2}))
     raises(TypeError, lambda: m.id(object()))
     raises(AttributeError, lambda: m.missing)
