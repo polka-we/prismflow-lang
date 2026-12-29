@@ -552,7 +552,7 @@ putln(range(10).map(x -> is x % 3 == 0 -> next else -> x * 10).list())
 
 ### return in branches
 
-A `return` inside an `is`/`else`/`match` branch, including a one-line one, exits the whole function, even from nested `::`. This is how you write "find the first match". In an ordinary block (not in a branch), `return` still just sets the block value, as before. In `map`/`keep` and other stages, `return` exits the lambda of that stage.
+A `return` inside an `is`/`else`/`match` branch, including a one-line one, exits the whole function, even from nested `::`. The same holds for a `return` written directly in the body of `::`. This is how you write "find the first match". In an ordinary block (not in a branch or a loop body), `return` sets the block value. In `map`/`keep` and other stages, `return` exits the lambda of that stage.
 
 ```
 find_first xs t =

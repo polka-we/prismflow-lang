@@ -1,0 +1,5 @@
+putln(rev([1, 2, 3]), uniq([1, 1, 2]), concat([[1], [2]], [[3]]))
+putln(pos([5, 6, 7], 7), has([1, 2], 2))
+putln(cap("abc"), starts("hello", "he"), replace("a-b", "-", "+"), padl("7", 3, "0"))
+putln(list(range(3)), enum(["a", "b"]).list(), by([1, 2, 3], _ % 2).keys())
+putln([3, 1, 2].rev(), "abc".rev(), #[1, 2, 2].keep(_ == 2))

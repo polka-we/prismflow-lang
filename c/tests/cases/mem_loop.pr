@@ -1,0 +1,7 @@
+t := 0
+range(4000000) :: i ->
+    p = [i, i + 1]
+    w = "k" + i.str()
+    t := t + p[1] + #w
+putln(t)
+putln(#range(1000000).keep(#_.str() == 5))

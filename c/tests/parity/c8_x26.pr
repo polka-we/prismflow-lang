@@ -1,0 +1,3 @@
+c = range(1).expand(n -> [n + 1, n + 2].keep(_ < 6))
+putln(c.list())
+putln(c.take(3).list())

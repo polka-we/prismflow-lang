@@ -1,0 +1,63 @@
+// дробный % в цикле: знак берётся у делителя
+s := 0.0
+range(2000):: i
+    s += (i - 1000) % 7.5 + 10.5 % (i % 9 + 1.5) + i % -3.25
+putln s
+// редкая ветка со строкой
+log := []
+n := 0
+range(3000):: i
+    n += i
+    is i % 997 == 0 -> log += `{i}:{n}`
+putln n, log
+// значения веток разных типов
+acc := 0.0
+range(3000):: i
+    v = is i % 500 == 0 -> 1 else -> i / 8
+    acc += v
+    is i % 1000 == 0 -> putln v, acc
+putln acc
+// редкая ветка с записью в массив до неё: запись не должна удвоиться
+a := [0] * 100
+hits := []
+range(5000):: i
+    a[i % 100] += 1
+    is a[i % 100] == 37 and i % 100 < 3 -> hits += "x" + str(i)
+putln a.sum, hits
+// ветка берётся часто: цикл отключается, результат тот же
+words := []
+t := 0
+range(3000):: i
+    t += 1
+    is i % 3 == 0 -> words += "w"
+putln t, #words
+// stop и return из редкой ветки
+find limit =
+    r := 0
+    range(10000):: i
+        r += i
+        is r > limit ->
+            putln "found " + str(i)
+            return r
+    r
+putln find(100000), find(5)
+k := 0
+range(10000):: i
+    k += 1
+    is i == 700 ->
+        putln "stop"
+        stop
+putln k
+// по массиву
+arr := range(4000).list
+m := 0
+arr:: x
+    m += x
+    is x % 1500 == 0 -> putln `at {x} {m}`
+putln m
+// деление на 0.0 в остатке даёт значение-ошибку, как в интерпретаторе
+z := 0
+range(200):: i
+    q = 5.5 % (i - 100.0)
+    is q is error -> z += 1
+putln z

@@ -1,0 +1,8 @@
+up xs = xs.map(upper).list()
+putln(up(["a", "b"]))
+g s = split(s)
+putln(g("p q"))
+words = "to be or not".split(" ")
+putln(words.map(#_).list(), words.map(upper).join("-"))
+range(2):: i
+    putln(["x y"].map(split).list())

@@ -1,0 +1,7 @@
+putln("abc".map(_ + "!"))
+putln("a1b2c3".keep("123" has _))
+putln("hello".take_while(_ != "l"), "hello".skip_while(_ != "l"))
+putln("abc".any(_ == "b"), "abc".all(_ != "z"), "abc".enum())
+putln("abc".map(_ + "-"), "a1b2".keep(is_digit(_)))
+putln("hello".find(_ > "h"), "abcd".zip("xyz"), "a-b".fmap(_ + _))
+putln("hello".uniq(), "abc".fold((a, b) -> b + a))

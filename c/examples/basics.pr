@@ -1,0 +1,30 @@
+// переменные: = константа, := изменяемая
+x = 0
+y = "Hello"
+putln(x + y) // 0Hello
+
+// объект - именованный массив: [ключ: значение]
+p = [age: 18, name: "Kirill"]
+
+// схема: массивы -> объекты
+a = [
+    [18, "Kirill"]
+    [19, "Alena"]
+] as [age, name]
+
+b = [
+    [1.99, "Yogurt"]
+    [0.99, "Bread"]
+]
+b2 = b as [price, name]
+
+putln(p.age)        // 18
+putln(a[0].age)     // 18
+putln(b2[1].name)   // Bread
+putln(a)
+
+// _ - параметр безымянной функции
+adults = a.keep(_.age > 18)
+putln(adults)
+putln(a.find(_.name == "Kirill"))
+putln(a.any(_.age > 18))

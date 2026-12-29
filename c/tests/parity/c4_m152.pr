@@ -1,0 +1,1 @@
+putln([].windows(2))

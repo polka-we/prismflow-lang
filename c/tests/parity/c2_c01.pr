@@ -1,0 +1,6 @@
+x = [1, 2, 3, 4, 5]
+putln(x[0], x[-1], x[1:3], x[:2], x[2:], x[-2:])
+putln(x.map(_ * 2))
+putln(x.keep(_ % 2 == 0).map(_ ** 2))
+putln(x.sum(), x.min(), x.max(), #x)
+putln(x.rev(), x.sort(), x.join("-"))

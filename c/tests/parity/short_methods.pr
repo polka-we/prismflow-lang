@@ -1,0 +1,20 @@
+a := [3, 1, 2, 1]
+putln(a.has(2), a.pos(1))
+putln(a.discard(1))
+putln(json(a))
+putln(a.pop(0))
+a.ins(0, 9)
+putln(json(a))
+putln(a.rev(), #a.keep(_ == 1), [1, 2, 2, 3].uniq(), [[1], [2]].concat([[3]]))
+putln(["a", "b"].enum().list(), [1, 2, 3].by(_ % 2).keys())
+putln([1, 2].fmap(x -> [x, x]).list())
+s := "hello world"
+putln(s.starts("he"), s.ends("ld"), s.replace("o", "0"), s.cap(), s.pos("w"), s.rpos("o"), s.has("lo w"))
+putln("7".padl(3, "0"), "7".padr(3, "-"), s.rev(), s.del(0))
+o := [x: 1, y: 2]
+putln(o.remove("x"), o.keys())
+o2 := [rem: 5]
+putln(o2.rem)
+putln([["a", 1], ["b", 2]].obj().keys())
+rev xs = `mine`
+putln([1, 2].rev())

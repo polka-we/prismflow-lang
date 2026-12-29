@@ -1,0 +1,1 @@
+putln([0].expand(v -> 5).list())

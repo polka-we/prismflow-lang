@@ -1,0 +1,38 @@
+f x = x + 1
+putln ([f] * 10).fold(5, _2(_1))
+g2 x = x * 10
+putln [g2, g2].fold(1, _2 _1)
+p = time.program
+a := 1
+range(1000000)::
+    a += 1
+putln time.program - p >= 0
+put 2.div 3
+putln
+putln 7.div 2
+repeat f n x =
+    range(n)::
+        x ~= f
+    x
+fn x = x * 2 + 3
+putln repeat fn, 10, 2
+g x = x * 2 + 3
+putln g g g g g g g g g g g g g g 3
+putln [1,2,3,4,5][1..].windows(2).map(sum).max
+h = _1 _2
+putln h(g, 1)
+xs := [1, 2]
+xs.ins 0, 7
+putln xs
+y = g 4
+putln y
+putln [1,2,3].fold(0, _1+_2)
+big = 10**30
+putln range(big, big+3).join(",")
+putln #range(big) == big
+putln range(big) has (big - 1)
+putln int(1.5 * 10.0**300) % 1000007
+putln range(big).take(2).join(",")
+s = range(10)
+putln s[2..5].join(",")
+putln s[-3..].join(",")

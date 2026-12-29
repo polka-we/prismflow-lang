@@ -1,0 +1,267 @@
+// Стандартная библиотека Prismflow, написанная на самом Prismflow:
+// один и тот же текст исполняют C-ядро и JS-песочница.
+// После правки запустите tools/gen_prelude.sh (C) и пересоберите песочницу (prism/build.js).
+
+// ---- числа ----
+prod xs = xs.fold(1, (a, b) -> a * b)
+binom n k =
+    is k < 0 or k > n -> 0
+    else -> div(factorial(n), factorial(k) * factorial(n - k))
+bit_count n =
+    bits := 0
+    m := n
+    range(64):: _i
+        is m <= 0 -> stop
+        bits := bits + m % 2
+        m := div(m, 2)
+    bits
+isqrt n =
+    is n < 0 -> error("isqrt: negative number")
+    is n < 2 -> n
+    else ->
+        nr x = div(x + div(n, x), 2)
+        nr.from(10 ** div(#str(n) + 1, 2)).until(x -> x * x <= n).last()
+
+// ---- потоки ----
+until s p =
+    done := false
+    chk x =
+        r = not done
+        done := p(x)
+        r
+    s.take_while(chk)
+iterate f x = f.from(x)
+unfold f seed =
+    st := seed
+    step _k =
+        r = f(st)
+        is r == none -> none
+        else ->
+            st := r[1]
+            r[0]
+    step.from(0).skip(1).take_while(x -> x != none)
+
+// ---- поиск в отсортированном массиве ----
+slot xs x =
+    lo := 0
+    hi := #xs
+    range(64):: _i
+        is lo >= hi -> stop
+        mid = div(lo + hi, 2)
+        is xs[mid] < x -> lo := mid + 1
+        else -> hi := mid
+    lo
+slot_after xs x =
+    lo := 0
+    hi := #xs
+    range(64):: _i
+        is lo >= hi -> stop
+        mid = div(lo + hi, 2)
+        is x < xs[mid] -> hi := mid
+        else -> lo := mid + 1
+    lo
+partition_point xs p =
+    lo := 0
+    hi := #xs
+    range(64):: _i
+        is lo >= hi -> stop
+        mid = div(lo + hi, 2)
+        is p(xs[mid]) -> lo := mid + 1
+        else -> hi := mid
+    lo
+
+// ---- куча (минимальная; элементы сравниваются как числа, строки или массивы) ----
+heap_push h x =
+    h += x
+    i := #h - 1
+    range(64):: _k
+        is i <= 0 -> stop
+        par = div(i - 1, 2)
+        is h[i] < h[par] ->
+            h[i], h[par] := h[par], h[i]
+            i := par
+        else -> stop
+    none
+heap_peek h = is #h == 0 -> error("heap_peek: heap is empty") else -> h[0]
+heap_pop h =
+    is #h == 0 -> error("heap_pop: heap is empty")
+    else ->
+        top = h[0]
+        tail = h.pop()
+        is #h > 0 ->
+            h[0] := tail
+            i := 0
+            range(64):: _k
+                l = 2 * i + 1
+                is l >= #h -> stop
+                r = l + 1
+                c = is r < #h and h[r] < h[l] -> r else -> l
+                is h[c] < h[i] ->
+                    h[c], h[i] := h[i], h[c]
+                    i := c
+                else -> stop
+        top
+
+// ---- массивы ----
+transpose m = is #m == 0 -> [] else -> range(#m[0]).map(j -> m.map(r -> r[j]).list()).list()
+rotate xs k =
+    n = #xs
+    is n == 0 -> xs
+    else ->
+        s = k % n
+        [...xs[s..n], ...xs[0..s]]
+
+// ---- комбинаторика (результат — массив массивов) ----
+cross xs ys = xs.map(x -> ys.map(y -> [x, y]).list()).flat().list()
+pick xs k =
+    is k == 0 -> [[]]
+    is #xs < k -> []
+    else ->
+        head = xs[0]
+        tl = xs[1..#xs]
+        with_head = pick(tl, k - 1).map(c -> [head, ...c]).list()
+        [...with_head, ...pick(tl, k)]
+_perm_at xs i = ords([...xs[0..i], ...xs[i + 1..#xs]]).map(p -> [xs[i], ...p]).list()
+ords xs =
+    is #xs <= 1 -> [xs]
+    else -> range(#xs).map(i -> _perm_at(xs, i)).flat().list()
+
+// ---- массивы: удобные имена и случайность ----
+drop xs n = xs.skip(n)
+drop_while xs f = xs.skip_while(f)
+flatten xs = xs.fmap(x -> is type(x) == "array" -> flatten(x) else -> [x]).list()
+count_by xs f =
+    r := [:]
+    xs:: x ->
+        k = str(f(x))
+        r[k] := (is r.has(k) -> r[k] + 1 else -> 1)
+    r
+shuffle xs =
+    r := xs.copy()
+    range(#r - 1, 0, -1):: i ->
+        j = int(random() * (i + 1))
+        r[i], r[j] := r[j], r[i]
+    r
+sample(xs, n: none) =
+    is #xs == 0 -> error("sample: empty array")
+    is n == none -> xs[int(random() * #xs)]
+    else -> shuffle(xs).take(n).list()
+
+// ---- 0.20: стадии, разбор текста, группировка, ошибки, пути, сетки ----
+pairs xs = xs.windows(2)
+dedupe xs =
+    r := []
+    xs:: x ->
+        is #r == 0 or r[#r - 1] != x ->
+            r += x
+    r
+runs xs =
+    r := []
+    cur := []
+    xs:: x ->
+        is #cur > 0 and cur[0] != x ->
+            r += cur
+            cur := []
+        cur += x
+    is #cur > 0 ->
+        r += cur
+    r
+tally xs =
+    r := [:]
+    xs:: x ->
+        r[x] := (is r.has(x) -> r[x] + 1 else -> 1)
+    r
+index_by xs f =
+    r := [:]
+    xs:: x ->
+        r[f(x)] := x
+    r
+top xs k f =
+    key = (is f == none -> (x -> x) else -> f)
+    xs.sort(key, desc).take(k).list()
+at_max xs f =
+    key = (is f == none -> (x -> x) else -> f)
+    m = xs.enum().max(p -> key(p[1]))
+    is m == none -> none else -> m[0]
+at_min xs f =
+    key = (is f == none -> (x -> x) else -> f)
+    m = xs.enum().min(p -> key(p[1]))
+    is m == none -> none else -> m[0]
+nums s = s.re_all("-?\\d+").map(m -> int(m.text)).list()
+_re_esc s = s.chars().map(c -> (is "\\.^$|()[]{}*+?".has(c) -> "\\" + c else -> c)).join("")
+parse s tpl =
+    names = tpl.re_all("\\{[A-Za-z_0-9]+\\}").map(m -> m.text[1..#m.text - 1]).list()
+    lits = tpl.re_split("\\{[A-Za-z_0-9]+\\}").map(_re_esc).list()
+    pat := "^"
+    range(#lits):: i ->
+        pat := pat + lits[i] + (is i < #names -> "(.+?)" else -> "")
+    m = s.re_find(pat + "$")
+    is m == none -> none
+    else ->
+        r := [:]
+        range(#names):: i ->
+            g = m.groups[i]
+            r[names[i]] := (is g.re_full("-?\\d+") -> int(g) else -> g)
+        r
+ok xs = xs.keep(x -> type(x) != "error")
+errors xs = xs.keep(x -> type(x) == "error")
+_or x d =
+    is type(x) == "error" -> d
+    is type(x) == "array" or type(x) == "stream" -> x.map(v -> (is type(v) == "error" -> d else -> v))
+    else -> x
+at x path =
+    cur := x
+    path:: k ->
+        is type(cur) == "object" ->
+            is type(k) != "string" and type(k) != "int" -> return none
+        else ->
+            is (type(cur) != "array" and type(cur) != "string") or type(k) != "int" -> return none
+            is k >= #cur or k < -#cur -> return none
+        cur := cur[k]
+    cur
+set x path v =
+    is #path == 0 -> v
+    else ->
+        r := x.deepcopy()
+        cur := r
+        range(#path - 1):: i ->
+            assert(at(cur, [path[i]]) != none, `set: path {path} does not exist (no {path[i]})`)
+            cur := cur[path[i]]
+        cur[path[#path - 1]] := v
+        r
+upd x path f = set(x, path, f(at(x, path)))
+_walk_paths x pre r =
+    is type(x) == "array" ->
+        range(#x):: i -> _walk_paths(x[i], [...pre, i], r)
+    is type(x) == "object" ->
+        x.keys():: k -> _walk_paths(x[k], [...pre, k], r)
+    else ->
+        r += pre
+paths x =
+    r := []
+    _walk_paths(x, [], r)
+    r
+cells g = range(#g).fmap(r -> range(#g[r]).map(c -> [r, c, g[r][c]]).list()).list()
+find_all g v = cells(g).keep(t -> t[2] == v).map(t -> [t[0], t[1]]).list()
+_inside g q = q[0] >= 0 and q[0] < #g and q[1] >= 0 and q[1] < #g[q[0]]
+near g p = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(d -> [p[0] + d[0], p[1] + d[1]]).keep(q -> _inside(g, q)).list()
+near8 g p = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]].map(d -> [p[0] + d[0], p[1] + d[1]]).keep(q -> _inside(g, q)).list()
+walk g p d = range(1, #g + #g[0] + 1).map(k -> [p[0] + d[0] * k, p[1] + d[1] * k]).take_while(q -> _inside(g, q)).list()
+dist a b = a.zip(b).map(t -> abs(t[0] - t[1])).sum()
+
+// ---- тесты: test "имя": блок; запуск — prismflow --test file.pr ----
+_test_stats := [ok: 0, bad: 0]
+__test name f =
+    is system.testing ->
+        failed := none
+        f:().on_error(e -> failed := e.message)
+        is failed == none ->
+            _test_stats.ok += 1
+            putln(`ok    {name}`)
+        else ->
+            _test_stats.bad += 1
+            putln(`FAIL  {name}: {failed}`)
+_test_report x =
+    total = _test_stats.ok + _test_stats.bad
+    putln(`{total} tests: {_test_stats.ok} passed, {_test_stats.bad} failed`)
+    assert(_test_stats.bad == 0, `{_test_stats.bad} of {total} tests failed`)

@@ -998,6 +998,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
             if (!strcmp(t->o, "::")) {
                 next(p); skipNl(p);
                 int par = 0, pairs = 0; Node *fn;
+                p->arm++;   /* return в теле :: выходит из функции, как и из ветки is */
                 if (peek(p, 0)->t == TK_ID && id_is(peek(p, 0), "par")) {
                     int k = 1; while (peek(p, k)->t == TK_NL) k++;
                     if (isOp(p, "{", k)) { p->pos += k; par = 1; }
@@ -1022,6 +1023,10 @@ static Node *parsePostfix(Parser *p, Node *e) {
                     int sv = p->noArrow; p->noArrow = 0;
                     fn = parseBraceLambda(p);
                     p->noArrow = sv;
+                } else if (isKw(p, "return", 0)) {   /* xs:: return _ */
+                    Slot col; pushSlot(p, &col, 'm');
+                    Node **body = (Node **)amalloc(p->vm, sizeof(Node *)); body[0] = parseStatement(p); popSlot(p);
+                    fn = mkLambdaFromSlot(p, &col, NULL, body, 1, 1, t->line);
                 } else {
                     int save = p->pos; Slot ptmp; pushSlot(p, &ptmp, 'm'); Node *probe = parsePostfix(p, parsePrimary(p)); popSlot(p); Tok *at = peek(p, 0);   /* пробный разбор: дырки `_` в цели (p[_] := …) не должны быть ошибкой */
                     if (((at->t == TK_OP && is_assign_op(at)) || (at->t == TK_COP && at->i)) && (probe->type == N_IDENT || probe->type == N_MEMBER || probe->type == N_INDEX)) {
@@ -1037,6 +1042,7 @@ static Node *parsePostfix(Parser *p, Node *e) {
                     Clause *c = &fn->cl[0];
                     c->params = (Pat **)amalloc(p->vm, sizeof(Pat *)); c->params[0] = mkIdPat(p, intern(p->vm, "$it", 3), t->line); c->np = 1;
                 }
+                p->arm--;
                 Node *f = mknode(p, N_FOREACH, t->line); f->a = e; f->b = fn; f->flag = par; f->op = pairs; e = f; continue;
             }
         } else if (t->t == TK_NL) {

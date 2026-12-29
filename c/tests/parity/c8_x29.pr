@@ -1,0 +1,1 @@
+putln([1].expand(n -> [n + 1].keep(_ < 4)))

@@ -1,0 +1,5 @@
+putln("élan vital ÿ".upper(), "ÉLAN VITAL Ÿ".lower())
+putln("Привет, Мир".upper(), "ПРИВЕТ, МИР".lower(), "ёлка".cap())
+putln("straße".upper(), "ΣΑΣ ΑΣ".lower(), "ǆ".upper(), "Ǆ".lower())
+putln("ὀδυσσεύς".upper(), "ԱԲԳ".lower(), "ａｂｃ".upper())
+putln("ŉ".upper(), "ﬁ".upper(), #"İ".lower())

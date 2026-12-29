@@ -1,0 +1,1 @@
+putln(range(5).ins(9, 9).list())

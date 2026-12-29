@@ -1,0 +1,48 @@
+// конвейеры: map/filter + sum/count/avg/min/max, массивы, пустые, дробные, откаты
+N = 200
+putln(range(N).map(_ * 2).sum())
+putln(range(N).map(_ * 2).keep(_ % 3 == 0).sum())
+putln(#range(N).keep(_ % 7 == 0))
+putln(range(N).map(_ * 0.5).sum())
+putln(range(N).map(_ * 0.5).avg())
+putln(range(N).map(_ * 3 - 100).min())
+putln(range(N).map(_ * 3 - 100).max())
+putln(range(N).keep(_ > 1000).sum())
+putln(range(N).keep(_ > 1000).avg())
+putln(range(N).keep(_ > 1000).min())
+putln(#range(N).keep(_ > 1000))
+putln(range(N).map(_ % 5).min())
+putln(range(N).map(_ % 5).max())
+putln(#range(N).map(_ % 5).keep(_ == 3))
+putln(range(N).map(_ * 2).sum(_ > 100))
+a := range(N).map(_ * 1.5).list()
+putln(a.sum())
+putln(#a.map(_ + 1).keep(_ > 50))
+b := range(N).map(_ * _).list()
+putln(b.map(_ - 5).keep(_ % 2 == 0).sum())
+putln(b.keep(_ > 100).min())
+k = 7
+putln(range(N).map(_ * k).keep(_ % 2 == 1).sum())
+f = x -> x * x + 1
+putln(range(N).map(f).sum())
+putln(range(N).map(f).max())
+// откат: деление на ноль в середине, переполнение целых, смешанные типы
+putln(range(N).map(_ * 4611686018427387904).sum())
+c0 := [1, 2.5, 3, 4.5, 5, 6.5]
+c := c0 * 40
+putln(c.sum())
+putln(c.avg())
+putln(range(N).map(sqrt(_)).sum())
+putln(range(N).map(sin(_ * 0.1)).max())
+// цикл по конвейеру
+s := 0
+range(N).map(_ * 2).keep(_ % 3 == 0)::v -> s += v
+putln(s)
+t := 0.0
+a::v -> t += v
+putln(t)
+cnt := 0
+range(N).keep(_ % 2 == 0).map(_ + 1)::v ->
+    is v > 50 -> cnt += 1
+putln(cnt)
+putln(range(N).map(div(100, _ - 150)).sum())

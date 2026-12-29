@@ -1,0 +1,2 @@
+request.words() :: w ->
+    putln(w.upper())

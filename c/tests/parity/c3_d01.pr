@@ -1,0 +1,4 @@
+f([a, b]) = a * b
+putln(f([3, 4]))
+g([name: n]) = n
+putln(g([name: "z"]))

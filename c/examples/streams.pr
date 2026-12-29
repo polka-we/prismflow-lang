@@ -1,0 +1,28 @@
+// :: выполняет действие для каждого элемента
+range(5)::x -> putln(x ** 2)
+
+// диапазон - поток: массив не создаётся
+putln(range(10).keep(_ % 2 == 0).map(_ * _).list())
+
+// функция превращается в бесконечный поток через .from(старт)
+double i = i * 2
+double.from(1).take(8)::putln
+
+// пока не выполнится условие
+double.from(1).take_while(_ < 100)::putln
+
+// функция с побочным эффектом: поток сам вызывает её
+l i =
+    putln(i)
+    return i + 1
+l.from(1).take_while(_ < 10)
+
+// reduce: свернуть поток в одно значение
+putln(range(1, 11).fold(0, _1 + _2))
+
+// enumerate, zip, sort, chunk, window
+["a", "b", "c"]::i,s -> putln(i, s)
+putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))
+putln(range(3).zip(["x", "y", "z"]))
+putln(range(7).chunks(3).list(), range(4).windows(2).list())
+putln([1, 2, 3, 4].avg(), [1, 1, 2, 2].uniq())

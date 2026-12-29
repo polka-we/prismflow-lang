@@ -1,0 +1,17 @@
+// .catch_error: перехват ошибок
+risky n =
+    is n > 2 -> 1 + none
+    else -> n * 10
+safe = risky.on_error(e -> -1)
+putln(safe(1), safe(5))
+putln(risky:(7).on_error(e -> e.message))
+r = risky:(9).on_error(e -> [e.kind, e.line])
+putln(r)
+parse s = s.int()
+putln(parse:("x").on_error(e -> 0), parse:("42").on_error(e -> 0))
+deep n = deep(n + 1)
+putln(deep:(1).on_error(e -> e.kind))
+putln(risky:(1).on_error(e -> "never"))
+bad = "abc".int()
+putln(bad.on_error(e -> "fallback"))
+putln(#bad.message > 0)

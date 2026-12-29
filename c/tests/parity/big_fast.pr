@@ -1,0 +1,30 @@
+// большие числа: factorial, умножение (Карацуба), деление (алгоритм Кнута), свёртка без роста памяти
+putln(factorial(0), factorial(1), factorial(20), factorial(21), factorial(25))
+f1000 = factorial(1000)
+putln(#str(f1000), str(f1000).chars().map(c -> int(c)).sum())
+f = factorial(3000)
+g = factorial(2500)
+putln(div(f, g) == range(2501, 3001).fold(1, (a, b) -> a * b))
+putln(f % g, f % (g + 1) < g + 1)
+q = div(f, f1000 + 7)
+r = f % (f1000 + 7)
+putln(q * (f1000 + 7) + r == f, r < f1000 + 7)
+h = f * f
+putln(div(h, f) == f, h % f, #str(h))
+big = 10 ** 2000 + 12345
+putln(div(big * big, big) == big, (big * big) % big, (big * big + 77) % big)
+putln(#str(range(1, 5001).fold(1, (a, b) -> a * b)))
+putln(binom(1000, 500) % 1000000007, binom(200, 100))
+putln(factorial(-3).is_error ?? "err")
+// деление больших на большие (Бурникель—Циглер), isqrt, pow по большому модулю
+A = 3 ** 40000
+B = 7 ** 12000
+Q = div(A, B)
+R = A % B
+putln(Q * B + R == A, R < B, #str(Q), Q % 1000000007)
+x = 10 ** 3000 + 12345
+s = isqrt(x)
+putln(s * s <= x, (s + 1) * (s + 1) > x, s % 1000000007)
+putln(isqrt(10 ** 40), isqrt(99), isqrt(2 ** 200 - 1) == 2 ** 100 - 1)
+putln(pow(123456789, 10 ** 60, 10 ** 100 + 267), pow(2, 10 ** 30, 10 ** 40 + 121))
+putln(pow(-5, 12345678901234567890123, 1000000007 * 998244353 * 19), pow(7, 0, 10 ** 50 + 151))

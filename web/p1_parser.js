@@ -860,6 +860,7 @@ class Parser {
         if (t.v === '::' && !noForeach) {
           this.next(); this.skipNl();
           let par = false, names = null, pairs = false;
+          this.arm = (this.arm || 0) + 1;   /* return в теле :: выходит из функции, как и из ветки is */
           if (this.peek().t === 'id' && this.peek().v === 'par') {
             let k = 1; while (this.peek(k).t === 'nl') k++;
             if (this.isOp('{', k)) { this.pos += k; par = true; }
@@ -877,6 +878,10 @@ class Parser {
           } else if (this.isOp('{')) {
             this.next(); this.skipNl();
             fn = this.withArrows(() => this.parseBraceLambda());
+          } else if (this.isKw('return')) {   /* xs:: return _ */
+            const col = []; col.kind = 'm'; this.slots.push(col); let st;
+            try { st = this.parseStatement(); } finally { this.slots.pop(); }
+            fn = this.mkLambda(col, [st], true, t.line);
           } else {
             const save = this.pos; const ptmp = []; ptmp.kind = 'm'; this.slots.push(ptmp); let probe; try { probe = this.parsePostfix(this.parsePrimary()); } finally { this.slots.pop(); } const at = this.peek();
             if (((at.t === 'op' && ASSIGN_OPS.has(at.v)) || (at.t === 'cop' && at.comp)) && (probe.type === 'Ident' || probe.type === 'Member' || probe.type === 'Index')) {
@@ -887,6 +892,7 @@ class Parser {
               fn = this.mkLambda(col, [{ type: 'ExprStmt', expr: ex, line: t.line }], true, t.line);
             } else fn = probe;
           }
+          this.arm--;
           e = { type: 'Foreach', src: e, fn, par, pairs, line: t.line }; continue;
         }
       } else if (t.t === 'nl') {

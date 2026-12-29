@@ -1,0 +1,3 @@
+count(n) =
+    n <= 0 -> 0
+putln(count(1))

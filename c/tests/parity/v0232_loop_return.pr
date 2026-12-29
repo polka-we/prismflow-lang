@@ -1,0 +1,74 @@
+a x =
+    x:: e
+        return e
+    7
+putln a([5, 6])
+b x =
+    x::
+        return _
+    7
+putln b([5, 6])
+c x =
+    x:: return _
+    7
+putln c([8])
+d x =
+    x::
+        y = _
+        putln y
+        return y * 10
+    7
+putln d([1, 2])
+n g =
+    g:: row
+        row:: v
+            return v
+    0
+putln n([[3], [4]])
+e x =
+    x:: v
+        is v > 1 -> return v
+    0
+putln e([1, 2, 3])
+emptyl x =
+    x:: v
+        return v
+    7
+putln emptyl([])
+r x =
+    s := 0
+    range(x):: i
+        s += i
+        return s + 100
+    s
+putln r(5)
+o x =
+    x:: k, v
+        return k + v[0]
+    0
+putln o([[1, 2]])
+m x =
+    y = x.map(v ->
+        return v * 2
+    ).list()
+    putln y
+    9
+putln m([1, 2])
+w x =
+    x:: v
+        u = [v].map(q ->
+            return q + 1
+        ).list()
+        putln u
+    3
+putln w([1, 2])
+z x =
+    x::
+        return
+    7
+putln z([1])
+loopsum x =
+    s := 0
+    x:: s += _
+    s
+putln loopsum([1, 2, 3])

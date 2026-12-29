@@ -1,0 +1,2 @@
+s = "Hello, World"
+putln(s.lower(), s.replace("l", "L"), s.starts("He"), s.ends("d"), s.has("lo"), s.trim())

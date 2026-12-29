@@ -1,0 +1,25 @@
+xs = [1,2,3].map(x ->
+    y = x * 2
+    return y + 1
+)
+putln(xs)
+r = [1,2,3].map(x ->
+    y = x * 2
+    y + 1)
+putln(r)
+q = #range(6).map(x ->
+    is x % 2 == 0 ->
+        return "even"
+    else ->
+        return "odd"
+).keep(s -> s == "odd")
+putln(q)
+t = [1,2,3].map(x ->
+    ys = [1,2].map(y ->
+        z = y * x
+        z + 1)
+    ys.sum()
+)
+putln(t)
+f = (a, b) -> a + b
+putln(f(1, 2))

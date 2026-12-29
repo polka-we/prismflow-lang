@@ -1,0 +1,8 @@
+putln(["a b", "c d e"].map(split).list())
+putln(["ab", "cd"].map(upper).list())
+putln(split("x y"), upper("q"), #[1, 2])
+putln([[3, 1, 2], [9, 8]].map(sort).list())
+putln(["  a "].map(trim).list())
+split = x -> "mine"
+putln(["a b"].map(split).list())
+putln(["a"].map(nosuchthing).list())

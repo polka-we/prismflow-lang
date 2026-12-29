@@ -1,0 +1,5 @@
+s = "привет мир"
+putln(s.upper(), #s, s[0], s[1:4], s.split(" "))
+putln("a{1+2}b {s}")
+putln(s - 2)
+putln("ab" * 3)

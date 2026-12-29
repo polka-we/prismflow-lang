@@ -1,0 +1,7 @@
+o = [name: "Аня", age: 20, tags: ["a", "b"]]
+putln(o.name, o["age"], o.tags[1])
+putln(o)
+o2 = [..o, age: 21]
+putln(o2)
+k = [a: 1, b: 2]
+putln(k.keys(), k.values())

@@ -1,0 +1,7 @@
+sum := 0
+sum += 1
+putln(sum)
+max := 3
+putln(max)
+comb := 1
+putln(comb)

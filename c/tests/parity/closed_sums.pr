@@ -1,0 +1,17 @@
+n = 1000000
+putln(range(n).map(_ * _).sum())
+putln(#range(1, n + 1).keep(_ % 3 == 1))
+putln(range(n).keep(_ % 3 == 1 and _ % 5 != 2).sum())
+putln(#range(n).map(3 * _ + 1).keep(_ % 7 == 2 or _ % 4 == 0))
+putln(range(-500, n, 3).map(_ * _ * _ - 2 * _).keep(_ < 100000 or _ % 2 == 0).sum())
+putln(range(n).keep(not (_ % 2 == 0)).sum())
+putln(#range(10, n, 7).keep(_ > 5000 and _ <= 800000))
+putln(#range(n).keep(_ % 6 == 4).keep(_ % 4 == 0))
+putln(#range(1, 3000, 5).map(_ * _ * _).keep(_ * _ % 12 == 1 or _ > 3))
+putln(range(0, 2000000, 3).keep(_ % 7 == 2 and _ % 4 != 1).sum())
+putln(#range(100, 5000000).map(2 * _ - 7).keep(_ > 1000 and _ < 9000000 or _ % 10 == 0))
+putln(range(1, 100).map(_ * _).sum())
+putln(#range(0, 3000000000, 7).keep(_ % 5 == 3))
+k = 4
+putln(range(0, 100000).keep(_ % k == 1).sum())
+putln(range(0, 100000000000, 100003).map(_ + 1).sum())

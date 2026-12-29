@@ -1,0 +1,6 @@
+x = req.int
+putln x + 1
+putln req.word
+putln req.int(2)
+o = [int: x -> x * 2]
+putln o.int(4)

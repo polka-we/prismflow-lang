@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.23.3 — 2026-12-29
+- Packaging fix: archives of 0.22.0–0.23.2 did not contain the `.pr` test programs and examples under `c/`, so `make test` (and the release workflow) failed. The language itself is unchanged.
+
+## 0.23.2 — 2026-12-29
+
+- `return` written directly in the body of `::` now exits the function (before it only ended that iteration and the value was silently lost).
+
 ## 0.23.1 — 2026-12-29
 
 - A call without parentheses now works in one-line function bodies (`p a = putln a`), and before `else` on the same line.

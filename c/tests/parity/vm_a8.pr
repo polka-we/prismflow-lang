@@ -1,0 +1,5 @@
+f x = range(x).map(_ * 2)
+putln(f(3))
+g x = x + 1
+putln(range(4).map(g))
+putln(g(4) + g(5))

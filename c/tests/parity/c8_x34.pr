@@ -1,0 +1,1 @@
+putln(request.words().list(), request.ints().list())

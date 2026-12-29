@@ -1,0 +1,6 @@
+putln("hello".sort(), "".sort(), "привет".sort(), "bAc a".sort())
+s = "dcba"
+putln(s.sort(), s)
+putln("hello".sort(c -> -c.ord()))
+putln(#"hello".sort())
+putln("zebra".sort(c -> c), "Hello, World".sort())

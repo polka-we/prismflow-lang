@@ -1,0 +1,29 @@
+apply f x = f(x)
+twice f x = apply(f, apply(f, x))
+inc v = v + 1
+dbl v = v * 2
+adder n = x -> x + n
+add5 = adder(5)
+add9 = adder(9)
+g := inc
+s := 0
+range(100000)::i ->
+    s += twice(inc, i) + apply(add5, i) + apply(add9, i)
+putln s
+use h =
+    t := 0
+    range(1000)::i ->
+        t += apply(h, i)
+    t
+putln use(inc)
+putln use(dbl)
+putln use(add5)
+putln use(add9)
+putln use(abs)
+putln use(x -> x * 3)
+range(3)::r ->
+    u := 0
+    range(1000)::i ->
+        u += apply(g, i)
+    putln u
+    g := dbl

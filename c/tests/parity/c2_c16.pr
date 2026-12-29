@@ -1,0 +1,4 @@
+a = none
+putln(a ?? 5, a?.x)
+b = [x: 1]
+putln(b.x ?? 0, b?.y ?? 9)

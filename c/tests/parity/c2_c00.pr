@@ -1,0 +1,7 @@
+a := 5
+a += 2
+a -= 1
+a *= 3
+putln(a)
+a /= 4
+putln(a)

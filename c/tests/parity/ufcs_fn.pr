@@ -1,0 +1,6 @@
+a func = func(10)
+twice g x = g(g(x))
+inc = _ + 1
+putln(inc.a())
+putln(inc.twice(5))
+putln(inc.nope())

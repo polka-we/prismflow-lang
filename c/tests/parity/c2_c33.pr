@@ -1,0 +1,1 @@
+putln([[1,2,3]] has [1,2,3], [1,2,3] has 2, "abc" has "a", range(10) has 5)

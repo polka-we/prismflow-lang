@@ -1,0 +1,2 @@
+users = [[n: "a", ok: true], [n: "b", ok: false]]
+putln(users.keep(_.ok).map(_.n))

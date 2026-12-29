@@ -1,0 +1,7 @@
+putln([1,2,3].map(a(a1) = a1 + 1))
+putln(a(5))
+fact = [5].map(f(n) = is n <= 1 -> 1 else -> n * f(n - 1))
+putln(fact, f(6))
+putln([1,2,3].map(sq(x) =
+    y = x * x
+    y + 1))

@@ -1,0 +1,1 @@
+putln("abc" - 1, "abc" - 5)

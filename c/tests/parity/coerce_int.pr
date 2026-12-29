@@ -1,0 +1,4 @@
+xs = [10, 20, 30, 40]
+putln(xs[4/2], xs[1 < 2], xs[true], xs[false], xs[-4/4])
+putln(range(4/2).list(), "ab" * (4/2), [0] * (6/3), xs.take(4/2).list(), xs[0...4/2])
+putln(xs[1.0..3.0], "hello"[4/2], "x".padl(3/1, "-"))

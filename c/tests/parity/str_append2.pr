@@ -1,0 +1,27 @@
+s := "seed" * 20
+keep := ["x"]
+range(400)::
+    s += `{_ % 7}`
+    is _ % 13 == 0 -> keep += s
+    else -> none
+    is _ % 50 == 0 -> s += "|"
+    else -> none
+t := keep[4]
+t += "tail"
+u := keep[4] + "other"
+putln(#keep, #t, #u, t[#t - 1], u[#u - 1])
+putln(keep.map((#_)))
+putln(keep.map(_[#_ - 1]))
+putln(#s, s[0], s[#s - 1])
+k = keep[6]
+putln(k == keep[6], #k)
+parts = (keep[11]).split("seed")
+putln(#parts)
+putln(#(keep[3]).replace("seed", "X"))
+w := ""
+range(200):: w += "line {_}\n"
+putln(#w.split("\n"), #w)
+q := "z" * 70
+r := q + "a"
+q2 := q + "b"
+putln(r[70], q2[70], #r, #q2, r == q2)

@@ -1,0 +1,6 @@
+[a, b] = [1, 2]
+putln(a, b)
+[x, ...rest] = [1, 2, 3]
+putln(x, rest)
+[name: n, age: g] = [name: "q", age: 5]
+putln(n, g)

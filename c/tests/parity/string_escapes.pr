@@ -1,0 +1,6 @@
+putln(ord("\r"), "\x41\x42", "é", "\u{1F600}", #"\u{1F600}", "😀" == "\u{1F600}")
+x = "a\0b"
+putln(#x, x == "a" + chr(0) + "b")
+putln(`v\x7b{1+1}}`)
+putln("\\r stays", "raw \\r", "\q", #"\0")
+putln(`tab\there \{x}`)

@@ -1,0 +1,4 @@
+putln(1 / 0)
+putln(2 ** 100)
+putln(10 ** 20 + 1)
+putln(2 ** 64 div 3)

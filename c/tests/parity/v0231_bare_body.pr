@@ -1,0 +1,30 @@
+p a = putln a
+p 1
+q a = put a
+q 2
+putln ""
+f x = x
+g a = f a
+putln g 3
+two a b = putln a, b
+two 4, 5
+chain a = putln str a
+chain 6
+h = 0
+k(a) = f a
+putln k(7)
+s n = is n > 0 -> putln n else -> putln "no"
+s 8
+s 0
+t n = is n > 0 -> f n else -> 0
+putln t(9)
+u n =
+    is n > 0 -> f n
+    else -> 0
+putln u(10)
+m a = a - 1
+putln m(12)
+w a = f a + 1
+putln w(12)
+v xs = f xs[0]
+putln v([14, 0])

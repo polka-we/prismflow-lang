@@ -1,0 +1,27 @@
+limit = 10
+total := 0
+greet name = "hi " + nme
+sq(x) = x * x
+putln(sq(1, 2), sq())
+limit := 5
+putlnn(total)
+y = z + 1
+later = w
+w = 3
+count = 5
+count = 6
+msg = "a"
+msg(1)
+cfg = [a: 1]
+cfg.a = 2
+helper x =
+    unused = x
+    return x
+    putln("dead")
+xs = [1,2,3]
+xs::v -> total += v
+xs.map(_ + q).list()
+is total > 3 ->
+    r = 1
+else -> none
+putln(r)

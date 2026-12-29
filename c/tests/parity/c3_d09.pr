@@ -1,0 +1,4 @@
+x = 3
+x is
+    3 -> putln("три")
+    else -> putln("не три")

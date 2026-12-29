@@ -1,0 +1,5 @@
+putln(file.read("a.txt"))
+putln(file.write("a.txt", "x"))
+putln(file.exists("a.txt"))
+putln(http.get("http://127.0.0.1:1/"))
+putln("[1, 2]".unjson(), json([1, [2, "a"]]))

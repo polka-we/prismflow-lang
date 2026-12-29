@@ -1,0 +1,9 @@
+putln([1,2,3,4].pairs().list(), [1,1,2,2,2,1].dedupe(), [1,1,2,2,2,1].runs())
+putln(["a","b","a"].tally(), [1,2,3].index_by(_ * 10))
+putln([5,1,9,3].top(2), ["bb","a","ccc"].top(2, #_), [5,1,9,3].at_max(), [5,1,9,3].at_min())
+putln("a 12 b -7 c".nums, "move 3 from 1 to 2".parse("move {n} from {a} to {b}"), "x".parse("move {n}"))
+putln(["1","q","3"].map(int).ok.list(), ["1","q","3"].map(int).errors.list(), ["1","q"].map(int).or(0).list(), "z".int.or(7))
+o = [a: [1, [x: 5]], b: 2]
+putln(o.at(["a", 1, "x"]), o.at(["z", 1]), o.set(["a", 0], 9), o, o.upd(["b"], _ + 1), o.paths())
+g = ["abc", "def", "ghi"]
+putln(g.cells().take(2), g.find_all("e"), g.near([0, 0]), #g.near8([1, 1]), g.walk([0, 0], [1, 1]), [0, 0].dist([3, 4]))
