@@ -6,7 +6,7 @@ putln(square(7), add(1, 2))
 // блок: после "=" пустая строка-конец, тело с отступом
 greet name =
     text = "Привет, {name}!"
-    putln(text.interpret())
+    putln(text.interp())
 greet("Kirill")
 
 // безымянные функции: _ , _1, _2

@@ -16,9 +16,9 @@ putln(range(10).part(_ % 3 == 0))
 putln(["ccc", "a", "bb"].min(#_), ["ccc", "a", "bb"].max(#_))
 putln([1, 2, 3].cycle().take(7).list())
 
-// граф с циклами: expand_once не заходит в вершину дважды
+// граф с циклами: grow1 не заходит в вершину дважды
 succ = n -> [n % 5 + 1, (n * 2) % 5 + 1]
-putln([1].expand_once(succ).list())
+putln([1].grow1(succ).list())
 
 // присваивание возвращает значение
 inc = i -> i += 1

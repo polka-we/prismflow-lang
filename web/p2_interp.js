@@ -169,7 +169,7 @@ class Interp {
     return this.err('undefined variable "' + name + '"' + (sg ? '. Did you mean: "' + sg + '"?' : ''), n);
   }
   noMethod(what, name, list, env, n) {
-    const now = {filter: '.keep(condition)', where: '.keep(condition)', select: '.map(f)', reduce: '.fold(init, f)', flat_map: '.fmap(f)', contains: '.has(x)', catch_error: '.on_error(h)', reverse: '.rev()', unique: '.uniq()', enumerate: '.enum()', group_by: '.by(f)', to_list: '.list()', insert: '.ins(i, x)', index_of: '.pos(x)', last_index_of: '.rpos(x)', partition: '.part(condition)', window: '.windows(n)', chunk: '.chunks(n)', pad_left: '.padl(n)', pad_right: '.padr(n)', capitalize: '.cap()', starts_with: '.starts(s)', ends_with: '.ends(s)', strip_prefix: '.unpref(s)', strip_suffix: '.unsuf(s)', split_once: '.cut(sep)', to_string: 'str(x)', to_int: 'int(x)', to_float: 'float(x)', to_number: 'num(x)', len: '#x'};
+    const now = {filter: '.keep(condition)', where: '.keep(condition)', select: '.map(f)', reduce: '.fold(init, f)', flat_map: '.fmap(f)', contains: '.has(x)', catch_error: '.on_error(h)', reverse: '.rev()', unique: '.uniq()', enumerate: '.enum()', group_by: '.by(f)', to_list: '.list()', insert: '.ins(i, x)', index_of: '.pos(x)', last_index_of: '.rpos(x)', partition: '.part(condition)', window: '.wnds(n)', windows: '.wnds(n)', with_old: '.oldv()', pad_left: '.padl(n)', pad_right: '.padr(n)', capitalize: '.cap()', starts_with: '.starts(s)', ends_with: '.ends(s)', strip_prefix: '.unpref(s)', strip_suffix: '.unsuf(s)', split_once: '.cut(sep)', to_string: 'str(x)', to_int: 'int(x)', to_float: 'float(x)', to_number: 'num(x)', len: '#x', expand: '.grow(f)', expand_once: '.grow1(f)', expand_bfs: '.bfs(f)', expand_bfs_once: '.bfs1(f)', take_while: '.takew(f)', skip_while: '.dropw(f)', drop_while: '.dropw(f)', count: '.cnt(x)', count_by: '.freq(f)', interpret: '.interp()', is_alpha: '.alpha()', is_digit: '.digit()', replace: '.repl(a, b)', concat: '.cat(ys)', base64: '.b64()', chunks: '.chunk(n)', deepcopy: '.dcopy()', changes: '.diffs'};
     if (Object.prototype.hasOwnProperty.call(now, name)) return this.err(what + ' has no method .' + name + ' (it is now ' + now[name] + ')', n);
     let sg = suggestName(name, list);
     return this.err(what + ' has no method .' + name + (sg ? '. Did you mean: .' + sg + '?' : ''), n);
@@ -571,7 +571,7 @@ class Interp {
       case 'Await': return this.syncAwait(this.ev(n.arg, env), n);
       case 'NCall': return this.evNCall(n, env);
       case 'Call': { const r = this.evCall(n, env); return r instanceof ArrChain ? Array.from(r) : r; }
-      case 'Member': { if (n.name === 'changes') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native && isPlain(o) && AUTO_NATS.has(r.name)) return this.callFn(r, [], false, n); if (r instanceof Native) { markCap(env); }
+      case 'Member': { if (n.name === 'diffs') { const w = this.watchChanges(n, env); if (w !== undefined) return w; } const o = this.ev(n.obj, env); if (n.opt && o === null) return null; const r = this.getMember(o, n.name, n, env); if (r instanceof Native && (isUniversal(o, n.name) || (isPlain(o) && AUTO_NATS.has(r.name)))) return this.callFn(r, [], false, n); if (r instanceof Native) { markCap(env); }
         if ((Array.isArray(o) || typeof o === 'string' || o instanceof Stream || typeof o === 'bigint' || typeof o === 'number' || typeof o === 'boolean') && (r instanceof Native || r instanceof Closure)) return this.callFn(r, [], false, n);   /* x.f без скобок = f(x) */
         return r; }
       case 'Index': return this.evIndex(this.ev(n.obj, env), this.ev(n.index, env), n);
@@ -862,7 +862,7 @@ class Interp {
     }
     return undefined;
   }
-  watchChanges(n, env) { const t = this.watchFind(n.obj, env, 'changes', n); return t === undefined ? undefined : new WatchStream(t, [], false); }
+  watchChanges(n, env) { const t = this.watchFind(n.obj, env, 'diffs', n); return t === undefined ? undefined : new WatchStream(t, [], false); }
   watchGuard(n, env) {
     const t = this.watchFind(n.callee.obj, env, 'guard', n);
     if (t === undefined) return undefined;

@@ -385,10 +385,10 @@ static Value *gl_args(VM *vm, Value *a, int *n, const char *nm) {
 /* factorial(n): листья — произведения подряд идущих чисел (< 1e18), дальше дерево произведений с умножением Карацубы */
 typedef struct { uint32_t *d; int n; } BigBuf;
 static Value nat_factorial(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "factorial(n) requires an int");
+    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "fact(n) requires an int");
     int64_t N = a[0].u.i;
     if (N < 0) return V_err(vm, "factorial of a negative number");
-    if (N > 40000000) rt(vm, 0, "factorial: n too large");
+    if (N > 40000000) rt(vm, 0, "fact: n too large");
     if (N <= 20) { int64_t r = 1; for (int64_t k = 2; k <= N; k++) r *= k; return V_int(r); }
     size_t cap = (size_t)N / 2 + 8, cnt = 0;
     BigBuf *lv = (BigBuf *)malloc(sizeof(BigBuf) * cap);
@@ -607,17 +607,17 @@ static Value nat_dec(VM *vm, Value *a, int n) {   /* dec(x) / dec(x, digits) */
 }
 static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — знаков после запятой у всех дробных; 0 — double; precision() — текущее */
     if (n == 0) return V_int(vm->prec);
-    if (n != 1 || a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 1000) rt(vm, 0, "precision(n): n must be an int in 0..1000");
+    if (n != 1 || a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 1000) rt(vm, 0, "prec(n): n must be an int in 0..1000");
     vm->prec = (int)a[0].u.i; return V_none();
 }
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"put", nat_put}, {"putln", nat_putln}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"#", nat_len}, {"num", nat_num}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"unhex", nat_hex_decode}, {"unb64", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"put", nat_put}, {"putln", nat_putln}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"#", nat_len}, {"num", nat_num}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
-        {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
+        {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"prec", nat_precision}, {"rand", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"factorial", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"fact", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -1190,8 +1190,8 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     if (MEQ(m, "flat_map")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_FLATMAP, a[0], 0, line); }
     if (MEQ(m, "cycle")) return chain(vm, src, SK_CYCLE, V_none(), 0, line);
     if (MEQ(m, "repeat")) return chain(vm, src, SK_REPEAT, V_none(), cnt_arg(vm, a, n, "repeat", line), line);
-    if (MEQ(m, "with_old")) {
-        if (src.t != T_STREAM || src.u.sm->kind != SK_WATCH) rt(vm, line, ".with_old works directly on x.changes");
+    if (MEQ(m, "oldv")) {
+        if (src.t != T_STREAM || src.u.sm->kind != SK_WATCH) rt(vm, line, ".oldv works directly on x.changes");
         Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), line, 1, 0); v.u.sm->k = src.u.sm->k; v.u.sm->st = 1; return v;
     }
     if (MEQ(m, "take")) return chain(vm, src, SK_TAKE, V_none(), cnt_arg(vm, a, n, "take", line), line);
@@ -1231,7 +1231,7 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
         }
         return first ? V_none() : best;
     }
-    if (MEQ(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || pred(vm, a[0], x, line)) c++; return V_int(c); }
+    if (MEQ(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || (is_callable(a[0]) ? pred(vm, a[0], x, line) : val_eq(x, a[0]))) c++; return V_int(c); }
     if (MEQ(m, "first")) { ITER(); return iter_next(vm, it, &x) ? x : V_none(); }
     if (MEQ(m, "to_list")) { Arr *r = arr_new(vm, 8); ITER(); int first = 1; while (iter_next(vm, it, &x)) { if (first) { first = 0; int k = ak_of(x); if (k && vm->wid == 0) r = arr_new_k(vm, 8, k); } arr_push(vm, r, x); } return V_arr(r); }
     if (MEQ(m, "concat")) {   /* новый массив: элементы получателя, затем элементы каждого аргумента-массива; вложенные не раскрываются */
@@ -1631,8 +1631,9 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         return V_str(sb_str(&sb));
     }
     if (MEQ(m, "count")) {
-        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1);
-        if (!x->len) rt(vm, line, "count(sub): sub must not be empty");
+        if (n == 0) return V_int(str_nchars(s));
+        need_args(vm, n, 1, "cnt", line); Str *x = to_str(vm, a[0], 1);
+        if (!x->len) rt(vm, line, "cnt(sub): sub must not be empty");
         int64_t c = 0; int st = 0;
         for (;;) { const char *p = mem_find(s->s + st, s->len - st, x->s, x->len); if (!p) break; c++; st = (int)(p - s->s) + x->len; }
         return V_int(c);
@@ -1695,7 +1696,7 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     if (MEQ(m, "keys")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, V_str(o->k[i])); return V_arr(r); }
     if (MEQ(m, "values")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, o->v[i]); return V_arr(r); }
     if (MEQ(m, "items")) { obj_norm(o); Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) { Arr *p = arr_new(vm, 2); arr_push(vm, p, V_str(o->k[i])); arr_push(vm, p, o->v[i]); arr_push(vm, r, V_arr(p)); } return V_arr(r); }
-    if (MEQ(m, "map_values") || MEQ(m, "filter_values")) {
+    if (MEQ(m, "mapv") || MEQ(m, "keepv")) {
         if (n != 1 || !is_callable(a[0])) rt(vm, 0, "%s(f) needs one function", m);
         obj_norm(o); Obj *r = obj_new(vm); int mp = m[0] == 'm';
         for (int i = 0; i < o->n; i++) { Value x = o->v[i]; if (mp) obj_set(vm, r, o->k[i], call1(vm, a[0], x, 0)); else if (pred(vm, a[0], x, 0)) obj_set(vm, r, o->k[i], x); }
@@ -1703,7 +1704,7 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     }
     if (MEQ(m, "has")) { if (n < 1) return V_bool(0); return V_bool(obj_find(o, key_str(vm, a[0])) >= 0); }
     if (MEQ(m, "copy")) return shallow_copy(vm, V_obj(o));
-    if (MEQ(m, "deepcopy")) return deep_copy(vm, V_obj(o));
+    if (MEQ(m, "dcopy")) return deep_copy(vm, V_obj(o));
     if (MEQ(m, "len")) return V_int(o->n);
     *found = 0; return V_none();
 }
@@ -1726,8 +1727,9 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 }
 
 /* подсказка для убранного имени метода: чем его заменить сейчас */
+static int is_universal(const char *s) { return !strcmp(s, "type") || !strcmp(s, "str") || !strcmp(s, "put") || !strcmp(s, "putln"); }
 static const char *now_named(const char *old) {
-    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".windows(n)"}, {"chunk", ".chunks(n)"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}};
+    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".wnds(n)"}, {"windows", ".wnds(n)"}, {"with_old", ".oldv()"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}, {"expand", ".grow(f)"}, {"expand_once", ".grow1(f)"}, {"expand_bfs", ".bfs(f)"}, {"expand_bfs_once", ".bfs1(f)"}, {"take_while", ".takew(f)"}, {"skip_while", ".dropw(f)"}, {"drop_while", ".dropw(f)"}, {"count", ".cnt(x)"}, {"count_by", ".freq(f)"}, {"interpret", ".interp()"}, {"is_alpha", ".alpha()"}, {"is_digit", ".digit()"}, {"replace", ".repl(a, b)"}, {"concat", ".cat(ys)"}, {"base64", ".b64()"}, {"chunks", ".chunk(n)"}, {"deepcopy", ".dcopy()"}, {"changes", ".diffs"}};
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
     return NULL;
 }
@@ -1754,23 +1756,25 @@ typedef struct { const char *nw, *in; int m; } RenDef;
 static const RenDef REN_DEFS[] = {
     {"keep", "filter", 3}, {"fmap", "flat_map", 3}, {"part", "partition", 3}, {"fold", "reduce", 3}, {"has", "contains", 3},
     {"pos", "index_of", 3}, {"rpos", "last_index_of", 3}, {"rev", "reverse", 3}, {"uniq", "unique", 3}, {"enum", "enumerate", 3},
-    {"chunks", "chunk", 3}, {"windows", "window", 3}, {"by", "group_by", 3}, {"list", "to_list", 3}, {"obj", "to_obj", 1},
+    {"wnds", "window", 3}, {"by", "group_by", 3}, {"list", "to_list", 3}, {"obj", "to_obj", 1},
     {"ins", "insert", 3}, {"padl", "pad_left", 2}, {"padr", "pad_right", 2}, {"cap", "capitalize", 2}, {"cut", "split_once", 2},
     {"starts", "starts_with", 2}, {"ends", "ends_with", 2}, {"unpref", "strip_prefix", 2}, {"unsuf", "strip_suffix", 2},
     {"re_full", "matches_re", 2}, {"re_has", "contains_re", 2}, {"re_find", "find_re", 2}, {"re_all", "find_all_re", 2},
-    {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, {"deepcopy", "dcopy", 15},
-    {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, {"concat", "concat", 3},
+    {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, 
+    {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, 
+    {"grow", "expand", 3}, {"grow1", "expand_once", 3}, {"bfs", "expand_bfs", 3}, {"bfs1", "expand_bfs_once", 3}, {"takew", "take_while", 3}, {"dropw", "skip_while", 3}, {"cnt", "count", 3}, {"interp", "interpret", 2}, {"alpha", "is_alpha", 2}, {"digit", "is_digit", 2}, {"repl", "replace", 2}, {"cat", "concat", 3}, {"b64", "base64", 8}, {"freq", "_freq", 3},
 };
 static const RenDef GONE_DEFS[] = {
     {"filter", 0, 3}, {"select", 0, 3}, {"sel", 0, 3}, {"where", 0, 3}, {"wh", 0, 3}, {"whr", 0, 3}, {"reverse", 0, 3}, {"unique", 0, 3},
-    {"enumerate", 0, 3}, {"chunk", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
+    {"enumerate", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
     {"insert", 0, 3}, {"pad_left", 0, 2}, {"pad_right", 0, 2}, {"capitalize", 0, 2}, {"split_once", 0, 2}, {"starts_with", 0, 2},
     {"ends_with", 0, 2}, {"strip_prefix", 0, 2}, {"strip_suffix", 0, 2}, {"matches_re", 0, 2}, {"contains_re", 0, 2}, {"find_re", 0, 2},
-    {"find_all_re", 0, 2}, {"replace_re", 0, 2}, {"split_re", 0, 2}, {"remove_value", 0, 3}, {"rem_val", 0, 3}, {"dcopy", 0, 1},
+    {"find_all_re", 0, 2}, {"replace_re", 0, 2}, {"split_re", 0, 2}, {"remove_value", 0, 3}, {"rem_val", 0, 3}, 
     {"contains", 0, 3}, {"index_of", 0, 3}, {"last_index_of", 0, 3}, {"flat_map", 0, 3}, {"partition", 0, 3}, {"reduce", 0, 3},
-    {"min_by", 0, 3}, {"max_by", 0, 3}, {"count", 0, 1}, {"repeat", 0, 3}, {"len", 0, 3}, {"cnt", 0, 3}, {"idx", 0, 3},
-    {"last_idx", 0, 3}, {"rem", 0, 7}, {"repl", 0, 3}, {"cat", 0, 3}, {"remove", 0, 3}, {"to_int", 0, 15}, {"to_float", 0, 15},
+    {"min_by", 0, 3}, {"max_by", 0, 3}, {"repeat", 0, 3}, {"len", 0, 3}, {"idx", 0, 3},
+    {"last_idx", 0, 3}, {"rem", 0, 7}, {"remove", 0, 3}, {"to_int", 0, 15}, {"to_float", 0, 15},
     {"to_string", 0, 15}, {"to_number", 0, 15}, {"json", 0, 2}, {"catch_error", 0, 15},
+    {"expand", 0, 3}, {"expand_once", 0, 3}, {"expand_bfs", 0, 3}, {"expand_bfs_once", 0, 3}, {"take_while", 0, 3}, {"skip_while", 0, 3}, {"drop_while", 0, 3}, {"count", 0, 3}, {"count_by", 0, 3}, {"interpret", 0, 2}, {"is_alpha", 0, 2}, {"is_digit", 0, 2}, {"replace", 0, 2}, {"concat", 0, 3}, {"base64", 0, 8}, {"chunks", 0, 3}, {"deepcopy", 0, 15}, {"changes", 0, 15}, {"windows", 0, 3},
 };
 typedef struct { Str *k, *in; int m, gone; } RenEnt;
 #define REN_N 512
@@ -1911,6 +1915,9 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
         }
         return V_obj(o);
     }
+    if ((recv.t == T_NONE || recv.t == T_ERR) && is_universal(name->s)) {   /* type, str, put, putln есть у любого значения, в том числе у none и error */
+        r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
+    }
     switch (recv.t) {
         case T_NONE: rt(vm, line, "cannot access \".%s\" of none", name->s); break;
         case T_ARR: case T_STREAM:
@@ -2002,6 +2009,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
 static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
     int line = n ? n->line : 0;
     int gc = n ? n->col : -1;
+    if ((o.t == T_NONE || (o.t == T_ERR && !(err_ex(o) && obj_find(err_ex(o), name) >= 0))) && is_universal(name->s)) { int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found); if (found) return r; }
     if (o.t == T_NONE) rtc(vm, gc, line, "cannot access \".%s\" of none", name->s);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, name); return j >= 0 ? o.u.o->v[j] : V_none(); }
     if (o.t == T_ERR) {
@@ -2063,7 +2071,7 @@ static int watch_find(VM *vm, Node *r, Env *env, const char *what, int line) {
     return -1;
 }
 static int watch_changes(VM *vm, Node *n, Env *env, Value *out) {
-    int i = watch_find(vm, n->a, env, "changes", n->line);
+    int i = watch_find(vm, n->a, env, "diffs", n->line);
     if (i < 0) return 0;
     Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), n->line, 1, 0); v.u.sm->k = i; *out = v; return 1;
 }
@@ -2126,7 +2134,7 @@ static Value watch_register(VM *vm, Node *n, Value src, Value f) {
         base = q;
         switch (q->kind) {
             case SK_SCAN: case SK_CHUNK: case SK_FLAT: case SK_FLATMAP: case SK_ZIP: case SK_CYCLE: case SK_REPEAT: case SK_EXPAND: case SK_EXPANDB:
-                rtn(vm, n, "this stage cannot be used on a change stream (supported: keep, map, take, skip, take_while, skip_while, windows, enum, uniq, scan)");
+                rtn(vm, n, "this stage cannot be used on a change stream (supported: keep, map, take, skip, takew, dropw, wnds, enum, uniq, scan)");
         }
         if (q->kind == SK_WATCH) break;
     }

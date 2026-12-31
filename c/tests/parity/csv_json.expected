@@ -11,7 +11,7 @@ Ann,1
 Bo,2
 
 [["a", "b", "c"], ["1", "2", "3"]]
-error("csv_parse: unterminated quote") error("csv_records: row 2 has 1 fields, the header has 2")
+error("uncsv: unterminated quote") error("csvobj: row 2 has 1 fields, the header has 2")
 [] [["a", "b", ""]] [["x"], [""], ["y"]]
 {
   "a": [

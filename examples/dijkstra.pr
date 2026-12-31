@@ -3,10 +3,10 @@ graph = [[[1, 4], [2, 1]], [[3, 1]], [[1, 2], [3, 5]], []]   // graph[v] = [[to,
 dist := [1000000] * 4
 dist[0] := 0
 heap := []
-heap_push(heap, [0, 0])
+hpush(heap, [0, 0])
 range(1000000):: _step
     is #heap == 0 -> stop
-    top = heap_pop(heap)
+    top = hpop(heap)
     d = top[0]
     v = top[1]
     is d > dist[v] -> next
@@ -14,5 +14,5 @@ range(1000000):: _step
         nd = d + e[1]
         is nd < dist[e[0]] ->
             dist[e[0]] := nd
-            heap_push(heap, [nd, e[0]])
+            hpush(heap, [nd, e[0]])
 putln(dist)                                  // [0, 3, 1, 4]

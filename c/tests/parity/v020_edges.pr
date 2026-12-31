@@ -1,4 +1,4 @@
-putln([].at_max(), [].at_min(), [].top(3), [].pairs().list(), [].dedupe(), [].runs(), [].tally())
+putln([].at_max(), [].at_min(), [].top(3), [].pairs().list(), [].dedup(), [].runs(), [].tally())
 putln([1, 2].at([5]), [a: 1].at(["z"]), [1, 2].at([0, 0]), "abc".at([1]), [1, 2].at(["a"]))
 o = [a: [1, 2]]
 putln(o.set(["a", 0], 9), o)

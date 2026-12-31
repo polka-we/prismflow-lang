@@ -18,7 +18,7 @@ fn x = x * 2 + 3
 putln repeat fn, 10, 2
 g x = x * 2 + 3
 putln g g g g g g g g g g g g g g 3
-putln [1,2,3,4,5][1..].windows(2).map(sum).max
+putln [1,2,3,4,5][1..].wnds(2).map(sum).max
 h = _1 _2
 putln h(g, 1)
 xs := [1, 2]

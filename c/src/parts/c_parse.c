@@ -1440,7 +1440,7 @@ static int mark_hw(Node *n) {
    относится к элементу (`_[0]`, `#_`), а не начинает новый массив. Если в аргументе уже есть `_`, ничего не меняется. */
 static void index_hole_pass(VM *vm, TokVec *tv) {
     static const char *FNM[] = { "map", "keep", "fmap", "sort", "by", "group", "uniq", "min", "max", "min_by", "max_by", "all", "any",
-        "take_while", "skip_while", "drop_while", "until", "index_by", "map_values", "filter_values", NULL };
+        "takew", "dropw", "freq", "until", "index_by", "mapv", "keepv", NULL };
     for (int i = 0; i + 3 < tv->n; i++) {
         if (!(op_is(&tv->v[i], ".") || op_is(&tv->v[i], "?.")) || tv->v[i + 1].t != TK_ID || !op_is(&tv->v[i + 2], "(")) continue;
         int a = i + 3; while (a < tv->n - 1 && tv->v[a].t == TK_NL) a++;

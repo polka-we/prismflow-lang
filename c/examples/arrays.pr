@@ -35,6 +35,6 @@ putln("  много   пробелов  ".split())
 // копии
 x := [[1], [2]]
 shallow := x.copy()
-deep := x.deepcopy()
+deep := x.dcopy()
 x[0][0] := 99
 putln(shallow, deep)

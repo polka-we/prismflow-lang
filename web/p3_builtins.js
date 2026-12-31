@@ -2,8 +2,10 @@
 const nat = (name, fn) => new Native(name, fn);
 const parseIntStr = s => { const t = s.trim(); return /^[+-]?\d+$/.test(t) ? BigInt(t) : new PError('"' + s + '" is not a valid int'); };
 const parseFloatStr = s => { const t = s.trim(); if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return new PError('"' + s + '" is not a valid float'); return DEC.prec > 0 ? decParse(t) : parseFloat(t); };
-const REN_DEFS = {keep: ['filter', 3], fmap: ['flat_map', 3], part: ['partition', 3], fold: ['reduce', 3], has: ['contains', 3], pos: ['index_of', 3], rpos: ['last_index_of', 3], rev: ['reverse', 3], uniq: ['unique', 3], enum: ['enumerate', 3], chunks: ['chunk', 3], windows: ['window', 3], by: ['group_by', 3], list: ['to_list', 3], obj: ['to_obj', 1], ins: ['insert', 3], padl: ['pad_left', 2], padr: ['pad_right', 2], cap: ['capitalize', 2], cut: ['split_once', 2], starts: ['starts_with', 2], ends: ['ends_with', 2], unpref: ['strip_prefix', 2], unsuf: ['strip_suffix', 2], re_full: ['matches_re', 2], re_has: ['contains_re', 2], re_find: ['find_re', 2], re_all: ['find_all_re', 2], re_sub: ['replace_re', 2], re_split: ['split_re', 2], discard: ['remove_value', 1], deepcopy: ['dcopy', 15], del: ['remove', 2], on_error: ['catch_error', 15], unjson: ['json', 2], concat: ['concat', 3]};   // новое имя → [внутреннее имя, маски получателей: 1 массив/поток, 2 строка, 4 объект, 8 прочее]
-const GONE_DEFS = {filter: 3, select: 3, sel: 3, where: 3, wh: 3, whr: 3, reverse: 3, unique: 3, enumerate: 3, chunk: 3, window: 3, group_by: 3, group: 3, to_list: 3, to_obj: 3, insert: 3, pad_left: 2, pad_right: 2, capitalize: 2, split_once: 2, starts_with: 2, ends_with: 2, strip_prefix: 2, strip_suffix: 2, matches_re: 2, contains_re: 2, find_re: 2, find_all_re: 2, replace_re: 2, split_re: 2, remove_value: 3, rem_val: 3, dcopy: 1, contains: 3, index_of: 3, last_index_of: 3, flat_map: 3, partition: 3, reduce: 3, min_by: 3, max_by: 3, count: 1, repeat: 3, len: 3, cnt: 3, idx: 3, last_idx: 3, rem: 7, repl: 3, cat: 3, remove: 3, to_int: 15, to_float: 15, to_string: 15, to_number: 15, json: 2, catch_error: 15};   // старые имена, убранные из языка (остаются функции пользователя и глобальные функции)
+/* type, str, put, putln есть у любого значения, в том числе у none и error */
+const isUniversal = (o, name) => (o === null || (o instanceof PError && !(o.ex && Object.prototype.hasOwnProperty.call(o.ex, name)))) && (name === 'type' || name === 'str' || name === 'put' || name === 'putln');
+const REN_DEFS = {keep: ['filter', 3], fmap: ['flat_map', 3], part: ['partition', 3], fold: ['reduce', 3], has: ['contains', 3], pos: ['index_of', 3], rpos: ['last_index_of', 3], rev: ['reverse', 3], uniq: ['unique', 3], enum: ['enumerate', 3], wnds: ['window', 3], by: ['group_by', 3], list: ['to_list', 3], obj: ['to_obj', 1], ins: ['insert', 3], padl: ['pad_left', 2], padr: ['pad_right', 2], cap: ['capitalize', 2], cut: ['split_once', 2], starts: ['starts_with', 2], ends: ['ends_with', 2], unpref: ['strip_prefix', 2], unsuf: ['strip_suffix', 2], re_full: ['matches_re', 2], re_has: ['contains_re', 2], re_find: ['find_re', 2], re_all: ['find_all_re', 2], re_sub: ['replace_re', 2], re_split: ['split_re', 2], discard: ['remove_value', 1], del: ['remove', 2], on_error: ['catch_error', 15], unjson: ['json', 2], grow: ['expand', 3], grow1: ['expand_once', 3], bfs: ['expand_bfs', 3], bfs1: ['expand_bfs_once', 3], takew: ['take_while', 3], dropw: ['skip_while', 3], cnt: ['count', 3], interp: ['interpret', 2], alpha: ['is_alpha', 2], digit: ['is_digit', 2], repl: ['replace', 2], cat: ['concat', 3], b64: ['base64', 8], freq: ['_freq', 3]};   // новое имя → [внутреннее имя, маски получателей: 1 массив/поток, 2 строка, 4 объект, 8 прочее]
+const GONE_DEFS = {filter: 3, select: 3, sel: 3, where: 3, wh: 3, whr: 3, reverse: 3, unique: 3, enumerate: 3, window: 3, group_by: 3, group: 3, to_list: 3, to_obj: 3, insert: 3, pad_left: 2, pad_right: 2, capitalize: 2, split_once: 2, starts_with: 2, ends_with: 2, strip_prefix: 2, strip_suffix: 2, matches_re: 2, contains_re: 2, find_re: 2, find_all_re: 2, replace_re: 2, split_re: 2, remove_value: 3, rem_val: 3, contains: 3, index_of: 3, last_index_of: 3, flat_map: 3, partition: 3, reduce: 3, min_by: 3, max_by: 3, repeat: 3, len: 3, idx: 3, last_idx: 3, rem: 7, remove: 3, to_int: 15, to_float: 15, to_string: 15, to_number: 15, json: 2, catch_error: 15, expand: 3, expand_once: 3, expand_bfs: 3, expand_bfs_once: 3, take_while: 3, skip_while: 3, drop_while: 3, count: 3, count_by: 3, interpret: 2, is_alpha: 2, is_digit: 2, replace: 2, concat: 3, base64: 8, chunks: 3, deepcopy: 15, changes: 15, windows: 3};   // старые имена, убранные из языка (остаются функции пользователя и глобальные функции)
 const GONE_ONLY = new Set(Object.keys(GONE_DEFS).filter(k => !Object.prototype.hasOwnProperty.call(REN_DEFS, k)));
 const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
@@ -71,17 +73,17 @@ Object.assign(Interp.prototype, {
       }
       throw new PrismError('bytes(x): cannot make bytes from ' + typeOf(v));
     });
-    def('hex_decode', a => {
-      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('hex_decode(text): text must be a string of hex digits (spaces are ignored)');
+    def('unhex', a => {
+      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('unhex(text): text must be a string of hex digits (spaces are ignored)');
       const t = a[0].replace(/[ \n\t\r]/g, '');
-      if (/[^0-9a-fA-F]/.test(t)) return new PError('hex_decode: not a hex digit');
-      if (t.length % 2) return new PError('hex_decode: odd number of hex digits');
+      if (/[^0-9a-fA-F]/.test(t)) return new PError('unhex: not a hex digit');
+      if (t.length % 2) return new PError('unhex: odd number of hex digits');
       const r = new Uint8Array(t.length / 2); for (let i = 0; i < r.length; i++) r[i] = parseInt(t.substr(i * 2, 2), 16); return r;
     });
-    def('base64_decode', a => {
-      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('base64_decode(text): text must be a string');
+    def('unb64', a => {
+      if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('unb64(text): text must be a string');
       const t = a[0].replace(/[ \n\t\r]/g, '').replace(/-/g, '+').replace(/_/g, '/');
-      const m = /^([A-Za-z0-9+/]*)(={0,2})$/.exec(t); if (!m) return new PError('base64_decode: invalid character');
+      const m = /^([A-Za-z0-9+/]*)(={0,2})$/.exec(t); if (!m) return new PError('unb64: invalid character');
       const bin = atob(m[1]); const r = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) r[i] = bin.charCodeAt(i); return r;
     });
     def('bytes_from_int', a => {
@@ -182,11 +184,11 @@ Object.assign(Interp.prototype, {
       return a.map(x => x < 0n ? -x : x);
     };
     const gcd2 = (x, y) => { while (y !== 0n) [x, y] = [y, x % y]; return x; };
-    def('factorial', a => {
-      if (a.length !== 1 || typeof a[0] !== 'bigint') throw new PrismError('factorial(n) requires an int');
+    def('fact', a => {
+      if (a.length !== 1 || typeof a[0] !== 'bigint') throw new PrismError('fact(n) requires an int');
       const n = a[0];
       if (n < 0n) return new PError('factorial of a negative number');
-      if (n > 40000000n) throw new PrismError('factorial: n too large');
+      if (n > 40000000n) throw new PrismError('fact: n too large');
       const prod = (lo, hi) => { if (hi - lo < 8n) { let r = lo; for (let k = lo + 1n; k <= hi; k++) r *= k; return r; } const mid = (lo + hi) / 2n; return prod(lo, mid) * prod(mid + 1n, hi); };
       return n < 2n ? 1n : prod(2n, n);
     });
@@ -256,13 +258,13 @@ Object.assign(Interp.prototype, {
       if (a.length === 2) { if (typeof a[1] !== 'bigint' || a[1] < 0n || a[1] > 1000n) throw new PrismError('dec(x, digits): digits must be an int in 0..1000'); d = decRoundDigits(d, Number(a[1])); }
       return d;
     });
-    def('precision', a => {   /* precision(n): n знаков после запятой для всех дробных чисел; 0 — обычный double; precision() — текущее значение */
+    def('prec', a => {   /* precision(n): n знаков после запятой для всех дробных чисел; 0 — обычный double; precision() — текущее значение */
       if (!a.length) return BigInt(DEC.prec);
-      if (a.length !== 1 || typeof a[0] !== 'bigint' || a[0] < 0n || a[0] > 1000n) throw new PrismError('precision(n): n must be an int in 0..1000');
+      if (a.length !== 1 || typeof a[0] !== 'bigint' || a[0] < 0n || a[0] > 1000n) throw new PrismError('prec(n): n must be an int in 0..1000');
       DEC.prec = Number(a[0]); return null;
     });
     let seed = (self.opts.seed || 0x9e3779b9) >>> 0;
-    def('random', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
+    def('rand', () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; });
     /* есть ли ещё строка ввода; если её нет и ввод не закрыт (eof:false) - программа ждёт пользователя */
     const more = () => { if (self.opts.interactive) self.endLine(); if (self.opts.live) return self.liveMore(); if (self.stdinPos < self.stdin.length) return true; if (self.opts.eof === false) throw new NeedInput(); return false; };
     g.vars.set('time', { v: self.makeTime(), mut: false });
@@ -371,25 +373,25 @@ Object.assign(Interp.prototype, {
       if (f !== '' || row.length > 0 || any) { row.push(f); rows.push(row); }
       return rows;
     };
-    def('csv_parse', a => {
-      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('csv_parse(text[, sep]): text must be a string');
-      return csvRows(a[0], csvSep(a, 'csv_parse'), 'csv_parse');
+    def('uncsv', a => {
+      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('uncsv(text[, sep]): text must be a string');
+      return csvRows(a[0], csvSep(a, 'uncsv'), 'uncsv');
     });
-    def('csv_records', a => {
-      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('csv_records(text[, sep]): text must be a string');
-      const rows = csvRows(a[0], csvSep(a, 'csv_records'), 'csv_records'); if (rows instanceof PError) return rows;
+    def('csvobj', a => {
+      if (a.length < 1 || a.length > 2 || typeof a[0] !== 'string') throw new PrismError('csvobj(text[, sep]): text must be a string');
+      const rows = csvRows(a[0], csvSep(a, 'csvobj'), 'csvobj'); if (rows instanceof PError) return rows;
       const out = []; if (!rows.length) return out; const head = rows[0];
       for (let i = 1; i < rows.length; i++) {
         const r = rows[i];
         if (r.length === 1 && r.length !== head.length && r[0] === '') continue;
-        if (r.length !== head.length) return new PError('csv_records: row ' + (i + 1) + ' has ' + r.length + ' fields, the header has ' + head.length);
+        if (r.length !== head.length) return new PError('csvobj: row ' + (i + 1) + ' has ' + r.length + ' fields, the header has ' + head.length);
         const o = {}; head.forEach((k, j) => { o[k] = r[j]; }); out.push(o);
       }
       return out;
     });
-    def('csv_str', a => {
-      if (a.length < 1 || a.length > 2 || !Array.isArray(a[0])) throw new PrismError('csv_str(rows[, sep]): rows must be an array of arrays or of objects');
-      const sep = csvSep(a, 'csv_str'), rows = a[0];
+    def('csv', a => {
+      if (a.length < 1 || a.length > 2 || !Array.isArray(a[0])) throw new PrismError('csv(rows[, sep]): rows must be an array of arrays or of objects');
+      const sep = csvSep(a, 'csv'), rows = a[0];
       const cell = v => {
         const t = typeof v === 'string' ? v : v === null ? '' : repr(v);
         return /["\n\r]/.test(t) || t.includes(sep) ? '"' + t.replace(/"/g, '""') + '"' : t;
@@ -397,8 +399,8 @@ Object.assign(Interp.prototype, {
       let out = ''; const head = rows.length && isPlain(rows[0]) ? Object.keys(rows[0]) : null;
       if (head) out += head.map(cell).join(sep) + '\n';
       rows.forEach((r, i) => {
-        if (head) { if (!isPlain(r)) throw new PrismError('csv_str: row ' + (i + 1) + ' is not an object like the first row'); out += head.map(k => cell(Object.prototype.hasOwnProperty.call(r, k) ? r[k] : null)).join(sep) + '\n'; }
-        else { if (!Array.isArray(r)) throw new PrismError('csv_str: row ' + (i + 1) + ' must be an array'); out += r.map(cell).join(sep) + '\n'; }
+        if (head) { if (!isPlain(r)) throw new PrismError('csv: row ' + (i + 1) + ' is not an object like the first row'); out += head.map(k => cell(Object.prototype.hasOwnProperty.call(r, k) ? r[k] : null)).join(sep) + '\n'; }
+        else { if (!Array.isArray(r)) throw new PrismError('csv: row ' + (i + 1) + ' must be an array'); out += r.map(cell).join(sep) + '\n'; }
       });
       return out;
     });
@@ -610,7 +612,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.23.4', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.24.2', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -664,6 +666,7 @@ Object.assign(Interp.prototype, {
     return nat(name, a => this.callFn(b.v, [o, ...a], false, n, [recvMut]));
   },
   getMember(o, name, n, env) {
+    if (isUniversal(o, name)) { const u = this.ufcs(o, name, n, env); if (u) return u; }
     if (o instanceof WatchStream) return this.watchMember(o, name, n);
     { const [vn, gone] = visName(o, name, env);
       if (gone) { const u = this.ufcs(o, name, n, env); if (u) return u; throw this.noMethod(typeOf(o), name, [], env, n); }
@@ -851,10 +854,10 @@ Object.assign(Interp.prototype, {
       case 'keys': return nat(name, () => Object.keys(o));
       case 'values': return nat(name, () => Object.values(o));
       case 'items': return nat(name, () => Object.entries(o).map(([k, v]) => [k, v]));
-      case 'map_values': case 'filter_values': return nat(name, a => {
+      case 'mapv': case 'keepv': return nat(name, a => {
         if (a.length !== 1) throw this.err(name + '(f) needs one function', n);
         const out = {}, g = this.fn1(a[0], n);
-        for (const [k, v] of Object.entries(o)) { if (name === 'map_values') out[k] = g(v); else if (this.pred(a[0], v, n)) out[k] = v; }
+        for (const [k, v] of Object.entries(o)) { if (name === 'mapv') out[k] = g(v); else if (this.pred(a[0], v, n)) out[k] = v; }
         return out;
       });
       case 'has': return nat(name, a => Object.prototype.hasOwnProperty.call(o, String(a[0])));
@@ -866,7 +869,7 @@ Object.assign(Interp.prototype, {
         const v = o[k]; delete o[k]; return v;
       });
       case 'copy': return nat(name, () => tagLike(o, Object.assign({}, o)));
-      case 'deepcopy': return nat(name, () => deepCopy(o));
+      case 'dcopy': return nat(name, () => deepCopy(o));
       case 'len': return nat(name, () => BigInt(Object.keys(o).length));
     }
     { const u = this.ufcs(o, name, n, env); if (u) return u; }
@@ -880,15 +883,15 @@ Object.assign(Interp.prototype, {
     switch (name) {
       case 'map': return nat(name, a => add('map', this.fn1(a[0], n)));
       case 'keep': return nat(name, a => add('filter', this.pred1(a[0], n)));
-      case 'take_while': return nat(name, a => add('take_while', this.pred1(a[0], n)));
-      case 'skip_while': return nat(name, a => add('skip_while', this.pred1(a[0], n)));
+      case 'takew': return nat(name, a => add('take_while', this.pred1(a[0], n)));
+      case 'dropw': return nat(name, a => add('skip_while', this.pred1(a[0], n)));
       case 'take': case 'skip': return nat(name, a => add(name, null, cnt(a)));
-      case 'windows': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('windows(n): n must be >= 1', n); return add('window', null, k); });
+      case 'wnds': return nat(name, a => { const k = cnt(a); if (k < 1) throw this.err('wnds(n): n must be >= 1', n); return add('window', null, k); });
       case 'enum': return nat(name, () => add('enumerate', null, 0));
       case 'uniq': return nat(name, () => add('unique', null, 0));
-      case 'with_old': return nat(name, () => { if (ws.stages.length) throw this.err('.with_old works directly on x.changes', n); return new WatchStream(ws.tgt, [], true); });
+      case 'oldv': return nat(name, () => { if (ws.stages.length) throw this.err('.oldv works directly on x.changes', n); return new WatchStream(ws.tgt, [], true); });
     }
-    throw this.err('this stage cannot be used on a change stream (supported: keep, map, take, skip, take_while, skip_while, windows, enum, uniq, with_old)', n);
+    throw this.err('this stage cannot be used on a change stream (supported: keep, map, take, skip, takew, dropw, wnds, enum, uniq, oldv)', n);
   },
 
   /* методы, общие для массивов и потоков */
@@ -956,7 +959,7 @@ Object.assign(Interp.prototype, {
       case 'find': return nat(name, a => { for (const x of src) if (self.pred(a[0], x, n)) return x; return null; });
       case 'any': return nat(name, a => { for (const x of src) if (self.pred(a[0], x, n)) return true; return false; });
       case 'all': return nat(name, a => { for (const x of src) if (!self.pred(a[0], x, n)) return false; return true; });
-      case 'count': return nat(name, a => { let c = 0n; for (const x of src) if (!a.length || self.pred(a[0], x, n)) c++; return c; });
+      case 'count': return nat(name, a => { let c = 0n; const fn = a[0] instanceof Closure || a[0] instanceof Native || a[0] instanceof TypeDef; for (const x of src) if (!a.length || (fn ? self.pred(a[0], x, n) : eq(x, a[0]))) c++; return c; });
       case 'first': return nat(name, () => { for (const x of src) return x; return null; });
       case 'to_list': return nat(name, () => Array.from(src));
       case 'concat': return nat(name, a => {
@@ -1076,7 +1079,7 @@ Object.assign(Interp.prototype, {
         const k = Number(a[0]) - sLen(s); if (k <= 0) return s;
         return name === 'pad_left' ? c.repeat(k) + s : s + c.repeat(k);
       });
-      case 'count': return nat(name, a => { if (a.length !== 1) throw this.err('.count takes 1 argument', n); const x = str(a[0]); if (!x) throw this.err('count(sub): sub must not be empty', n); return BigInt(s.split(x).length - 1); });
+      case 'count': return nat(name, a => { if (!a.length) return BigInt(sLen(s)); if (a.length !== 1) throw this.err('.cnt takes 1 argument', n); const x = str(a[0]); if (!x) throw this.err('cnt(sub): sub must not be empty', n); return BigInt(s.split(x).length - 1); });
       case 'last_index_of': return nat(name, a => { const i = s.lastIndexOf(str(a[0])); return i < 0 ? null : BigInt(sLen(s.slice(0, i))); });
       case 'split_once': return nat(name, a => { const x = str(a[0]); if (!x) throw this.err('split_once(sep): sep must not be empty', n); const i = s.indexOf(x); return i < 0 ? null : [s.slice(0, i), s.slice(i + x.length)]; });
       case 'is_digit': return nat(name, () => /^[0-9]+$/.test(s));

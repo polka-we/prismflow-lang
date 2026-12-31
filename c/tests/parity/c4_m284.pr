@@ -1,1 +1,1 @@
-putln([a: 1, b: 2].deepcopy())
+putln([a: 1, b: 2].dcopy())

@@ -1,0 +1,12 @@
+none
+none
+none
+none string
+none
+error
+error("\"a\" is not a valid int")
+error("\"a\" is not a valid int")
+error error "a" is not a valid int
+int
+error
+[a: 10, b: 50] [b: 5]

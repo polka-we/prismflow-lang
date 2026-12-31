@@ -1,1 +1,1 @@
-putln([0].expand(v -> v < 3 ? 1 : none))
+putln([0].grow(v -> v < 3 ? 1 : none))

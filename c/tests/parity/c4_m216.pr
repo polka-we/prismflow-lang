@@ -1,1 +1,1 @@
-putln("12".replace("","x"))
+putln("12".repl("","x"))

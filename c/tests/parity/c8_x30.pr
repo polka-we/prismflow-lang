@@ -1,2 +1,2 @@
-r = range(2).expand(n -> [n + 10].keep(_ < 12))
+r = range(2).grow(n -> [n + 10].keep(_ < 12))
 putln(type(r), r.list())

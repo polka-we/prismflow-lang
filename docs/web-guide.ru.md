@@ -134,7 +134,7 @@ js.console.log("в консоль браузера")
 js.location.href           // любое свойство window: js.<что угодно>
 ```
 
-`js` — это `window` браузера. JS-промисы работают через `.then(f)`. (Telegram Mini App: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.expand()` и т. д.)
+`js` — это `window` браузера. JS-промисы работают через `.then(f)`. (Telegram Mini App: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.grow()` и т. д.)
 
 ## 6. Canvas
 
@@ -155,7 +155,7 @@ every(16):: _ ->
 </script>
 ```
 
-Доступно всё 2D API: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rotate` и т. д. Свойства задаются через `:=` (`ctx.line_width := 3`).
+Доступно всё 2D API: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rot` и т. д. Свойства задаются через `:=` (`ctx.line_width := 3`).
 
 ## 7. Законченный пример: список дел
 
@@ -240,4 +240,4 @@ ctx.disc(100, 80, 12, "gold")
 </script>
 ```
 
-`src=` работает по http/https (GitHub Pages подходит); с `file://` браузер запрещает загрузку — там вставляйте код прямо в страницу. Свои функции можно вызывать через точку у объектов страницы (`ctx.box(x, y, w, h, "red")` вызывает `box(ctx, x, y, w, h, "red")`). В `examples/web/draw.pr` есть `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` — готовая игра, где подпись обновляется через `score.changes::`.
+`src=` работает по http/https (GitHub Pages подходит); с `file://` браузер запрещает загрузку — там вставляйте код прямо в страницу. Свои функции можно вызывать через точку у объектов страницы (`ctx.box(x, y, w, h, "red")` вызывает `box(ctx, x, y, w, h, "red")`). В `examples/web/draw.pr` есть `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` — готовая игра, где подпись обновляется через `score.diffs::`.

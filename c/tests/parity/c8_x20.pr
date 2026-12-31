@@ -1,1 +1,1 @@
-putln([0].expand(v -> 5).list())
+putln([0].grow(v -> 5).list())

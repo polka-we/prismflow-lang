@@ -1,9 +1,9 @@
-// большие числа: factorial, умножение (Карацуба), деление (алгоритм Кнута), свёртка без роста памяти
-putln(factorial(0), factorial(1), factorial(20), factorial(21), factorial(25))
-f1000 = factorial(1000)
+// большие числа: fact, умножение (Карацуба), деление (алгоритм Кнута), свёртка без роста памяти
+putln(fact(0), fact(1), fact(20), fact(21), fact(25))
+f1000 = fact(1000)
 putln(#str(f1000), str(f1000).chars().map(c -> int(c)).sum())
-f = factorial(3000)
-g = factorial(2500)
+f = fact(3000)
+g = fact(2500)
 putln(div(f, g) == range(2501, 3001).fold(1, (a, b) -> a * b))
 putln(f % g, f % (g + 1) < g + 1)
 q = div(f, f1000 + 7)
@@ -15,7 +15,7 @@ big = 10 ** 2000 + 12345
 putln(div(big * big, big) == big, (big * big) % big, (big * big + 77) % big)
 putln(#str(range(1, 5001).fold(1, (a, b) -> a * b)))
 putln(binom(1000, 500) % 1000000007, binom(200, 100))
-putln(factorial(-3).is_error ?? "err")
+putln(fact(-3).is_error ?? "err")
 // деление больших на большие (Бурникель—Циглер), isqrt, pow по большому модулю
 A = 3 ** 40000
 B = 7 ** 12000

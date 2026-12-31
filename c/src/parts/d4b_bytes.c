@@ -45,30 +45,30 @@ static Value nat_bytes(VM *vm, Value *a, int n) {
     return V_none();
 }
 static Value nat_hex_decode(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "hex_decode(text): text must be a string of hex digits (spaces are ignored)");
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "unhex(text): text must be a string of hex digits (spaces are ignored)");
     const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L / 2 + 2); int nd = 0, hi = -1;
     for (int i = 0; i < L; i++) {
         char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
         int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (d < 0) { free(z); return V_err(vm, "hex_decode: not a hex digit"); }
+        if (d < 0) { free(z); return V_err(vm, "unhex: not a hex digit"); }
         if (hi < 0) hi = d; else { z[nd++] = (unsigned char)(hi * 16 + d); hi = -1; }
     }
-    if (hi >= 0) { free(z); return V_err(vm, "hex_decode: odd number of hex digits"); }
+    if (hi >= 0) { free(z); return V_err(vm, "unhex: odd number of hex digits"); }
     Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
 }
 static Value nat_base64_decode(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "base64_decode(text): text must be a string");
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "unb64(text): text must be a string");
     const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L + 3); int nd = 0, bits = 0; unsigned acc = 0, pad = 0;
     for (int i = 0; i < L; i++) {
         char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
         if (c == '=') { pad++; continue; }
-        if (pad) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        if (pad) { free(z); return V_err(vm, "unb64: invalid character"); }
         if (c == '-') c = '+'; else if (c == '_') c = '/';
-        const char *p = c ? strchr(B64A, c) : NULL; if (!p) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        const char *p = c ? strchr(B64A, c) : NULL; if (!p) { free(z); return V_err(vm, "unb64: invalid character"); }
         acc = (acc << 6) | (unsigned)(p - B64A); bits += 6;
         if (bits >= 8) { bits -= 8; z[nd++] = (unsigned char)((acc >> bits) & 0xFF); }
     }
-    if (pad > 2) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+    if (pad > 2) { free(z); return V_err(vm, "unb64: invalid character"); }
     Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
 }
 static Value nat_bytes_from_int(VM *vm, Value *a, int n) {

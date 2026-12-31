@@ -166,12 +166,12 @@ static Value csv_rows(VM *vm, const char *t, size_t L, int sep, const char *fn) 
     return V_arr(rows);
 }
 static Value nat_csv_parse(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_parse(text[, sep]): text must be a string");
-    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_parse"), "csv_parse");
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "uncsv(text[, sep]): text must be a string");
+    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "uncsv"), "uncsv");
 }
 static Value nat_csv_records(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_records(text[, sep]): text must be a string");
-    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_records"), "csv_records");
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csvobj(text[, sep]): text must be a string");
+    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csvobj"), "csvobj");
     if (r.t != T_ARR) return r;
     Arr *rows = r.u.a; Arr *out = arr_new(vm, 8);
     if (rows->n == 0) return V_arr(out);
@@ -179,7 +179,7 @@ static Value nat_csv_records(VM *vm, Value *a, int n) {
     for (int i = 1; i < rows->n; i++) {
         Arr *row = arr_at(rows, i).u.a;
         if (row->n == 1 && row->n != head->n && arr_at(row, 0).u.s->len == 0) continue;   /* пустая строка */
-        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csv_records: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
+        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csvobj: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
         Obj *o = obj_new(vm);
         for (int k = 0; k < head->n; k++) obj_set(vm, o, arr_at(head, k).u.s, arr_at(row, k));
         arr_push(vm, out, V_obj(o));
@@ -194,8 +194,8 @@ static void csv_cell(VM *vm, SB *sb, Value v, int sep) {
     else if (t.n) sb_add(sb, t.b, t.n);
 }
 static Value nat_csv_str(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv_str(rows[, sep]): rows must be an array of arrays or of objects");
-    int sep = csv_sep(vm, a, n, "csv_str"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
+    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv(rows[, sep]): rows must be an array of arrays or of objects");
+    int sep = csv_sep(vm, a, n, "csv"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
     Obj *head = NULL;
     if (rows->n && arr_at(rows, 0).t == T_OBJ) {
         head = arr_at(rows, 0).u.o; obj_norm(head);
@@ -205,10 +205,10 @@ static Value nat_csv_str(VM *vm, Value *a, int n) {
     for (int i = 0; i < rows->n; i++) {
         Value r = arr_at(rows, i);
         if (head) {
-            if (r.t != T_OBJ) rt(vm, 0, "csv_str: row %d is not an object like the first row", i + 1);
+            if (r.t != T_OBJ) rt(vm, 0, "csv: row %d is not an object like the first row", i + 1);
             for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); obj_norm(r.u.o); int ix = obj_find(r.u.o, head->k[k]); Value x = ix >= 0 ? r.u.o->v[ix] : V_none(); csv_cell(vm, &sb, x, sep); }
         } else {
-            if (r.t != T_ARR) rt(vm, 0, "csv_str: row %d must be an array", i + 1);
+            if (r.t != T_ARR) rt(vm, 0, "csv: row %d must be an array", i + 1);
             for (int k = 0; k < r.u.a->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, arr_at(r.u.a, k), sep); }
         }
         sb_c(&sb, '\n');
@@ -415,8 +415,8 @@ static void setup_io(VM *vm) {
     obj_set(vm, ho, S(vm, "request"), V_nat(reg_nat(vm, "http.request", nat_http_request)));
     srv_register(vm, ho);
     env_def(vm, g, S(vm, "http"), V_obj(ho), 0);
-    env_def(vm, g, S(vm, "csv_parse"), V_nat(reg_nat(vm, "csv_parse", nat_csv_parse)), 0);
-    env_def(vm, g, S(vm, "csv_records"), V_nat(reg_nat(vm, "csv_records", nat_csv_records)), 0);
-    env_def(vm, g, S(vm, "csv_str"), V_nat(reg_nat(vm, "csv_str", nat_csv_str)), 0);
+    env_def(vm, g, S(vm, "uncsv"), V_nat(reg_nat(vm, "uncsv", nat_csv_parse)), 0);
+    env_def(vm, g, S(vm, "csvobj"), V_nat(reg_nat(vm, "csvobj", nat_csv_records)), 0);
+    env_def(vm, g, S(vm, "csv"), V_nat(reg_nat(vm, "csv", nat_csv_str)), 0);
     env_def(vm, g, S(vm, "json"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }

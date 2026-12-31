@@ -1,1 +1,1 @@
-putln([[1, 2], [3]].expand(_).list())
+putln([[1, 2], [3]].grow(_).list())

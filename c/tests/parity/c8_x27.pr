@@ -1,2 +1,2 @@
-d = [1].expand(n -> range(n, n + 2).keep(_ < 4 and _ > n))
+d = [1].grow(n -> range(n, n + 2).keep(_ < 4 and _ > n))
 putln(d.list())

@@ -1,0 +1,15 @@
+none.type.putln
+none.str.putln
+none.putln
+x = none
+putln(x.type, x.str.type)
+x.type().putln()
+e = "a".int
+e.type.putln
+e.str.putln
+e.putln
+putln(e.type, type(e), e.message)
+"12".int.type.putln
+"3.5".int.type.putln
+d = [a: 1, b: 5]
+putln d.mapv(_ * 10), d.keepv(>2)

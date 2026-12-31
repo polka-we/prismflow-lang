@@ -1,1 +1,1 @@
-putln(random() < 1)
+putln(rand() < 1)

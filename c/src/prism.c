@@ -3909,7 +3909,7 @@ static int mark_hw(Node *n) {
    относится к элементу (`_[0]`, `#_`), а не начинает новый массив. Если в аргументе уже есть `_`, ничего не меняется. */
 static void index_hole_pass(VM *vm, TokVec *tv) {
     static const char *FNM[] = { "map", "keep", "fmap", "sort", "by", "group", "uniq", "min", "max", "min_by", "max_by", "all", "any",
-        "take_while", "skip_while", "drop_while", "until", "index_by", "map_values", "filter_values", NULL };
+        "takew", "dropw", "freq", "until", "index_by", "mapv", "keepv", NULL };
     for (int i = 0; i + 3 < tv->n; i++) {
         if (!(op_is(&tv->v[i], ".") || op_is(&tv->v[i], "?.")) || tv->v[i + 1].t != TK_ID || !op_is(&tv->v[i + 2], "(")) continue;
         int a = i + 3; while (a < tv->n - 1 && tv->v[a].t == TK_NL) a++;
@@ -5604,7 +5604,7 @@ static Value auto_nat(VM *vm, Value v, int line) {
     return v;
 }
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
-    if (__builtin_expect(n->name->len == 7 && !memcmp(n->name->s, "changes", 7), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
+    if (__builtin_expect(n->name->len == 5 && !memcmp(n->name->s, "diffs", 5), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : V_none(); }
     if (n->flag && o.t == T_NONE) return V_none();
@@ -6520,7 +6520,7 @@ static int jc_guard_stage(JC *c, int si, Clause *cl) {
 /* random(): xorshift64 состояние vm->rng живёт в ячейке-«переменной» без имени; запись откладывается до конца итерации */
 static int jc_random(JC *c) {
     JKern *k = c->k; int idx = -1;
-    if (c->root) { jc_fail(c, "random() in a recursive function"); return 0; }
+    if (c->root) { jc_fail(c, "rand() in a recursive function"); return 0; }
     for (int i = 0; i < k->nfv; i++) if (!k->fv[i].name && !k->fv[i].spec) idx = i;
     if (idx < 0) {
         if (k->nfv >= JIT_MAXFV) { jc_fail(c, "too many outer variables"); return 0; }
@@ -6546,7 +6546,7 @@ static const char *const JIT_MNAME[] = { "sin", "cos", "tan", "atan", "exp", "lo
 #define JIT_NMATH 9
 static int jc_native(JC *c, Node *n, int nat) {
     const char *nm = NATNAMES[nat] ? NATNAMES[nat] : "";
-    int isabs = !strcmp(nm, "abs"), ismin = !strcmp(nm, "min"), ismax = !strcmp(nm, "max"), isrnd = !strcmp(nm, "random");
+    int isabs = !strcmp(nm, "abs"), ismin = !strcmp(nm, "min"), ismax = !strcmp(nm, "max"), isrnd = !strcmp(nm, "rand");
     int issq = !strcmp(nm, "sqrt"), isfl = !strcmp(nm, "floor"), isce = !strcmp(nm, "ceil"), isro = !strcmp(nm, "round"), isdv = !strcmp(nm, "div"), isln = !strcmp(nm, "len") || !strcmp(nm, "#"), isord = !strcmp(nm, "ord");
     for (int mi = 0; mi < JIT_NMATH; mi++) if (!strcmp(nm, JIT_MNAME[mi])) {
         int two = mi == 8, lg = mi == 7 && n->n == 2;
@@ -9767,12 +9767,12 @@ static Value csv_rows(VM *vm, const char *t, size_t L, int sep, const char *fn) 
     return V_arr(rows);
 }
 static Value nat_csv_parse(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_parse(text[, sep]): text must be a string");
-    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_parse"), "csv_parse");
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "uncsv(text[, sep]): text must be a string");
+    return csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "uncsv"), "uncsv");
 }
 static Value nat_csv_records(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csv_records(text[, sep]): text must be a string");
-    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csv_records"), "csv_records");
+    if (n < 1 || n > 2 || a[0].t != T_STR) rt(vm, 0, "csvobj(text[, sep]): text must be a string");
+    Value r = csv_rows(vm, a[0].u.s->s, a[0].u.s->len, csv_sep(vm, a, n, "csvobj"), "csvobj");
     if (r.t != T_ARR) return r;
     Arr *rows = r.u.a; Arr *out = arr_new(vm, 8);
     if (rows->n == 0) return V_arr(out);
@@ -9780,7 +9780,7 @@ static Value nat_csv_records(VM *vm, Value *a, int n) {
     for (int i = 1; i < rows->n; i++) {
         Arr *row = arr_at(rows, i).u.a;
         if (row->n == 1 && row->n != head->n && arr_at(row, 0).u.s->len == 0) continue;   /* пустая строка */
-        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csv_records: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
+        if (row->n != head->n) { char m[100]; snprintf(m, sizeof m, "csvobj: row %d has %d fields, the header has %d", i + 1, row->n, head->n); return V_err(vm, m); }
         Obj *o = obj_new(vm);
         for (int k = 0; k < head->n; k++) obj_set(vm, o, arr_at(head, k).u.s, arr_at(row, k));
         arr_push(vm, out, V_obj(o));
@@ -9795,8 +9795,8 @@ static void csv_cell(VM *vm, SB *sb, Value v, int sep) {
     else if (t.n) sb_add(sb, t.b, t.n);
 }
 static Value nat_csv_str(VM *vm, Value *a, int n) {
-    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv_str(rows[, sep]): rows must be an array of arrays or of objects");
-    int sep = csv_sep(vm, a, n, "csv_str"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
+    if (n < 1 || n > 2 || a[0].t != T_ARR) rt(vm, 0, "csv(rows[, sep]): rows must be an array of arrays or of objects");
+    int sep = csv_sep(vm, a, n, "csv"); Arr *rows = a[0].u.a; SB sb; sb_init(vm, &sb);
     Obj *head = NULL;
     if (rows->n && arr_at(rows, 0).t == T_OBJ) {
         head = arr_at(rows, 0).u.o; obj_norm(head);
@@ -9806,10 +9806,10 @@ static Value nat_csv_str(VM *vm, Value *a, int n) {
     for (int i = 0; i < rows->n; i++) {
         Value r = arr_at(rows, i);
         if (head) {
-            if (r.t != T_OBJ) rt(vm, 0, "csv_str: row %d is not an object like the first row", i + 1);
+            if (r.t != T_OBJ) rt(vm, 0, "csv: row %d is not an object like the first row", i + 1);
             for (int k = 0; k < head->n; k++) { if (k) sb_c(&sb, (char)sep); obj_norm(r.u.o); int ix = obj_find(r.u.o, head->k[k]); Value x = ix >= 0 ? r.u.o->v[ix] : V_none(); csv_cell(vm, &sb, x, sep); }
         } else {
-            if (r.t != T_ARR) rt(vm, 0, "csv_str: row %d must be an array", i + 1);
+            if (r.t != T_ARR) rt(vm, 0, "csv: row %d must be an array", i + 1);
             for (int k = 0; k < r.u.a->n; k++) { if (k) sb_c(&sb, (char)sep); csv_cell(vm, &sb, arr_at(r.u.a, k), sep); }
         }
         sb_c(&sb, '\n');
@@ -10016,9 +10016,9 @@ static void setup_io(VM *vm) {
     obj_set(vm, ho, S(vm, "request"), V_nat(reg_nat(vm, "http.request", nat_http_request)));
     srv_register(vm, ho);
     env_def(vm, g, S(vm, "http"), V_obj(ho), 0);
-    env_def(vm, g, S(vm, "csv_parse"), V_nat(reg_nat(vm, "csv_parse", nat_csv_parse)), 0);
-    env_def(vm, g, S(vm, "csv_records"), V_nat(reg_nat(vm, "csv_records", nat_csv_records)), 0);
-    env_def(vm, g, S(vm, "csv_str"), V_nat(reg_nat(vm, "csv_str", nat_csv_str)), 0);
+    env_def(vm, g, S(vm, "uncsv"), V_nat(reg_nat(vm, "uncsv", nat_csv_parse)), 0);
+    env_def(vm, g, S(vm, "csvobj"), V_nat(reg_nat(vm, "csvobj", nat_csv_records)), 0);
+    env_def(vm, g, S(vm, "csv"), V_nat(reg_nat(vm, "csv", nat_csv_str)), 0);
     env_def(vm, g, S(vm, "json"), V_nat(reg_nat(vm, "json_str", nat_json_str)), 0);
 }
 /* ===== d4b_bytes ===== */
@@ -10069,30 +10069,30 @@ static Value nat_bytes(VM *vm, Value *a, int n) {
     return V_none();
 }
 static Value nat_hex_decode(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "hex_decode(text): text must be a string of hex digits (spaces are ignored)");
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "unhex(text): text must be a string of hex digits (spaces are ignored)");
     const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L / 2 + 2); int nd = 0, hi = -1;
     for (int i = 0; i < L; i++) {
         char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
         int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (d < 0) { free(z); return V_err(vm, "hex_decode: not a hex digit"); }
+        if (d < 0) { free(z); return V_err(vm, "unhex: not a hex digit"); }
         if (hi < 0) hi = d; else { z[nd++] = (unsigned char)(hi * 16 + d); hi = -1; }
     }
-    if (hi >= 0) { free(z); return V_err(vm, "hex_decode: odd number of hex digits"); }
+    if (hi >= 0) { free(z); return V_err(vm, "unhex: odd number of hex digits"); }
     Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
 }
 static Value nat_base64_decode(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "base64_decode(text): text must be a string");
+    if (n != 1 || a[0].t != T_STR) rt(vm, 0, "unb64(text): text must be a string");
     const char *s = a[0].u.s->s; int L = a[0].u.s->len; unsigned char *z = (unsigned char *)malloc((size_t)L + 3); int nd = 0, bits = 0; unsigned acc = 0, pad = 0;
     for (int i = 0; i < L; i++) {
         char c = s[i]; if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
         if (c == '=') { pad++; continue; }
-        if (pad) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        if (pad) { free(z); return V_err(vm, "unb64: invalid character"); }
         if (c == '-') c = '+'; else if (c == '_') c = '/';
-        const char *p = c ? strchr(B64A, c) : NULL; if (!p) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+        const char *p = c ? strchr(B64A, c) : NULL; if (!p) { free(z); return V_err(vm, "unb64: invalid character"); }
         acc = (acc << 6) | (unsigned)(p - B64A); bits += 6;
         if (bits >= 8) { bits -= 8; z[nd++] = (unsigned char)((acc >> bits) & 0xFF); }
     }
-    if (pad > 2) { free(z); return V_err(vm, "base64_decode: invalid character"); }
+    if (pad > 2) { free(z); return V_err(vm, "unb64: invalid character"); }
     Value r = bytes_make(vm, z, (size_t)nd); free(z); return r;
 }
 static Value nat_bytes_from_int(VM *vm, Value *a, int n) {
@@ -10161,7 +10161,7 @@ static const char PRELUDE_SRC[] =
 "prod xs = xs.fold(1, (a, b) -> a * b)\n"
 "binom n k =\n"
 "    is k < 0 or k > n -> 0\n"
-"    else -> div(factorial(n), factorial(k) * factorial(n - k))\n"
+"    else -> div(fact(n), fact(k) * fact(n - k))\n"
 "bit_count n =\n"
 "    bits := 0\n"
 "    m := n\n"
@@ -10184,8 +10184,8 @@ static const char PRELUDE_SRC[] =
 "        r = not done\n"
 "        done := p(x)\n"
 "        r\n"
-"    s.take_while(chk)\n"
-"iterate f x = f.from(x)\n"
+"    s.takew(chk)\n"
+"iter f x = f.from(x)\n"
 "unfold f seed =\n"
 "    st := seed\n"
 "    step _k =\n"
@@ -10194,7 +10194,7 @@ static const char PRELUDE_SRC[] =
 "        else ->\n"
 "            st := r[1]\n"
 "            r[0]\n"
-"    step.from(0).skip(1).take_while(x -> x != none)\n"
+"    step.from(0).skip(1).takew(x -> x != none)\n"
 "\n"
 "// ---- поиск в отсортированном массиве ----\n"
 "slot xs x =\n"
@@ -10226,7 +10226,7 @@ static const char PRELUDE_SRC[] =
 "    lo\n"
 "\n"
 "// ---- куча (минимальная; элементы сравниваются как числа, строки или массивы) ----\n"
-"heap_push h x =\n"
+"hpush h x =\n"
 "    h += x\n"
 "    i := #h - 1\n"
 "    range(64):: _k\n"
@@ -10237,9 +10237,9 @@ static const char PRELUDE_SRC[] =
 "            i := par\n"
 "        else -> stop\n"
 "    none\n"
-"heap_peek h = is #h == 0 -> error(\"heap_peek: heap is empty\") else -> h[0]\n"
-"heap_pop h =\n"
-"    is #h == 0 -> error(\"heap_pop: heap is empty\")\n"
+"hpeek h = is #h == 0 -> error(\"hpeek: heap is empty\") else -> h[0]\n"
+"hpop h =\n"
+"    is #h == 0 -> error(\"hpop: heap is empty\")\n"
 "    else ->\n"
 "        top = h[0]\n"
 "        tail = h.pop()\n"
@@ -10258,8 +10258,8 @@ static const char PRELUDE_SRC[] =
 "        top\n"
 "\n"
 "// ---- массивы ----\n"
-"transpose m = is #m == 0 -> [] else -> range(#m[0]).map(j -> m.map(r -> r[j]).list()).list()\n"
-"rotate xs k =\n"
+"flip m = is #m == 0 -> [] else -> range(#m[0]).map(j -> m.map(r -> r[j]).list()).list()\n"
+"rot xs k =\n"
 "    n = #xs\n"
 "    is n == 0 -> xs\n"
 "    else ->\n"
@@ -10283,28 +10283,27 @@ static const char PRELUDE_SRC[] =
 "\n"
 "// ---- массивы: удобные имена и случайность ----\n"
 "drop xs n = xs.skip(n)\n"
-"drop_while xs f = xs.skip_while(f)\n"
 "flatten xs = xs.fmap(x -> is type(x) == \"array\" -> flatten(x) else -> [x]).list()\n"
-"count_by xs f =\n"
+"_freq(xs, f: none) =\n"
 "    r := [:]\n"
 "    xs:: x ->\n"
-"        k = str(f(x))\n"
+"        k = str(is f == none -> x else -> f(x))\n"
 "        r[k] := (is r.has(k) -> r[k] + 1 else -> 1)\n"
 "    r\n"
-"shuffle xs =\n"
+"shuf xs =\n"
 "    r := xs.copy()\n"
 "    range(#r - 1, 0, -1):: i ->\n"
-"        j = int(random() * (i + 1))\n"
+"        j = int(rand() * (i + 1))\n"
 "        r[i], r[j] := r[j], r[i]\n"
 "    r\n"
-"sample(xs, n: none) =\n"
-"    is #xs == 0 -> error(\"sample: empty array\")\n"
-"    is n == none -> xs[int(random() * #xs)]\n"
-"    else -> shuffle(xs).take(n).list()\n"
+"draw(xs, n: none) =\n"
+"    is #xs == 0 -> error(\"draw: empty array\")\n"
+"    is n == none -> xs[int(rand() * #xs)]\n"
+"    else -> shuf(xs).take(n).list()\n"
 "\n"
 "// ---- 0.20: стадии, разбор текста, группировка, ошибки, пути, сетки ----\n"
-"pairs xs = xs.windows(2)\n"
-"dedupe xs =\n"
+"pairs xs = xs.wnds(2)\n"
+"dedup xs =\n"
 "    r := []\n"
 "    xs:: x ->\n"
 "        is #r == 0 or r[#r - 1] != x ->\n"
@@ -10377,7 +10376,7 @@ static const char PRELUDE_SRC[] =
 "set x path v =\n"
 "    is #path == 0 -> v\n"
 "    else ->\n"
-"        r := x.deepcopy()\n"
+"        r := x.dcopy()\n"
 "        cur := r\n"
 "        range(#path - 1):: i ->\n"
 "            assert(at(cur, [path[i]]) != none, `set: path {path} does not exist (no {path[i]})`)\n"
@@ -10401,7 +10400,7 @@ static const char PRELUDE_SRC[] =
 "_inside g q = q[0] >= 0 and q[0] < #g and q[1] >= 0 and q[1] < #g[q[0]]\n"
 "near g p = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(d -> [p[0] + d[0], p[1] + d[1]]).keep(q -> _inside(g, q)).list()\n"
 "near8 g p = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]].map(d -> [p[0] + d[0], p[1] + d[1]]).keep(q -> _inside(g, q)).list()\n"
-"walk g p d = range(1, #g + #g[0] + 1).map(k -> [p[0] + d[0] * k, p[1] + d[1] * k]).take_while(q -> _inside(g, q)).list()\n"
+"walk g p d = range(1, #g + #g[0] + 1).map(k -> [p[0] + d[0] * k, p[1] + d[1] * k]).takew(q -> _inside(g, q)).list()\n"
 "dist a b = a.zip(b).map(t -> abs(t[0] - t[1])).sum()\n"
 "\n"
 "// ---- тесты: test \"имя\": блок; запуск — prismflow --test file.pr ----\n"
@@ -11104,10 +11103,10 @@ static Value *gl_args(VM *vm, Value *a, int *n, const char *nm) {
 /* factorial(n): листья — произведения подряд идущих чисел (< 1e18), дальше дерево произведений с умножением Карацубы */
 typedef struct { uint32_t *d; int n; } BigBuf;
 static Value nat_factorial(VM *vm, Value *a, int n) {
-    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "factorial(n) requires an int");
+    if (n != 1 || a[0].t != T_INT) rt(vm, 0, "fact(n) requires an int");
     int64_t N = a[0].u.i;
     if (N < 0) return V_err(vm, "factorial of a negative number");
-    if (N > 40000000) rt(vm, 0, "factorial: n too large");
+    if (N > 40000000) rt(vm, 0, "fact: n too large");
     if (N <= 20) { int64_t r = 1; for (int64_t k = 2; k <= N; k++) r *= k; return V_int(r); }
     size_t cap = (size_t)N / 2 + 8, cnt = 0;
     BigBuf *lv = (BigBuf *)malloc(sizeof(BigBuf) * cap);
@@ -11326,17 +11325,17 @@ static Value nat_dec(VM *vm, Value *a, int n) {   /* dec(x) / dec(x, digits) */
 }
 static Value nat_precision(VM *vm, Value *a, int n) {   /* precision(n) — знаков после запятой у всех дробных; 0 — double; precision() — текущее */
     if (n == 0) return V_int(vm->prec);
-    if (n != 1 || a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 1000) rt(vm, 0, "precision(n): n must be an int in 0..1000");
+    if (n != 1 || a[0].t != T_INT || a[0].u.i < 0 || a[0].u.i > 1000) rt(vm, 0, "prec(n): n must be an int in 0..1000");
     vm->prec = (int)a[0].u.i; return V_none();
 }
 static void setup_globals(VM *vm) {
     Env *g = vm->globals;
     static const struct { const char *n; NatFn f; } T[] = {
-        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"hex_decode", nat_hex_decode}, {"base64_decode", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"put", nat_put}, {"putln", nat_putln}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"#", nat_len}, {"num", nat_num}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
+        {"dbg", nat_dbg}, {"bytes", nat_bytes}, {"unhex", nat_hex_decode}, {"unb64", nat_base64_decode}, {"bytes_from_int", nat_bytes_from_int}, {"doc", nat_doc}, {"put", nat_put}, {"putln", nat_putln}, {"range", nat_range}, {"crange", nat_crange}, {"desc", nat_desc}, {"#", nat_len}, {"num", nat_num}, {"str", nat_str}, {"type", nat_type}, {"error", nat_error},
         {"abs", nat_abs}, {"sqrt", nat_sqrt}, {"floor", nat_floor}, {"ceil", nat_ceil}, {"round", nat_round2},
-        {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"precision", nat_precision}, {"random", nat_random},
+        {"min", nat_min}, {"max", nat_max}, {"div", nat_div}, {"int", nat_int}, {"float", nat_float}, {"dec", nat_dec}, {"prec", nat_precision}, {"rand", nat_random},
         {"sin", nat_sin}, {"cos", nat_cos}, {"tan", nat_tan}, {"atan", nat_atan}, {"asin", nat_asin}, {"acos", nat_acos}, {"exp", nat_exp}, {"log2", nat_log2}, {"log10", nat_log10}, {"log", nat_log},
-        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"factorial", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
+        {"atan2", nat_atan2}, {"pow", nat_pow}, {"gcd", nat_gcd}, {"fact", nat_factorial}, {"lcm", nat_lcm}, {"divmod", nat_divmod}, {"sum", nat_sum}, {"from", nat_from}, {"ord", nat_ord}, {"chr", nat_chr}, {"assert", nat_assert}, {"assert_eq", nat_assert_eq}, {NULL, NULL}};
     for (int i = 0; T[i].n; i++) env_def(vm, g, S(vm, T[i].n), V_nat(reg_nat(vm, T[i].n, T[i].f)), 0);
     (void)ascii1(0);
     Obj *rq = obj_new(vm);
@@ -11909,8 +11908,8 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     if (MEQ(m, "flat_map")) { need_args(vm, n, 1, m, line); return chain(vm, src, SK_FLATMAP, a[0], 0, line); }
     if (MEQ(m, "cycle")) return chain(vm, src, SK_CYCLE, V_none(), 0, line);
     if (MEQ(m, "repeat")) return chain(vm, src, SK_REPEAT, V_none(), cnt_arg(vm, a, n, "repeat", line), line);
-    if (MEQ(m, "with_old")) {
-        if (src.t != T_STREAM || src.u.sm->kind != SK_WATCH) rt(vm, line, ".with_old works directly on x.changes");
+    if (MEQ(m, "oldv")) {
+        if (src.t != T_STREAM || src.u.sm->kind != SK_WATCH) rt(vm, line, ".oldv works directly on x.changes");
         Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), line, 1, 0); v.u.sm->k = src.u.sm->k; v.u.sm->st = 1; return v;
     }
     if (MEQ(m, "take")) return chain(vm, src, SK_TAKE, V_none(), cnt_arg(vm, a, n, "take", line), line);
@@ -11950,7 +11949,7 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
         }
         return first ? V_none() : best;
     }
-    if (MEQ(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || pred(vm, a[0], x, line)) c++; return V_int(c); }
+    if (MEQ(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || (is_callable(a[0]) ? pred(vm, a[0], x, line) : val_eq(x, a[0]))) c++; return V_int(c); }
     if (MEQ(m, "first")) { ITER(); return iter_next(vm, it, &x) ? x : V_none(); }
     if (MEQ(m, "to_list")) { Arr *r = arr_new(vm, 8); ITER(); int first = 1; while (iter_next(vm, it, &x)) { if (first) { first = 0; int k = ak_of(x); if (k && vm->wid == 0) r = arr_new_k(vm, 8, k); } arr_push(vm, r, x); } return V_arr(r); }
     if (MEQ(m, "concat")) {   /* новый массив: элементы получателя, затем элементы каждого аргумента-массива; вложенные не раскрываются */
@@ -12350,8 +12349,9 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
         return V_str(sb_str(&sb));
     }
     if (MEQ(m, "count")) {
-        need_args(vm, n, 1, m, line); Str *x = to_str(vm, a[0], 1);
-        if (!x->len) rt(vm, line, "count(sub): sub must not be empty");
+        if (n == 0) return V_int(str_nchars(s));
+        need_args(vm, n, 1, "cnt", line); Str *x = to_str(vm, a[0], 1);
+        if (!x->len) rt(vm, line, "cnt(sub): sub must not be empty");
         int64_t c = 0; int st = 0;
         for (;;) { const char *p = mem_find(s->s + st, s->len - st, x->s, x->len); if (!p) break; c++; st = (int)(p - s->s) + x->len; }
         return V_int(c);
@@ -12414,7 +12414,7 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     if (MEQ(m, "keys")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, V_str(o->k[i])); return V_arr(r); }
     if (MEQ(m, "values")) { Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) arr_push(vm, r, o->v[i]); return V_arr(r); }
     if (MEQ(m, "items")) { obj_norm(o); Arr *r = arr_new(vm, o->n); for (int i = 0; i < o->n; i++) { Arr *p = arr_new(vm, 2); arr_push(vm, p, V_str(o->k[i])); arr_push(vm, p, o->v[i]); arr_push(vm, r, V_arr(p)); } return V_arr(r); }
-    if (MEQ(m, "map_values") || MEQ(m, "filter_values")) {
+    if (MEQ(m, "mapv") || MEQ(m, "keepv")) {
         if (n != 1 || !is_callable(a[0])) rt(vm, 0, "%s(f) needs one function", m);
         obj_norm(o); Obj *r = obj_new(vm); int mp = m[0] == 'm';
         for (int i = 0; i < o->n; i++) { Value x = o->v[i]; if (mp) obj_set(vm, r, o->k[i], call1(vm, a[0], x, 0)); else if (pred(vm, a[0], x, 0)) obj_set(vm, r, o->k[i], x); }
@@ -12422,7 +12422,7 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     }
     if (MEQ(m, "has")) { if (n < 1) return V_bool(0); return V_bool(obj_find(o, key_str(vm, a[0])) >= 0); }
     if (MEQ(m, "copy")) return shallow_copy(vm, V_obj(o));
-    if (MEQ(m, "deepcopy")) return deep_copy(vm, V_obj(o));
+    if (MEQ(m, "dcopy")) return deep_copy(vm, V_obj(o));
     if (MEQ(m, "len")) return V_int(o->n);
     *found = 0; return V_none();
 }
@@ -12445,8 +12445,9 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 }
 
 /* подсказка для убранного имени метода: чем его заменить сейчас */
+static int is_universal(const char *s) { return !strcmp(s, "type") || !strcmp(s, "str") || !strcmp(s, "put") || !strcmp(s, "putln"); }
 static const char *now_named(const char *old) {
-    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".windows(n)"}, {"chunk", ".chunks(n)"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}};
+    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".wnds(n)"}, {"windows", ".wnds(n)"}, {"with_old", ".oldv()"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}, {"expand", ".grow(f)"}, {"expand_once", ".grow1(f)"}, {"expand_bfs", ".bfs(f)"}, {"expand_bfs_once", ".bfs1(f)"}, {"take_while", ".takew(f)"}, {"skip_while", ".dropw(f)"}, {"drop_while", ".dropw(f)"}, {"count", ".cnt(x)"}, {"count_by", ".freq(f)"}, {"interpret", ".interp()"}, {"is_alpha", ".alpha()"}, {"is_digit", ".digit()"}, {"replace", ".repl(a, b)"}, {"concat", ".cat(ys)"}, {"base64", ".b64()"}, {"chunks", ".chunk(n)"}, {"deepcopy", ".dcopy()"}, {"changes", ".diffs"}};
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
     return NULL;
 }
@@ -12473,23 +12474,25 @@ typedef struct { const char *nw, *in; int m; } RenDef;
 static const RenDef REN_DEFS[] = {
     {"keep", "filter", 3}, {"fmap", "flat_map", 3}, {"part", "partition", 3}, {"fold", "reduce", 3}, {"has", "contains", 3},
     {"pos", "index_of", 3}, {"rpos", "last_index_of", 3}, {"rev", "reverse", 3}, {"uniq", "unique", 3}, {"enum", "enumerate", 3},
-    {"chunks", "chunk", 3}, {"windows", "window", 3}, {"by", "group_by", 3}, {"list", "to_list", 3}, {"obj", "to_obj", 1},
+    {"wnds", "window", 3}, {"by", "group_by", 3}, {"list", "to_list", 3}, {"obj", "to_obj", 1},
     {"ins", "insert", 3}, {"padl", "pad_left", 2}, {"padr", "pad_right", 2}, {"cap", "capitalize", 2}, {"cut", "split_once", 2},
     {"starts", "starts_with", 2}, {"ends", "ends_with", 2}, {"unpref", "strip_prefix", 2}, {"unsuf", "strip_suffix", 2},
     {"re_full", "matches_re", 2}, {"re_has", "contains_re", 2}, {"re_find", "find_re", 2}, {"re_all", "find_all_re", 2},
-    {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, {"deepcopy", "dcopy", 15},
-    {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, {"concat", "concat", 3},
+    {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, 
+    {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, 
+    {"grow", "expand", 3}, {"grow1", "expand_once", 3}, {"bfs", "expand_bfs", 3}, {"bfs1", "expand_bfs_once", 3}, {"takew", "take_while", 3}, {"dropw", "skip_while", 3}, {"cnt", "count", 3}, {"interp", "interpret", 2}, {"alpha", "is_alpha", 2}, {"digit", "is_digit", 2}, {"repl", "replace", 2}, {"cat", "concat", 3}, {"b64", "base64", 8}, {"freq", "_freq", 3},
 };
 static const RenDef GONE_DEFS[] = {
     {"filter", 0, 3}, {"select", 0, 3}, {"sel", 0, 3}, {"where", 0, 3}, {"wh", 0, 3}, {"whr", 0, 3}, {"reverse", 0, 3}, {"unique", 0, 3},
-    {"enumerate", 0, 3}, {"chunk", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
+    {"enumerate", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
     {"insert", 0, 3}, {"pad_left", 0, 2}, {"pad_right", 0, 2}, {"capitalize", 0, 2}, {"split_once", 0, 2}, {"starts_with", 0, 2},
     {"ends_with", 0, 2}, {"strip_prefix", 0, 2}, {"strip_suffix", 0, 2}, {"matches_re", 0, 2}, {"contains_re", 0, 2}, {"find_re", 0, 2},
-    {"find_all_re", 0, 2}, {"replace_re", 0, 2}, {"split_re", 0, 2}, {"remove_value", 0, 3}, {"rem_val", 0, 3}, {"dcopy", 0, 1},
+    {"find_all_re", 0, 2}, {"replace_re", 0, 2}, {"split_re", 0, 2}, {"remove_value", 0, 3}, {"rem_val", 0, 3}, 
     {"contains", 0, 3}, {"index_of", 0, 3}, {"last_index_of", 0, 3}, {"flat_map", 0, 3}, {"partition", 0, 3}, {"reduce", 0, 3},
-    {"min_by", 0, 3}, {"max_by", 0, 3}, {"count", 0, 1}, {"repeat", 0, 3}, {"len", 0, 3}, {"cnt", 0, 3}, {"idx", 0, 3},
-    {"last_idx", 0, 3}, {"rem", 0, 7}, {"repl", 0, 3}, {"cat", 0, 3}, {"remove", 0, 3}, {"to_int", 0, 15}, {"to_float", 0, 15},
+    {"min_by", 0, 3}, {"max_by", 0, 3}, {"repeat", 0, 3}, {"len", 0, 3}, {"idx", 0, 3},
+    {"last_idx", 0, 3}, {"rem", 0, 7}, {"remove", 0, 3}, {"to_int", 0, 15}, {"to_float", 0, 15},
     {"to_string", 0, 15}, {"to_number", 0, 15}, {"json", 0, 2}, {"catch_error", 0, 15},
+    {"expand", 0, 3}, {"expand_once", 0, 3}, {"expand_bfs", 0, 3}, {"expand_bfs_once", 0, 3}, {"take_while", 0, 3}, {"skip_while", 0, 3}, {"drop_while", 0, 3}, {"count", 0, 3}, {"count_by", 0, 3}, {"interpret", 0, 2}, {"is_alpha", 0, 2}, {"is_digit", 0, 2}, {"replace", 0, 2}, {"concat", 0, 3}, {"base64", 0, 8}, {"chunks", 0, 3}, {"deepcopy", 0, 15}, {"changes", 0, 15}, {"windows", 0, 3},
 };
 typedef struct { Str *k, *in; int m, gone; } RenEnt;
 #define REN_N 512
@@ -12630,6 +12633,9 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
         }
         return V_obj(o);
     }
+    if ((recv.t == T_NONE || recv.t == T_ERR) && is_universal(name->s)) {   /* type, str, put, putln есть у любого значения, в том числе у none и error */
+        r = ufcs_call(vm, recv, name, a, n, callee, env, line, &f); if (f) return r;
+    }
     switch (recv.t) {
         case T_NONE: rt(vm, line, "cannot access \".%s\" of none", name->s); break;
         case T_ARR: case T_STREAM:
@@ -12721,6 +12727,7 @@ static Value call_method(VM *vm, Value recv, Str *name, Value *a, int n, Node *c
 static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
     int line = n ? n->line : 0;
     int gc = n ? n->col : -1;
+    if ((o.t == T_NONE || (o.t == T_ERR && !(err_ex(o) && obj_find(err_ex(o), name) >= 0))) && is_universal(name->s)) { int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found); if (found) return r; }
     if (o.t == T_NONE) rtc(vm, gc, line, "cannot access \".%s\" of none", name->s);
     if (o.t == T_OBJ) { int j = obj_find(o.u.o, name); return j >= 0 ? o.u.o->v[j] : V_none(); }
     if (o.t == T_ERR) {
@@ -12782,7 +12789,7 @@ static int watch_find(VM *vm, Node *r, Env *env, const char *what, int line) {
     return -1;
 }
 static int watch_changes(VM *vm, Node *n, Env *env, Value *out) {
-    int i = watch_find(vm, n->a, env, "changes", n->line);
+    int i = watch_find(vm, n->a, env, "diffs", n->line);
     if (i < 0) return 0;
     Value v = mk_stream(vm, SK_WATCH, V_none(), V_none(), n->line, 1, 0); v.u.sm->k = i; *out = v; return 1;
 }
@@ -12845,7 +12852,7 @@ static Value watch_register(VM *vm, Node *n, Value src, Value f) {
         base = q;
         switch (q->kind) {
             case SK_SCAN: case SK_CHUNK: case SK_FLAT: case SK_FLATMAP: case SK_ZIP: case SK_CYCLE: case SK_REPEAT: case SK_EXPAND: case SK_EXPANDB:
-                rtn(vm, n, "this stage cannot be used on a change stream (supported: keep, map, take, skip, take_while, skip_while, windows, enum, uniq, scan)");
+                rtn(vm, n, "this stage cannot be used on a change stream (supported: keep, map, take, skip, takew, dropw, wnds, enum, uniq, scan)");
         }
         if (q->kind == SK_WATCH) break;
     }

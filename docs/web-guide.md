@@ -135,7 +135,7 @@ js.console.log("to the browser console")
 js.location.href           // any window property: js.<anything>
 ```
 
-`js` is the browser's `window`. JavaScript promises work through `.then(f)`. (Telegram Mini Apps: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.expand()` and so on.)
+`js` is the browser's `window`. JavaScript promises work through `.then(f)`. (Telegram Mini Apps: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.grow()` and so on.)
 
 ## 6. Canvas
 
@@ -156,7 +156,7 @@ every(16):: _ ->
 </script>
 ```
 
-The whole 2D API is there: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rotate`, … Properties are set with `:=` (`ctx.line_width := 3`).
+The whole 2D API is there: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rot`, … Properties are set with `:=` (`ctx.line_width := 3`).
 
 ## 7. A complete example: a to-do list
 
@@ -241,4 +241,4 @@ ctx.disc(100, 80, 12, "gold")
 </script>
 ```
 
-`src=` needs http/https (GitHub Pages is fine); opened from `file://` the browser forbids it, so inline the code there. Your own functions can be called with dot syntax on page objects (`ctx.box(x, y, w, h, "red")` calls `box(ctx, x, y, w, h, "red")`). `examples/web/draw.pr` has `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` is a complete game that also uses `score.changes::` to keep the label up to date.
+`src=` needs http/https (GitHub Pages is fine); opened from `file://` the browser forbids it, so inline the code there. Your own functions can be called with dot syntax on page objects (`ctx.box(x, y, w, h, "red")` calls `box(ctx, x, y, w, h, "red")`). `examples/web/draw.pr` has `wipe`, `box`, `disc`, `line`, `label`; `tetris.html` is a complete game that also uses `score.diffs::` to keep the label up to date.

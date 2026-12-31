@@ -143,7 +143,7 @@ js.console.log("to the browser console")
 js.location.href           // any window property: js.<anything>
 ```
 
-`js` is the browser's `window`. JavaScript promises work through `.then(f)`. (Telegram Mini Apps: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.expand()` and so on.)
+`js` is the browser's `window`. JavaScript promises work through `.then(f)`. (Telegram Mini Apps: `js.Telegram.WebApp.ready()`, `js.Telegram.WebApp.grow()` and so on.)
 
 ## 6. Canvas
 
@@ -164,7 +164,7 @@ every(16):: _ ->
 </script>
 ```
 
-The whole 2D API is there: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rotate`, … Properties are set with `:=` (`ctx.line_width := 3`).
+The whole 2D API is there: `fill_rect`, `stroke_rect`, `clear_rect`, `arc`, `move_to`, `line_to`, `stroke`, `fill_text`, `draw_image`, `save`, `restore`, `translate`, `rot`, … Properties are set with `:=` (`ctx.line_width := 3`).
 
 ## 7. A complete example: a to-do list
 
@@ -216,9 +216,9 @@ Where to read further: the [tutorial](tutorial.md) (all language features), the 
 
 ## 0.18 additions
 - Named function expression: `f(n) = is n <= 1 -> 1 else -> n * f(n - 1)` is an expression (returns the function). Object methods: `[n: 0, add(k): this.n += k]`; `this` is the object inside `o.f()`.
-- Watching: `x.changes` / `p.hp.changes` (stream of new values, use with `::`; stages keep, map, take, skip, take_while, skip_while, windows, enum, uniq; `.with_old()` gives `[new, old]`), `x.guard(f)` (value filter at assignment, `x.guard(none)` removes). `x` must be mutable (`:=`).
+- Watching: `x.diffs` / `p.hp.diffs` (stream of new values, use with `::`; stages keep, map, take, skip, takew, dropw, windows, enum, uniq; `.oldv()` gives `[new, old]`), `x.guard(f)` (value filter at assignment, `x.guard(none)` removes). `x` must be mutable (`:=`).
 - Tests: `assert(c, msg)`, `assert_eq(a, b)`, `test "name":` blocks, run with `prismflow --test file.pr`.
-- Arrays: drop, drop_while, flatten, count_by, shuffle, sample.
+- Arrays: drop, dropw, flatten, freq, shuf, draw.
 - HTML: all text/prism blocks share one scope; `<script type="text/prism" src="x.pr">` needs http(s).
 
 ## 0.19 addition: JavaScript → Prismflow

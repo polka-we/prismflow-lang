@@ -22,7 +22,7 @@ m[0][1] := 5
 putln(m)
 cp := b.copy()
 cp[0] := 100
-putln(b[0], cp[0], b.deepcopy() == b)
+putln(b[0], cp[0], b.dcopy() == b)
 l := range(5).list()
 l[0] := 10
 putln(l, l.rev(), l.sort(), l has 3, l has 99)

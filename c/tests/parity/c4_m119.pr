@@ -1,1 +1,1 @@
-putln(range(5).skip_while(_ > 2).list())
+putln(range(5).dropw(_ > 2).list())

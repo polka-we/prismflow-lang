@@ -1,1 +1,1 @@
-putln([0].expand())
+putln([0].grow())

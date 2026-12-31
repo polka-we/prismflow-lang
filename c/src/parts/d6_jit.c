@@ -642,7 +642,7 @@ static int jc_guard_stage(JC *c, int si, Clause *cl) {
 /* random(): xorshift64 состояние vm->rng живёт в ячейке-«переменной» без имени; запись откладывается до конца итерации */
 static int jc_random(JC *c) {
     JKern *k = c->k; int idx = -1;
-    if (c->root) { jc_fail(c, "random() in a recursive function"); return 0; }
+    if (c->root) { jc_fail(c, "rand() in a recursive function"); return 0; }
     for (int i = 0; i < k->nfv; i++) if (!k->fv[i].name && !k->fv[i].spec) idx = i;
     if (idx < 0) {
         if (k->nfv >= JIT_MAXFV) { jc_fail(c, "too many outer variables"); return 0; }
@@ -668,7 +668,7 @@ static const char *const JIT_MNAME[] = { "sin", "cos", "tan", "atan", "exp", "lo
 #define JIT_NMATH 9
 static int jc_native(JC *c, Node *n, int nat) {
     const char *nm = NATNAMES[nat] ? NATNAMES[nat] : "";
-    int isabs = !strcmp(nm, "abs"), ismin = !strcmp(nm, "min"), ismax = !strcmp(nm, "max"), isrnd = !strcmp(nm, "random");
+    int isabs = !strcmp(nm, "abs"), ismin = !strcmp(nm, "min"), ismax = !strcmp(nm, "max"), isrnd = !strcmp(nm, "rand");
     int issq = !strcmp(nm, "sqrt"), isfl = !strcmp(nm, "floor"), isce = !strcmp(nm, "ceil"), isro = !strcmp(nm, "round"), isdv = !strcmp(nm, "div"), isln = !strcmp(nm, "len") || !strcmp(nm, "#"), isord = !strcmp(nm, "ord");
     for (int mi = 0; mi < JIT_NMATH; mi++) if (!strcmp(nm, JIT_MNAME[mi])) {
         int two = mi == 8, lg = mi == 7 && n->n == 2;

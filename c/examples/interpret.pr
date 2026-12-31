@@ -1,10 +1,10 @@
 x = 0
 l = "{x} = 0"
 putln(l)                 // {x} = 0
-putln(l.interpret())     // 0 = 0
-putln("\{x\} = 0".interpret())   // {x} = 0
+putln(l.interp())     // 0 = 0
+putln("\{x\} = 0".interp())   // {x} = 0
 
-// обратные кавычки: подстановка сразу (то же, что "...".interpret())
+// обратные кавычки: подстановка сразу (то же, что "...".interp())
 name = "Alena"
 age = 19
 putln(`{name} - {age + 1} через год`)

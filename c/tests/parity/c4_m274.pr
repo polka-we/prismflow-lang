@@ -1,1 +1,1 @@
-putln(" 1.5 ".count("и"))
+putln(" 1.5 ".cnt("и"))

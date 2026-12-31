@@ -1,4 +1,4 @@
 adj = [[1, 2], [3], [3], []]
-putln([0].expand(adj[_]).list())
-putln([0].expand_bfs(adj[_]).list())
-putln([0].expand(adj[_], _ * 10).list())
+putln([0].grow(adj[_]).list())
+putln([0].bfs(adj[_]).list())
+putln([0].grow(adj[_], _ * 10).list())

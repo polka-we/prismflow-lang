@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define PRISM_VERSION "0.23.4"
+#define PRISM_VERSION "0.24.2"
 
 typedef struct PrismVM PrismVM;
 

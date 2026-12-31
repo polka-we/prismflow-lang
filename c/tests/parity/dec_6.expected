@@ -1,3 +1,3 @@
-RuntimeError (line 1): precision(n): n must be an int in 0..1000
-1 | precision(2000)
+RuntimeError (line 1): prec(n): n must be an int in 0..1000
+1 | prec(2000)
   | ^

@@ -53,20 +53,20 @@ putln(int(3.9), float(2), "12".int(), "1.5".float())    // 3 2.0 12 1.5
 A regular `float` is a double: about 15-17 significant digits, so `0.1 + 0.2 == 0.3` is false. For exact fractions there are arbitrary-precision decimal numbers. They have the same type, `float`.
 
 - `0.1d`, `5d` — a literal with the `d` suffix gives an exact decimal number. `dec(x)` does the same from a number or a string. `dec(x, n)` also rounds to `n` digits after the decimal point.
-- `precision(n)` — at the start of the program, it turns on precision for all the code. All fractional literals and division results become decimal, and `/` computes to `n` digits. `precision(0)` returns to the regular double. `precision()` shows the current value (0..1000).
+- `prec(n)` — at the start of the program, it turns on precision for all the code. All fractional literals and division results become decimal, and `/` computes to `n` digits. `prec(0)` returns to the regular double. `prec()` shows the current value (0..1000).
 
-Addition, subtraction and multiplication are exact (the result is rounded to `n` digits, or to 30 without `precision`). Rounding goes away from zero at `.5`. Decimals mix with `int` and with a regular `float`: the result is decimal. A regular `float` is converted to decimal through its shortest representation that round-trips to the same double (`0.1` → `0.1d`), not through its exact binary value. So `0.1 == 0.1d` and `0.1 + 0.1d == 0.2d` are true, `0.1 < 0.1d` is false, and `0.1 + 0.2 == 0.3d` is false: on the left the addition happened in double before mixing and gave `0.30000000000000004`. `sqrt`, `abs`, `floor`, `ceil`, `round(x, n)`, `**` with an integer exponent, `min`, `max`, `sum` and `avg` work without losing precision. But `sin`, `cos`, `exp`, `log`, `pi`, `random` and a power with a fractional exponent are computed as doubles.
+Addition, subtraction and multiplication are exact (the result is rounded to `n` digits, or to 30 without `prec`). Rounding goes away from zero at `.5`. Decimals mix with `int` and with a regular `float`: the result is decimal. A regular `float` is converted to decimal through its shortest representation that round-trips to the same double (`0.1` → `0.1d`), not through its exact binary value. So `0.1 == 0.1d` and `0.1 + 0.1d == 0.2d` are true, `0.1 < 0.1d` is false, and `0.1 + 0.2 == 0.3d` is false: on the left the addition happened in double before mixing and gave `0.30000000000000004`. `sqrt`, `abs`, `floor`, `ceil`, `round(x, n)`, `**` with an integer exponent, `min`, `max`, `sum` and `avg` work without losing precision. But `sin`, `cos`, `exp`, `log`, `pi`, `rand` and a power with a fractional exponent are computed as doubles.
 
 ```
 putln(0.1 + 0.2 == 0.3)                   // false: regular float
 putln(0.1d + 0.2d == 0.3d, 0.1d + 0.2d)   // true 0.3
-precision(30)
+prec(30)
 putln(1 / 3)                              // 0.333333333333333333333333333333
 putln(sqrt(2), round(2 / 3, 4))           // 1.41421356237309504880168872421 0.6667
-precision(0)
+prec(0)
 ```
 
-Exact numbers are slower than doubles: at `precision(30)` addition and multiplication are about 3–4 times slower (around 0.07 µs against 0.02 µs), and division takes about 3 µs, over a hundred times slower. Turn them on where you need the precision.
+Exact numbers are slower than doubles: at `prec(30)` addition and multiplication are about 3–4 times slower (around 0.07 µs against 0.02 µs), and division takes about 3 µs, over a hundred times slower. Turn them on where you need the precision.
 
 Indexes and counters are `int` only: a whole `float` such as `a[1.0]` is accepted, and `a[2.5]` is an error.
 
@@ -79,7 +79,7 @@ s = "Hello"
 name = "Anna"
 putln(s + ", world", #s, s.upper())             // Hello, world 5 HELLO
 putln(`Hello, {name}! In a year you will be {20 + 1}`)    // Hello, Anna! In a year you will be 21
-putln("a" * 3, "banana".replace("a", "o"))         // aaa bonono
+putln("a" * 3, "banana".repl("a", "o"))         // aaa bonono
 text = "first\nsecond"
 putln(text.lines())                                // ["first", "second"]
 putln("a,b,c".split(","), " x ".trim())             // ["a", "b", "c"] x
@@ -90,7 +90,7 @@ putln("  a   b  c ".split())                       // ["a", "b", "c"]  (no argum
 
 Escapes inside `"…"` and backticks: `\n` (new line), `\t` (tab), `\\` (a backslash), `\"` (a quote), `\'`, `\r` (carriage return), `\0` (the null character), `\xNN` (two hex digits: `\x41` is `A`), `\uXXXX` (four hex digits, `\u00e9` is `é`; a surrogate pair such as `\uD83D\uDE00` gives one character) and `\u{X…}` (1–6 hex digits, `\u{1F600}`). In backticks `\{` gives a literal `{`. A malformed `\x` or `\u` is a syntax error; any other backslash (`\q`) stays in the string as it is. A triple-quoted string has no escapes at all: what you type is what you get.
 
-A regular quoted string does not substitute `{name}` by itself. The substitution is done by `.interpret()` or by backticks.
+A regular quoted string does not substitute `{name}` by itself. The substitution is done by `.interp()` or by backticks.
 
 ### Slices with a step, sorting a string
 
@@ -176,7 +176,7 @@ putln(n + 9, n - 1, n)  // [2, 9] [] [2]: without := the original array does not
 `a.discard(x)` removes the first element equal to `x` (in place) and returns `true`, or `false` if there is none; `a.pop(i)` removes by index. On an object, `o.remove(key)` deletes the key and returns its value (`none` if the key was not there). `gcd` and `lcm` take any number of ints, or one array of ints: `gcd(12, 18, 30)` is `6`, `lcm(2, 3, 4)` is `12`.
 
 
-`min(f)` and `max(f)` pick the element by the key `f`. `count` is for strings only; repeat a string or an array with `*`.
+`min(f)` and `max(f)` pick the element by the key `f`. `.cnt(x)` counts the matches of a value, a condition or (in strings) a substring, `.cnt()` counts everything, and `.freq(f)` builds an object `key: number of elements`; repeat a string or an array with `*`.
 
 ```
 st := [1, 2, 3, 4]
@@ -193,7 +193,7 @@ Arrays and objects are passed by reference. So that two names do not silently ch
 ```
 a := [[1], [2]]
 s := a.copy()       // shallow copy: the inner arrays are shared
-d := a.deepcopy()      // deep copy: nothing is shared
+d := a.dcopy()      // deep copy: nothing is shared
 a[0][0] := 99
 putln(a, s, d)      // [[99], [2]] [[99], [2]] [[1], [2]]
 
@@ -223,7 +223,7 @@ putln(name, age, years, first, rest)    // Anna 20 20 1 [2, 3]
 putln([...[1, 2], 3], [...user, city: "Paris"])   // spread: [1, 2, 3] [name: "Anna", ...]
 ```
 
-To glue arrays together, use `.concat(...)`: it takes any number of arrays and returns a new one, and the inner arrays are not opened up: `[1, 2, 3].concat([4, 5, [6, 7]])` is `[1, 2, 3, 4, 5, [6, 7]]`. To merge objects, spread them all: `[...a, ...b]`. If a key repeats, the later one wins. In such a list, every element must be a spread of an object; to add a field, write it with a key: `[...a, key: value]`.
+To glue arrays together, use `.cat(...)`: it takes any number of arrays and returns a new one, and the inner arrays are not opened up: `[1, 2, 3].cat([4, 5, [6, 7]])` is `[1, 2, 3, 4, 5, [6, 7]]`. To merge objects, spread them all: `[...a, ...b]`. If a key repeats, the later one wins. In such a list, every element must be a spread of an object; to add a field, write it with a key: `[...a, key: value]`.
 
 ### Checking and traversing
 
@@ -474,7 +474,7 @@ putln(range(1, 6).map(_ * _).list())       // [1, 4, 9, 16, 25]
 putln(range(1, 11).fold(0, _1 + _2))        // 55
 putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))   // [1, 2, 3] [3, 2, 1]
 putln([1, 2, 3, 4].sum(), [1, 2, 3, 4].avg()) // 10 2.5
-putln(range(7).chunks(3).list())            // [[0, 1, 2], [3, 4, 5], [6]]
+putln(range(7).chunk(3).list())            // [[0, 1, 2], [3, 4, 5], [6]]
 putln(range(10).any(_ > 8), range(10).all(_ > 8))   // true false
 putln(#range(10).keep(_ % 2 == 0), range(5).find(_ > 2))   // 5 3
 ```
@@ -495,23 +495,23 @@ putln(["a b", "c d e"].map(split).list())    // [["a", "b"], ["c", "d", "e"]]
 putln(["ab", "cd"].map(upper).list())        // ["AB", "CD"]
 ```
 
-A stream is lazy: values are computed as needed, so it can be infinite. `.from(start)` turns a function into a stream: each next value is the result of the function applied to the previous one. You limit such a stream with `take` and `take_while`.
+A stream is lazy: values are computed as needed, so it can be infinite. `.from(start)` turns a function into a stream: each next value is the result of the function applied to the previous one. You limit such a stream with `take` and `takew`.
 
 ```
 double i = i * 2
 double.from(1).take(6)::putln          // 1 2 4 8 16 32
-double.from(1).take_while(_ < 50)::putln
+double.from(1).takew(_ < 50)::putln
 ```
 
 ### Tree traversal
 
-`.expand(children)` builds a traversal stream. The function receives an element and returns its children (an array, a stream or `none`). `.expand` goes depth-first, and `.expand_bfs` goes breadth-first. The second function in `.expand(children, exit)` adds `exit(node)` to the stream after the children of the node have been traversed. This gives an Euler tour. The stream is lazy: `.take(n)` stops the traversal.
+`.grow(children)` builds a traversal stream. The function receives an element and returns its children (an array, a stream or `none`). `.grow` goes depth-first, and `.bfs` goes breadth-first. The second function in `.grow(children, exit)` adds `exit(node)` to the stream after the children of the node have been traversed. This gives an Euler tour. The stream is lazy: `.take(n)` stops the traversal.
 
 ```
 adj = [[], [2, 3], [4], [], []]
-putln([1].expand(adj[_]).list())          // [1, 2, 4, 3]
-putln([1].expand_bfs(adj[_]).list())      // [1, 2, 3, 4]
-putln([1].expand(adj[_], -_).list())      // [1, 2, 4, -4, -2, 3, -3, -1]
+putln([1].grow(adj[_]).list())          // [1, 2, 4, 3]
+putln([1].bfs(adj[_]).list())      // [1, 2, 3, 4]
+putln([1].grow(adj[_], -_).list())      // [1, 2, 4, -4, -2, 3, -3, -1]
 ```
 
 The traversal does not remember visited nodes: in a graph with cycles it will not stop. For a tree given by edges, keep a `[node, parent]` pair in the element (see the example in the section "Practice"). Start a chain with an infinite traversal from `range(...)`, not from an array: over an array, the chain is evaluated element by element in full.
@@ -599,7 +599,7 @@ josephus n k =
 putln(josephus(7, 3))                                      // [3, 6, 2, 7, 5, 1, 4]
 ```
 
-If you do not know the number of steps in advance, build a stream of steps and cut it off: `step.from(x).take_while(...)`, `until(condition)` or `unfold`.
+If you do not know the number of steps in advance, build a stream of steps and cut it off: `step.from(x).takew(...)`, `until(condition)` or `unfold`.
 
 ```
 putln(range(1, 100).until(x -> x * x > 50).list())      // [1, 2, 3, 4, 5, 6, 7, 8]: including the first match
@@ -632,19 +632,19 @@ Part of the library is written in Prismflow itself (the file `lib/prelude.pr`) a
 
 | What | Functions |
 | --- | --- |
-| Numbers | `lcm`, `factorial`, `binom`, `prod`, `bit_count`, `isqrt` (an error value for a negative number) |
-| Streams | `until(condition)` — a stream up to and including the first match, `iterate(f, x)` (same as `f.from(x)`), `unfold(f, start)` — `f` returns `[value, next]` or `none` |
+| Numbers | `lcm`, `fact`, `binom`, `prod`, `bit_count`, `isqrt` (an error value for a negative number) |
+| Streams | `until(condition)` — a stream up to and including the first match, `iter(f, x)` (same as `f.from(x)`), `unfold(f, start)` — `f` returns `[value, next]` or `none` |
 | Sorted arrays | `slot(xs, x)`, `slot_after(xs, x)`, `partition_point(xs, condition)` |
-| Heap (min) | `heap_push(h, x)`, `heap_pop(h)`, `heap_peek(h)`; `h` is a mutable array, and the elements are compared as numbers, strings or arrays |
-| Arrays | `transpose`, `rotate(xs, k)` |
+| Heap (min) | `hpush(h, x)`, `hpop(h)`, `hpeek(h)`; `h` is a mutable array, and the elements are compared as numbers, strings or arrays |
+| Arrays | `flip`, `rot(xs, k)` |
 | Combinatorics | `cross(xs, ys)`, `pick(xs, k)`, `ords(xs)`; the result is an array of arrays |
 
 ```
 putln(lcm(4, 6), isqrt(99), bit_count(255), binom(5, 2))    // 12 9 8 10
 h := []
 [5, 1, 4].list():: x
-    heap_push(h, x)
-putln(heap_pop(h), heap_pop(h), heap_peek(h))              // 1 4 5
+    hpush(h, x)
+putln(hpop(h), hpop(h), hpeek(h))              // 1 4 5
 putln(#ords([1, 2, 3]), #pick([1, 2, 3, 4], 2))   // 6 6
 putln(slot([1, 3, 3, 5], 3), slot_after([1, 3, 3, 5], 3))          // 1 3
 ```
@@ -810,7 +810,7 @@ putln(`Hello, {name}!`)
 
 // the sum of numbers up to the word stop
 total = req.lines
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     .map(_.int())
     .fold(0, _1 + _2)
 putln("sum: " + total)
@@ -890,7 +890,7 @@ The request body is a string only. You turn an object into JSON explicitly with 
 
 ### JSON
 
-`s.unjson` parses JSON into arrays, objects, numbers, strings, bool and `none`. Integers stay `int`, and very large ones become big `int`s. Fractional numbers are `float`, or decimal under `precision(n)`. `json(x)` builds a JSON string from a value. Parsing invalid JSON returns `error("invalid JSON at position N: …")`.
+`s.unjson` parses JSON into arrays, objects, numbers, strings, bool and `none`. Integers stay `int`, and very large ones become big `int`s. Fractional numbers are `float`, or decimal under `prec(n)`. `json(x)` builds a JSON string from a value. Parsing invalid JSON returns `error("invalid JSON at position N: …")`.
 
 ```
 d = "[a: 1]".unjson()                      // error(...): in JSON, keys are in quotes
@@ -1064,9 +1064,9 @@ A block is opened by a line that ends with `=` (a function header with parameter
 | `abs`, `sqrt`, `floor`, `ceil`, `round(x[, n])` | numeric functions |
 | `min(a, b, …)`, `max(a, b, …)`, `min(xs)`, `max(xs)`, `sum(xs)` | smallest / largest / total of several numbers or of an array |
 | `pow`, `gcd`, `divmod`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `log10`, `ord`, `chr` | see "Math and text" |
-| `dec(x)`, `precision(n)` | exact decimal numbers (see "Numbers") |
+| `dec(x)`, `prec(n)` | exact decimal numbers (see "Numbers") |
 | `json(x)` | a value as a JSON string |
-| `random()` | a number from 0 to 1 |
+| `rand()` | a number from 0 to 1 |
 | `error(text)` | create an error value |
 | `from("module")` | load a module |
 | `req.line`, `req.lines` | read a line / a stream of lines |
@@ -1092,15 +1092,15 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `chars()` | an array of characters |
 | `s has sub`, `starts(s)`, `ends(s)` | `true` / `false` |
 | `pos(s)`, `rpos(s)` | the index of the first / last match, or `none` |
-| `count(sub)` | the number of non-overlapping matches |
-| `replace(a, b)` | replaces all occurrences |
+| `cnt(sub)` | the number of non-overlapping matches |
+| `repl(a, b)` | replaces all occurrences |
 | `padl(n[, c])`, `padr(n[, c])`, `center(n[, c])` | pads to width `n` with `c` (a space by default) |
 | `unpref(p)`, `unsuf(s)` | removes the prefix / suffix if present |
 | `first()`, `last()`, `take(n)`, `skip(n)`, `rev()` | the first / last character (`none` if empty), the first `n` characters, all but the first `n`, reversed |
 | `del(i)`, `ins(i, text)` | a new string without / with the text at the index (a negative index counts from the end) |
-| `is_digit()`, `is_alpha()` | `true` if the string is not empty and has only ASCII digits / ASCII letters |
+| `digit()`, `alpha()` | `true` if the string is not empty and has only ASCII digits / ASCII letters |
 | `int`, `float`, `num` | parse the text (spaces around are allowed); an `error` value if it is not a number. `num` gives an `int` for `"12"` and a `float` for `"1.5"`. For another base use `int("ff", 16)` |
-| `unjson`, `interpret()` | parse JSON; substitute `{name}` from the current variables |
+| `unjson`, `interp()` | parse JSON; substitute `{name}` from the current variables |
 
 **Arrays and streams.** A function argument `f` is a lambda, a hole `_`, or a function name. `#xs` is the length (it applies to the whole chain on its right: `#xs.keep(f)` is the length of the filtered array, `(#xs).str` is a method on the length).
 
@@ -1119,22 +1119,22 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `top(k)`, `top(k, f)` | the `k` largest elements, in descending order |
 | `sort`, `sort(key)` | ascending; `key` is a function or an array of keys (`sort(-_.age)`, `sort([_.a, -_.b])`); stable, returns a new array |
 | `rev`, `uniq`, `flat`, `enum` | reversed; without repeats; one level flatter; `[index, element]` pairs |
-| `pairs`, `dedupe`, `runs` | adjacent pairs `[a, b]`; drop repeats in a row; groups of equal neighbours |
-| `concat(a, b, ...)` | a new array: the elements of the receiver, then of each argument array |
+| `pairs`, `dedup`, `runs` | adjacent pairs `[a, b]`; drop repeats in a row; groups of equal neighbours |
+| `cat(a, b, ...)` | a new array: the elements of the receiver, then of each argument array |
 | `zip(other)` | pairs `[a, b]`, as long as the shorter one |
-| `take(n)`, `skip(n)`, `take_while(f)`, `skip_while(f)` | the beginning / the rest |
-| `chunks(n)`, `windows(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |
+| `take(n)`, `skip(n)`, `takew(f)`, `dropw(f)` | the beginning / the rest |
+| `chunk(n)`, `wnds(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |
 | `by(f)`, `tally`, `index_by(f)` | an object: key → array of elements; key → count; key → element |
 | `ok`, `errors`, `or(d)` | a stream of results: only the values; only the `error`s; errors replaced by `d` (`int(s).or(0)` works on one value too) |
 | `join`, `join(sep)` | a string (no separator by default); elements are converted to text |
 | `cycle` | an endless repetition (cut it with `take`); `xs * n` repeats `n` times |
-| `expand`, `expand_bfs`, `expand_once`, `expand_bfs_once` | tree and graph traversals (see "Tree traversal") |
-| `list`, `copy`, `deepcopy`, `par` | a stream into an array; shallow / deep copy; parallel mode for `::` |
+| `grow`, `bfs`, `grow1`, `bfs1` | tree and graph traversals (see "Tree traversal") |
+| `list`, `copy`, `dcopy`, `par` | a stream into an array; shallow / deep copy; parallel mode for `::` |
 | `f.on_error(h)` | on a function: a function that returns `h(e)` instead of failing; on an `error` value it calls `h` |
 
 **Mutable arrays** (in a `:=` variable): `pop`, `pop(i)`, `ins(i, x)`, `discard(x)`, `+= x`, `-= k`. `pop` and `pop(i)` return the removed element.
 
-**Objects:** `keys`, `values`, `o has key`, `#o`, `copy`, `deepcopy`, `remove(key)`.
+**Objects:** `keys`, `values`, `o has key`, `#o`, `copy`, `dcopy`, `remove(key)`.
 
 **Paths** (arrays and objects nested in each other): `x.at(path)` reads (`none` if the path is missing), `x.set(path, v)` returns a changed copy, `x.upd(path, f)` applies `f` to the value, `x.paths` lists every path to a leaf. A path is an array of keys and indexes: `cfg.at(["db", "hosts", 0])`.
 
@@ -1161,7 +1161,7 @@ putln(1 << 10, 1024 >> 3)    // 1024 128
 
 ### Math and text
 
-The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).str(2)`. Strings: `s * n`, `.padl(n, c)`, `.padr(n, c)`, `.center(n, c)`, `.count(sub)`, `.rpos(sub)`, `.cut(sep)` (`[left, right]` or `none`), `.unpref(p)`, `.unsuf(s)`, `.cap()`, `.is_digit()`, `.is_alpha()` (ASCII letters only). `.upper()` / `.lower()` / `.cap()` use full Unicode case rules (`"straße".upper()` is `STRASSE`).
+The functions are `pow(a, b)`, `pow(a, b, mod)`, `gcd(a, b)`, `divmod(a, b)` (rounding down), `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log(x)`, `log(x, base)`, `log2`, `log10`, the constant `pi`, `sum(xs)`, `ord(c)`, `chr(n)`, `round(x, n)` (n from 0 to 15). Number bases: `int("ff", 16)` and `(255).str(2)`. Strings: `s * n`, `.padl(n, c)`, `.padr(n, c)`, `.center(n, c)`, `.cnt(sub)`, `.rpos(sub)`, `.cut(sep)` (`[left, right]` or `none`), `.unpref(p)`, `.unsuf(s)`, `.cap()`, `.digit()`, `.alpha()` (ASCII letters only). `.upper()` / `.lower()` / `.cap()` use full Unicode case rules (`"straße".upper()` is `STRASSE`).
 
 ```
 putln(pow(3, 200, 1000), gcd(84, 36), divmod(-7, 2))   // 1 12 [-4, 1]
@@ -1176,7 +1176,7 @@ putln("7".padl(3, "0"), "ab" * 3)                   // 007 ababab
 - `.part(condition)` — a pair of arrays `[matching, not matching]`.
 - `.min(f)` and `.max(f)` — the element with the smallest or largest key (the first one on a tie, `none` for an empty one).
 - `.cycle()` — endless repetition; for n repetitions use `*`.
-- `.expand_once(children)` and `.expand_bfs_once(children)` — graph traversal with memory: a node that was already seen is not emitted and not expanded a second time. Good for graphs with cycles.
+- `.grow1(children)` and `.bfs1(children)` — graph traversal with memory: a node that was already seen is not emitted and not expanded a second time. Good for graphs with cycles.
 
 ### Assignment returns a value
 
@@ -1204,9 +1204,9 @@ After the specific cases of a function you can write `name = value`. This is a g
 ### Edge cases
 
 - A function or lambda parameter is a local mutable copy: `inc = i -> i += 1` does not change the caller's variable. Arrays and objects are passed by reference: a function can change one only if the caller passed a mutable (`:=`) array; a constant (`=`) array gives a "constant argument" error.
-- `/` on integers without `precision` gives a plain double (`1/3` → `0.3333333333333333`). `div(a, b)` rounds down: `div(-7, 2)` is `-4`, matching `divmod(-7, 2) == [-4, 1]`; `%` agrees with it: `-7 % 2` is `1`.
+- `/` on integers without `prec` gives a plain double (`1/3` → `0.3333333333333333`). `div(a, b)` rounds down: `div(-7, 2)` is `-4`, matching `divmod(-7, 2) == [-4, 1]`; `%` agrees with it: `-7 % 2` is `1`.
 - On an empty array `.sum()` gives `0`, while `.avg()`, `.min()` and `.max()` give `none`.
-- `precision(n)` applies to the whole program, imported modules included: calling it in a module changes the precision in the main file too.
+- `prec(n)` applies to the whole program, imported modules included: calling it in a module changes the precision in the main file too.
 - `req.ints` with no limit reads all the remaining input, and a second call returns an empty array. With `.take(n)` the input is read line by line, only as many lines as needed, and the rest of the last line read is discarded: for `1 2 3` / `4 5`, `req.ints.take(2)` gives `[1, 2]` and the next `req.ints` gives `[4, 5]`.
 - `s.del(i)` and `s.ins(i, x)` on a string return a new string (strings are immutable). Arrays are changed in place with `pop(i)` and `ins(i, x)`.
 
@@ -1343,7 +1343,7 @@ putln(bytes_from_int(258, 2))            // <bytes 02 01>  (little-endian; "big"
 putln(b.uint(0, 2), b.find(bytes("llo")))
 data = file.read_bytes("photo.png")      // needs --files
 ```
-Bytes are immutable. `.str()` gives an `error` value if the bytes are not valid UTF-8. `hex_decode(text)` and `base64_decode(text)` build bytes; `.hex()` and `.base64()` go back.
+Bytes are immutable. `.str()` gives an `error` value if the bytes are not valid UTF-8. `unhex(text)` and `unb64(text)` build bytes; `.hex()` and `.b64()` go back.
 
 ### Dates (UTC)
 ```
@@ -1356,10 +1356,10 @@ putln(time.date(t).weekday, time.parse("2024-03-01") - t)
 ### JSON and CSV
 ```
 putln(json([a: [1, 2], b: "x"], 2))          // pretty-printed
-rows = csv_records("name,age\nAnn,30\n")           // [[name: "Ann", age: "30"]]
-putln(csv_str(rows))                              // back to text
+rows = csvobj("name,age\nAnn,30\n")           // [[name: "Ann", age: "30"]]
+putln(csv(rows))                              // back to text
 ```
-`csv_parse` returns arrays of strings, `csv_records` objects keyed by the header row. Quotes, doubled quotes, embedded commas and line breaks follow RFC 4180; `csv_parse(text, ";")` changes the separator. All values read from CSV are strings.
+`uncsv` returns arrays of strings, `csvobj` objects keyed by the header row. Quotes, doubled quotes, embedded commas and line breaks follow RFC 4180; `uncsv(text, ";")` changes the separator. All values read from CSV are strings.
 
 ### Many requests at once
 If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `time.wait`), requests are processed at the same time: 20 requests that each wait 300 ms are answered in about 300 ms in total. Limits: WebSocket events are still handled one by one, and every concurrent request keeps about 3 KB until the program ends.
@@ -1368,7 +1368,7 @@ If the handler of `http.serve` / `http.listen` is `async` (it uses `await` or `t
 
 `req` is a short name for the `req` object (the same object). `req.int` reads a line as an integer and `req.word` reads it trimmed; `req.int(n)` / `req.word(n)` read `n` lines into an array.
 
-`crange(b)` is `range(1, b + 1)`: a closed range, `crange(a, b)` and `crange(a, b, step)` include the end. Every operation has exactly one name. Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enum`, `.fold`. `.keep`, `.take_while` and `.skip_while` return a string (`"a1b2".keep(is_digit)` is `"12"`).
+`crange(b)` is `range(1, b + 1)`: a closed range, `crange(a, b)` and `crange(a, b, step)` include the end. Every operation has exactly one name. Strings also accept the stream methods over their characters: `"abc".map(_ + "!")`, `.any`, `.all`, `.find`, `.enum`, `.fold`. `.keep`, `.takew` and `.dropw` return a string (`"a1b2".keep(is_digit)` is `"12"`).
 
 Values that mean an integer are accepted where an int is expected (indexes, slices, `range`, `take`, `skip`, `padl`, `padr`, `"ab" * k`):
 `list[4 / 2]`, `range(4 / 2)`, `list[a > b]` (`true` is 1, `false` is 0). A float that is not whole (`list[2.5]`) is still an error.
@@ -1500,13 +1500,13 @@ putln(step.from([0, 1]).take(10).map(_[0]).list())
 
 ### The Collatz conjecture
 
-There is no loop: `take_while` cuts off the stream of steps.
+There is no loop: `takew` cuts off the stream of steps.
 
 ```
 step n = is n % 2 == 0 -> div(n, 2)
          else -> 3 * n + 1
-putln(step.from(6).take_while(_ != 1).list())       // [6, 3, 10, 5, 16, 8, 4, 2]
-putln(#step.from(27).take_while(_ != 1).list()) // 111
+putln(step.from(6).takew(_ != 1).list())       // [6, 3, 10, 5, 16, 8, 4, 2]
+putln(#step.from(27).takew(_ != 1).list()) // 111
 ```
 
 ### Traversing a tree from input
@@ -1517,12 +1517,12 @@ The input is the number of nodes `n` and `n - 1` edges. A traversal element hold
 // input: 5 / 1 2 / 1 3 / 2 4 / 3 5
 [n] = req.ints.take(1).list()
 adj := [[]] * (n + 1)
-req.ints.take(2 * (n - 1)).chunks(2).list() :: e ->
+req.ints.take(2 * (n - 1)).chunk(2).list() :: e ->
     adj[e[0]] += e[1]
     adj[e[1]] += e[0]
 kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
-putln([[1, 0]].expand(kids).map(_[0]).list())       // [1, 2, 4, 3, 5]
-putln([[1, 0]].expand_bfs(kids).map(_[0]).list())   // [1, 2, 3, 4, 5]
+putln([[1, 0]].grow(kids).map(_[0]).list())       // [1, 2, 4, 3, 5]
+putln([[1, 0]].bfs(kids).map(_[0]).list())   // [1, 2, 3, 4, 5]
 ```
 
 ### Convenience (0.16)
@@ -1532,7 +1532,7 @@ a.find(>2)            // = a.find(_ > 2)
 a.map(*2)             // = a.map(_ * 2)
 a.map([0])            // = a.map(_[0]); `[a, b]` is still an array
 o.items().map((k, v) -> k + "=" + v)
-o.map_values(_ * 2).filter_values(>1)
+o.mapv(_ * 2).keepv(>1)
 words.max(#_)        // element with the longest length
 x.fixed(2)            // "3.14"
 a.sort(desc)
@@ -1587,13 +1587,13 @@ Methods can be written next to the fields: `name(params): body`.
 c = [n: 0, add(k): this.n += k, get(): this.n]
 ```
 
-**Watching.** `x.changes` is a stream of the new values of `x` (or of a field: `p.hp.changes`). The handler runs right at the assignment, only when the value really changes.
+**Watching.** `x.diffs` is a stream of the new values of `x` (or of a field: `p.hp.diffs`). The handler runs right at the assignment, only when the value really changes.
 
 ```
 x := 5
-x.changes.keep(<0):: x := 0          // x never stays negative
-x.changes.with_old():: new, old -> putln(`{old} -> {new}`)
-x.changes.take(3):: v -> putln(v)          // stage take, skip, take_while, skip_while, windows, enum, uniq, keep, map
+x.diffs.keep(<0):: x := 0          // x never stays negative
+x.diffs.oldv():: new, old -> putln(`{old} -> {new}`)
+x.diffs.take(3):: v -> putln(v)          // stage take, skip, takew, dropw, windows, enum, uniq, keep, map
 ```
 
 `stop` inside the handler ends the watch. `x.guard(f)` passes each value assigned to `x` through `f` before storing it: `x.guard(max(_, 0))`; `x.guard(none)` removes it. In-place changes of arrays and objects (`a[i] := …`) are not tracked, and while anything is watched the JIT is off.
@@ -1605,7 +1605,7 @@ test "add":
     assert_eq(add(1, 2), 3)
 ```
 
-New array functions: `shuffle`, `sample`.
+New array functions: `shuf`, `draw`.
 
 ### Performance tip: growing arrays
 

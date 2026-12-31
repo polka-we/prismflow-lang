@@ -1,13 +1,13 @@
 // concat: склейка массивов без раскрытия вложенных; [...a, ...b]: слияние объектов
-a = [1, 2, 3].concat([4, 5, [6, 7]])
+a = [1, 2, 3].cat([4, 5, [6, 7]])
 putln(a, #a)
-putln([1].concat([2], [3, 4], []))
-putln([].concat())
+putln([1].cat([2], [3, 4], []))
+putln([].cat())
 xs = [1, 2]
-ys = xs.concat([3])
+ys = xs.cat([3])
 putln(xs, ys)
-putln(range(1, 4).concat([9]))
-bad xs = xs.concat(5)
+putln(range(1, 4).cat([9]))
+bad xs = xs.cat(5)
 putln(bad:([1]).on_error(e -> e.message))
 p = [x: 1, y: 2]
 q = [y: 20, z: 3]

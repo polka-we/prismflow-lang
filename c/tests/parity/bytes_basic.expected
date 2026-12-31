@@ -5,7 +5,7 @@
 <bytes 00 ff 10 41 42>
 true false true false
 795
-<bytes de ad be ef> <bytes 68 69> error("hex_decode: not a hex digit")
+<bytes de ad be ef> <bytes 68 69> error("unhex: not a hex digit")
 67305985 66051 -1 65535
 <bytes 02 01> <bytes 00 00 01 02>
 error("bytes.str(): the bytes are not valid UTF-8")

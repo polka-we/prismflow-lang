@@ -1,1 +1,1 @@
-putln([1].expand(n -> [n + 1].keep(_ < 4)))
+putln([1].grow(n -> [n + 1].keep(_ < 4)))

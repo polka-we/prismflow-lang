@@ -182,7 +182,7 @@ arr.pop()     // убрать и вернуть последний
 arr.pop(0)    // убрать и вернуть по индексу
 arr.discard(x) // убрать первый равный x
 b := arr.copy() // независимая копия
-c := arr.deepcopy() // глубокая копия
+c := arr.dcopy() // глубокая копия
 d := arr        // ссылка: оба имени меняют один массив</pre><p>Блоки пишутся <b>отступами</b>, фигурных скобок в языке нет. Типы: int, float, string, bool, none, массив, объект, error. Массивы и объекты передаются по ссылке; <code>b = a</code> для изменяемого <code>a</code> — ошибка: пишите <code>b := a</code> или <code>b = a.copy()</code>.</p></section>
       <section><h3>Числа</h3><pre>5       // int (любой размер)
 5.0     // float
@@ -210,11 +210,13 @@ find x =                    // ранний return
 queue:: v                   // рабочий список: видит дописанное
     queue += v + 1
 a, b := b, a                // множественное присваивание</pre><p><code>next</code>/<code>stop</code> работают в телах <code>::</code> и в стадиях <code>map</code>/<code>keep</code>/<code>fmap</code>. <code>return</code> в ветке <code>is</code>/<code>match</code> выходит из всей функции. Голое имя метода работает как функция: <code>.map(split)</code>.</p></section>
-      <section><h3>Стандартная библиотека</h3><pre>lcm factorial binom prod bit_count isqrt
-until iterate unfold
+      <section><h3>Стандартная библиотека</h3><pre>lcm fact binom prod bit_count isqrt
+until iter unfold
 slot slot_after partition_point
-heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate cross
+hpush(h, x) hpop(h) hpeek(h)
+flip rot cross
+shuf(xs) draw(xs, n) dedup(xs)
+xs.freq(f)  xs.cnt(x)
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod
 s.del(i) s.ins(i, t)   // строки: новая строка</pre><p>Библиотека написана на самом Prismflow. Встроенные имена можно перекрыть своей переменной: <code>sum := 0</code> допустимо.</p></section>
@@ -258,7 +260,7 @@ p.dist(q)                // то же, что dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.deepcopy()</code>.</p></section>
+q.move(1)                // можно: q из :=</pre><p>Метод - обычная функция, тип первого параметра выбирает случай. <code>p.f(a)</code> вызывает <code>f(p, a)</code>. Функция меняет массив или объект только если ей передали изменяемую переменную (<code>:=</code>); константа (<code>=</code>) защищена. Копия - <code>.copy()</code>, глубокая - <code>.dcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("чётное")
     is x &gt; 100 -&gt;
@@ -270,22 +272,22 @@ q.move(1)                // можно: q из :=</pre><p>Метод - обыч�
       <section><h3>Потоки</h3><pre>range(5)::putln
 range(1, 6).map(_ * _)
 f.from(1).take(5)
-f.from(1).take_while(_ &lt; 9)
+f.from(1).takew(_ &lt; 9)
 xs::par x -&gt; ...  // без записи во внешние</pre><p>Поток ленивый. Оператор-выражение выполняет его до конца. Цепочки над массивами идут поэлементно.</p></section>
       <section><h3>Методы</h3><pre>keep map find any all
 fold(0, _1 + _2)  sum avg
-take skip take_while skip_while
+take skip takew dropw
 sort(-_.age) sort([_.a, -_.b])  // ключ-массив: по a, затем по b убыв.
-zip flat enum pairs dedupe runs
-expand(дети) expand(дети, выход) expand_bfs(дети)  // обход вглубь / вширь
-uniq chunks(n) windows(n) by(f) tally index_by(f)
+zip flat enum pairs dedup runs
+expand(дети) expand(дети, выход) bfs(дети)  // обход вглубь / вширь
+uniq chunks(n) wnds(n) by(f) tally index_by(f)
 #_ first last join(разд) lines chars
 split()  // по любым пробелам, без пустых
 split(разд)  // по разделителю
 upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
 int float num unjson interpret nums parse(шаблон)
-par copy deepcopy</pre></section>
+par copy dcopy</pre></section>
       <section><h3>Массивы и объекты</h3><pre>nums = [1, 2, 3]
 user = [name: "Аня", age: 20]  // объект
 [] [:]                          // пустые: массив, объект
@@ -301,14 +303,14 @@ names = users
       <section><h3>Строки</h3><pre>`{x} + 1 = {x + 1}`   // подстановка
 "первая строка"       // строки-литералы подряд
 "вторая строка"       // склеиваются через \n
-"{x}".interpret()     // из переменной
+"{x}".interp()     // из переменной
 a ?? "запасное"       // для none/error
 user?.name            // none, если user none
 [...a, 0, ...b]       // раскрытие
 [...old, age: 19]
 [...a, ...b]          // слияние объектов
 s.re_all("\\d+")   // регулярные выражения: re_find, re_sub, re_split…
-xs.concat(ys)         // склейка массивов, вложенные не раскрываются
+xs.cat(ys)         // склейка массивов, вложенные не раскрываются
 xs[0..9..2]  xs[...-1]    // срез с шагом; "abc".sort() — новая строка
 f.on_error(e -&gt; 0)       // перехват ошибок
 f:(x).on_error(e -&gt; e.message)
@@ -331,7 +333,7 @@ t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // среднее время fn в мс
 time.test(fn)         // один повтор</pre><p><code>await</code> не к задаче возвращает значение как есть. Тело <code>::</code> с <code>time.wait</code> идёт по очереди; <code>xs::имя</code> запускает функцию параллельно для каждого элемента.</p></section>
       <section><h3>Ввод и модули</h3><pre>name = req.line
-req.lines.take_while(_ != "stop")
+req.lines.takew(_ != "stop")
 req.words        // все слова ввода потоком
 req.ints         // все целые числа ввода потоком
 lib = from("my_lib")
@@ -349,7 +351,7 @@ arr.pop()     // remove and return the last
 arr.pop(0)    // remove and return by index
 arr.discard(x) // remove the first item equal to x
 b := arr.copy() // independent copy
-c := arr.deepcopy() // deep copy
+c := arr.dcopy() // deep copy
 d := arr        // reference: both names change one array</pre><p>Blocks are written with <b>indentation</b>, there are no curly braces. Types: int, float, string, bool, none, array, object, error. Arrays and objects are passed by reference; <code>b = a</code> for a mutable <code>a</code> is an error: write <code>b := a</code> or <code>b = a.copy()</code>.</p></section>
       <section><h3>Numbers</h3><pre>5       // int (any size)
 5.0     // float
@@ -358,7 +360,7 @@ div(7, 2) // 3: integer division
 int(3.9) float(2) "12".int()
 "1.5".float()
 0.1d + 0.2d == 0.3d  // exact decimals
-precision(30)        // all fractions exact
+prec(30)        // all fractions exact
 a[2.0]  // error: an index must be int</pre><p><code>is number</code> matches both types, <code>is int</code> and <code>is float</code> match one each.</p></section>
       <section><h3>is expression and when</h3><pre>s = is n &gt; 9 -&gt; "many" else -&gt; "few"
 g = is n &gt; 90 -&gt; "A"
@@ -419,7 +421,7 @@ p.dist(q)                // same as dist(p, q)
 move(Point p, d) =
     p.x += d
 q := Point(0, 0)
-q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.deepcopy()</code>.</p></section>
+q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinary function; the type of the first parameter selects the case. <code>p.f(a)</code> calls <code>f(p, a)</code>. A function changes an array or object only if it is passed a mutable variable (<code>:=</code>); a constant (<code>=</code>) is protected. Copy with <code>.copy()</code>, deep copy with <code>.dcopy()</code>.</p></section>
       <section><h3>match</h3><pre>x match
     is % 2 == 0 -&gt; putln("even")
     is x &gt; 100 -&gt;
@@ -431,16 +433,16 @@ q.move(1)                // allowed: q is from :=</pre><p>A method is an ordinar
       <section><h3>Streams</h3><pre>range(5)::putln
 range(1, 6).map(_ * _)
 f.from(1).take(5)
-f.from(1).take_while(_ &lt; 9)
+f.from(1).takew(_ &lt; 9)
 s.until(x -&gt; x &gt; 5)          // up to the first match
 xs::par x -&gt; ...  // no writes to outer variables</pre><p>A stream is lazy. A statement-level stream runs to the end; if the last expression of a block is a stream, it is returned as the block value. Chains over arrays run element by element.</p></section>
       <section><h3>Methods</h3><pre>keep map find any all
 fold(0, _1 + _2)  sum avg
-take skip take_while skip_while
+take skip takew dropw
 sort(-_.age) sort([_.a, -_.b])  // array key: by a, then by b descending
-zip flat enum pairs dedupe runs
-expand(kids) expand(kids, exit) expand_bfs(kids)  // depth / breadth walk
-uniq chunks(n) windows(n) by(f) tally index_by(f)
+zip flat enum pairs dedup runs
+expand(kids) expand(kids, exit) bfs(kids)  // depth / breadth walk
+uniq chunks(n) wnds(n) by(f) tally index_by(f)
 #_ first last join(sep) lines chars
 split()  // on any whitespace, no empty pieces
 split(sep)  // on the separator
@@ -448,12 +450,14 @@ upper lower trim has replace
 pos scan part fmap min(f) max(f) top(k) at_max
 del(i) ins(i, s)  // strings: return a new string
 int float num unjson interpret nums parse(шаблон)
-par copy deepcopy</pre></section>
-      <section><h3>Standard library</h3><pre>lcm factorial binom prod bit_count isqrt
-until iterate unfold
+par copy dcopy</pre></section>
+      <section><h3>Standard library</h3><pre>lcm fact binom prod bit_count isqrt
+until iter unfold
 slot slot_after partition_point
-heap_push(h, x) heap_pop(h) heap_peek(h)
-transpose rotate cross
+hpush(h, x) hpop(h) hpeek(h)
+flip rot cross
+shuf(xs) draw(xs, n) dedup(xs)
+xs.freq(f)  xs.cnt(x)
 pick(xs, k) ords(xs)
 gcd pow(a, b, mod) divmod</pre><p>The library is written in Prismflow itself. Built-in names can be shadowed by your own variable: <code>sum := 0</code> is fine.</p></section>
       <section><h3>Arrays and objects</h3><pre>nums = [1, 2, 3]
@@ -471,14 +475,14 @@ names = users
       <section><h3>Strings</h3><pre>`{x} + 1 = {x + 1}`   // interpolation
 "first line"          // string-only lines in a row
 "second line"         // are joined with \n
-"{x}".interpret()     // from a variable
+"{x}".interp()     // from a variable
 a ?? "fallback"       // for none/error
 user?.name            // none if user is none
 [...a, 0, ...b]       // spread
 [...old, age: 19]
 [...a, ...b]          // merge objects
 s.re_all("\\d+")   // regular expressions: re_find, re_sub, re_split...
-xs.concat(ys)         // join arrays, inner ones stay
+xs.cat(ys)         // join arrays, inner ones stay
 xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
 f.on_error(e -&gt; 0)       // catch errors
 f:(x).on_error(e -&gt; e.message)
@@ -501,7 +505,7 @@ t.year t.month t.day t.hour t.minute t.second t.ms t.unix t.text
 time.test(fn, 100)    // average time of fn in ms
 time.test(fn)         // a single run</pre><p><code>await</code> on a non-task returns the value as is. A <code>::</code> body with <code>time.wait</code> runs in sequence; <code>xs::name</code> starts the function in parallel for each item.</p></section>
       <section><h3>Input, files, modules</h3><pre>name = req.line
-req.lines.take_while(_ != "stop")
+req.lines.takew(_ != "stop")
 req.words        // all words of the input as a stream
 req.ints         // all integers of the input as a stream
 lib = from("my_lib")
@@ -532,7 +536,7 @@ text.unjson() json(x)</pre></section>
       stdinNote: 'If empty, the program waits for input in the output window like in a console. End of input: the button or Ctrl+D.',
       ref: 'Language reference', mine: 'My code', addFile: '+ file', addFileAria: 'Add file', moduleComment: '// module ',
       hint: 'Press \u201cRun\u201d to execute the program.', done: 'Done · ', ms: ' ms', error: 'Error', stopped: 'Stopped', waiting: 'Waiting for input…', running: 'Running…',
-      internal: 'Internal error: ', crash: 'execution failure', timeout1: 'The program was stopped by the timeout (', timeout2: ' s, not counting time.wait). Perhaps an infinite stream without take or take_while.',
+      internal: 'Internal error: ', crash: 'execution failure', timeout1: 'The program was stopped by the timeout (', timeout2: ' s, not counting time.wait). Perhaps an infinite stream without take or takew.',
       stoppedMsg: 'Execution stopped.', themeAuto: 'Theme: auto', themeLight: 'Theme: light', themeDark: 'Theme: dark', langBtn: 'RU'
     },
     ru: {

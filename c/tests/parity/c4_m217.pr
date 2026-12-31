@@ -1,1 +1,1 @@
-putln(" 1.5 ".replace("","x"))
+putln(" 1.5 ".repl("","x"))

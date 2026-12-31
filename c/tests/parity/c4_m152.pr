@@ -1,1 +1,1 @@
-putln([].windows(2))
+putln([].wnds(2))

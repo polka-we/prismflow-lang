@@ -1,1 +1,1 @@
-putln(" 1.5 ".chunks(3))
+putln(" 1.5 ".chunk(3))

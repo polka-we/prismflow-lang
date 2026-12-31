@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.24.2 — 2026-12-31
+- `map_values` → `mapv`, `filter_values` → `keepv` (old names removed).
+- Fix: `.type`, `.str`, `.put`, `.putln` work on `none` and on error values (before: an error gave a silent `none`, `none` raised an error).
+
+## 0.24.1 — 2026-12-31
+- `windows` → `wnds`, `with_old` → `oldv` (old names removed).
+
+## 0.24.0 — 2026-12-31
+**Short names. The old names are removed (no aliases).**
+- New: `.freq()` / `.freq(f)` — object `key: count` (was `count_by`). `.cnt(x)` — number of matches of a value, a condition or a substring; `.cnt()` — number of elements (was `.count`).
+- Methods: `concat`→`cat`, `replace`→`repl`, `chunks`→`chunk`, `deepcopy`→`dcopy`, `take_while`→`takew`, `skip_while`/`drop_while`→`dropw`, `interpret`→`interp`, `is_alpha`→`alpha`, `is_digit`→`digit`, `changes`→`diffs`, `expand`→`grow`, `expand_once`→`grow1`, `expand_bfs`→`bfs`, `expand_bfs_once`→`bfs1`, `base64`→`b64`.
+- Functions: `factorial`→`fact`, `random`→`rand`, `precision`→`prec`, `shuffle`→`shuf`, `sample`→`draw`, `dedupe`→`dedup`, `iterate`→`iter`, `rotate`→`rot`, `transpose`→`flip`, `heap_push/pop/peek`→`hpush/hpop/hpeek`, `base64_decode`→`unb64`, `hex_decode`→`unhex`, `csv_parse`→`uncsv`, `csv_records`→`csvobj`, `csv_str`→`csv`.
+
 ## 0.23.4 — 2026-12-29
 - Build fix: GCC 14 refused to compile the C engine (`strncasecmp` without `<strings.h>`, present since 0.13.0), so the GitHub release workflow failed. The language itself is unchanged.
 

@@ -1,4 +1,4 @@
-putln([1,2,3,4].pairs().list(), [1,1,2,2,2,1].dedupe(), [1,1,2,2,2,1].runs())
+putln([1,2,3,4].pairs().list(), [1,1,2,2,2,1].dedup(), [1,1,2,2,2,1].runs())
 putln(["a","b","a"].tally(), [1,2,3].index_by(_ * 10))
 putln([5,1,9,3].top(2), ["bb","a","ccc"].top(2, #_), [5,1,9,3].at_max(), [5,1,9,3].at_min())
 putln("a 12 b -7 c".nums, "move 3 from 1 to 2".parse("move {n} from {a} to {b}"), "x".parse("move {n}"))

@@ -163,7 +163,7 @@ putln(square(7), add(1, 2))
 // блок: после "=" пустая строка-конец, тело с отступом
 greet name =
     text = "Привет, {name}!"
-    putln(text.interpret())
+    putln(text.interp())
 greet("Kirill")
 
 // безымянные функции: _ , _1, _2
@@ -373,13 +373,13 @@ double i = i * 2
 double.from(1).take(8)::putln
 
 // пока не выполнится условие
-double.from(1).take_while(_ < 100)::putln
+double.from(1).takew(_ < 100)::putln
 
 // функция с побочным эффектом: поток сам вызывает её
 l i =
     putln(i)
     return i + 1
-l.from(1).take_while(_ < 10)
+l.from(1).takew(_ < 10)
 
 // reduce: свернуть поток в одно значение
 putln(range(1, 11).fold(0, _1 + _2))
@@ -388,12 +388,12 @@ putln(range(1, 11).fold(0, _1 + _2))
 ["a", "b", "c"]::i,s -> putln(i, s)
 putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))
 putln(range(3).zip(["x", "y", "z"]))
-putln(range(7).chunks(3).list(), range(4).windows(2).list())
+putln(range(7).chunk(3).list(), range(4).wnds(2).list())
 putln([1, 2, 3, 4].avg(), [1, 1, 2, 2].uniq())
 ` }
   },
   {
-    id: 'factorial', name: 'Факториал и Фибоначчи',
+    id: 'fact', name: 'Факториал и Фибоначчи',
     files: { main: String.raw`// 1. по случаям
 fact 0 = 1
 fact n = n * fact(n - 1)
@@ -471,7 +471,7 @@ putln(${BT}Привет, {name}!${BT})
 
 putln("Вводите строки (stop или Ctrl+D - конец):")
 request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     ::x -> putln("получено: " + x.upper())
 putln("ввод закончен")
 ` }
@@ -481,7 +481,7 @@ putln("ввод закончен")
     stdin: '10\n20\n30\nstop\nэто уже не читается',
     files: { main: String.raw`// сумма чисел до слова stop
 total = request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     .map(_.int())
     .fold(0, _1 + _2)
 putln("сумма: " + total)
@@ -530,20 +530,20 @@ putln("  много   пробелов  ".split())
 // копии
 x := [[1], [2]]
 shallow := x.copy()
-deep := x.deepcopy()
+deep := x.dcopy()
 x[0][0] := 99
 putln(shallow, deep)
 ` }
   },
   {
-    id: 'interpret', name: 'Строки и .interpret()',
+    id: 'interpret', name: 'Строки и .interp()',
     files: { main: String.raw`x = 0
 l = "{x} = 0"
 putln(l)                 // {x} = 0
-putln(l.interpret())     // 0 = 0
-putln("\{x\} = 0".interpret())   // {x} = 0
+putln(l.interp())     // 0 = 0
+putln("\{x\} = 0".interp())   // {x} = 0
 
-// обратные кавычки: подстановка сразу (то же, что "...".interpret())
+// обратные кавычки: подстановка сразу (то же, что "...".interp())
 name = "Alena"
 age = 19
 putln(${BT}{name} - {age + 1} через год${BT})
@@ -624,7 +624,7 @@ putln(r)
 putln(r ?? "по умолчанию")   // ?? подменяет none и error
 
 parsed = request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     .map(_.int())
 
 parsed::v
@@ -659,7 +659,7 @@ square n = n ** 2
     stdin: '5 4\n1 2\n1 3\n2 4\n3 5',
     files: { main: String.raw`// ввод: n m, затем m рёбер
 [n, m] = request.ints().take(2).list()
-edges = request.ints().take(2 * m).chunks(2).list()
+edges = request.ints().take(2 * m).chunk(2).list()
 adj := [[]] * (n + 1)          // [x] * n копирует элементы: строки независимы
 edges :: e ->
     adj[e[0]] += e[1]
@@ -667,9 +667,9 @@ edges :: e ->
 
 // узел - пара [вершина, родитель]: так обход дерева не возвращается назад
 kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
-putln("вглубь: ", [[1, 0]].expand(kids).map(_[0]).list())
-putln("вширь:  ", [[1, 0]].expand_bfs(kids).map(_[0]).list())
-putln("вход/выход (выход со знаком -):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).list())
+putln("вглубь: ", [[1, 0]].grow(kids).map(_[0]).list())
+putln("вширь:  ", [[1, 0]].bfs(kids).map(_[0]).list())
+putln("вход/выход (выход со знаком -):", [[1, 0]].grow(kids, p -> [-p[0], 0]).map(_[0]).list())
 
 // сортировка по составному ключу: сначала по длине, потом по алфавиту
 words = ["слон", "кот", "ёж", "лиса", "рысь"]
@@ -744,9 +744,9 @@ putln(range(10).part(_ % 3 == 0))
 putln(["ccc", "a", "bb"].min(#_), ["ccc", "a", "bb"].max(#_))
 putln([1, 2, 3].cycle().take(7).list())
 
-// граф с циклами: expand_once не заходит в вершину дважды
+// граф с циклами: grow1 не заходит в вершину дважды
 nbrs = n -> [n % 5 + 1, (n * 2) % 5 + 1]
-putln([1].expand_once(nbrs).list())
+putln([1].grow1(nbrs).list())
 
 // присваивание возвращает значение
 inc = i -> i += 1
@@ -923,7 +923,7 @@ putln(square(7), add(1, 2))
 // block: "=" ends the line, the body is indented
 greet name =
     text = "Hello, {name}!"
-    putln(text.interpret())
+    putln(text.interp())
 greet("Kirill")
 
 // anonymous functions: _ , _1, _2
@@ -1133,13 +1133,13 @@ double i = i * 2
 double.from(1).take(8)::putln
 
 // until a condition holds
-double.from(1).take_while(_ < 100)::putln
+double.from(1).takew(_ < 100)::putln
 
 // a function with a side effect: the stream calls it itself
 l i =
     putln(i)
     return i + 1
-l.from(1).take_while(_ < 10)
+l.from(1).takew(_ < 10)
 
 // reduce: fold a stream into one value
 putln(range(1, 11).fold(0, _1 + _2))
@@ -1148,12 +1148,12 @@ putln(range(1, 11).fold(0, _1 + _2))
 ["a", "b", "c"]::i,s -> putln(i, s)
 putln([3, 1, 2].sort(), [3, 1, 2].sort(-_))
 putln(range(3).zip(["x", "y", "z"]))
-putln(range(7).chunks(3).list(), range(4).windows(2).list())
+putln(range(7).chunk(3).list(), range(4).wnds(2).list())
 putln([1, 2, 3, 4].avg(), [1, 1, 2, 2].uniq())
 ` }
   },
   {
-    id: 'factorial', name: 'Factorial and Fibonacci',
+    id: 'fact', name: 'Factorial and Fibonacci',
     files: { main: String.raw`// 1. by cases
 fact 0 = 1
 fact n = n * fact(n - 1)
@@ -1231,7 +1231,7 @@ putln(${BT}Hello, {name}!${BT})
 
 putln("Type lines (stop or Ctrl+D ends the input):")
 request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     ::x -> putln("received: " + x.upper())
 putln("input finished")
 ` }
@@ -1241,7 +1241,7 @@ putln("input finished")
     stdin: '10\n20\n30\nstop\nthis is no longer read',
     files: { main: String.raw`// the sum of numbers up to the word stop
 total = request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     .map(_.int())
     .fold(0, _1 + _2)
 putln("sum: " + total)
@@ -1290,20 +1290,20 @@ putln("  many   spaces  ".split())
 // copies
 x := [[1], [2]]
 shallow := x.copy()
-deep := x.deepcopy()
+deep := x.dcopy()
 x[0][0] := 99
 putln(shallow, deep)
 ` }
   },
   {
-    id: 'interpret', name: 'Strings and .interpret()',
+    id: 'interpret', name: 'Strings and .interp()',
     files: { main: String.raw`x = 0
 l = "{x} = 0"
 putln(l)                 // {x} = 0
-putln(l.interpret())     // 0 = 0
-putln("\{x\} = 0".interpret())   // {x} = 0
+putln(l.interp())     // 0 = 0
+putln("\{x\} = 0".interp())   // {x} = 0
 
-// backticks: substitution right away (same as "...".interpret())
+// backticks: substitution right away (same as "...".interp())
 name = "Alena"
 age = 19
 putln(${BT}{name} - {age + 1} next year${BT})
@@ -1384,7 +1384,7 @@ putln(r)
 putln(r ?? "default")   // ?? replaces none and error
 
 parsed = request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     .map(_.int())
 
 parsed::v
@@ -1419,7 +1419,7 @@ square n = n ** 2
     stdin: '5 4\n1 2\n1 3\n2 4\n3 5',
     files: { main: String.raw`// input: n m, then m edges
 [n, m] = request.ints().take(2).list()
-edges = request.ints().take(2 * m).chunks(2).list()
+edges = request.ints().take(2 * m).chunk(2).list()
 adj := [[]] * (n + 1)          // [x] * n copies elements: the rows are independent
 edges :: e ->
     adj[e[0]] += e[1]
@@ -1427,9 +1427,9 @@ edges :: e ->
 
 // a node is a [vertex, parent] pair: so the tree walk never goes back
 kids = p -> adj[p[0]].keep(_ != p[1]).map([_, p[0]])
-putln("depth-first: ", [[1, 0]].expand(kids).map(_[0]).list())
-putln("breadth-first:", [[1, 0]].expand_bfs(kids).map(_[0]).list())
-putln("enter/exit (exit is negative):", [[1, 0]].expand(kids, p -> [-p[0], 0]).map(_[0]).list())
+putln("depth-first: ", [[1, 0]].grow(kids).map(_[0]).list())
+putln("breadth-first:", [[1, 0]].bfs(kids).map(_[0]).list())
+putln("enter/exit (exit is negative):", [[1, 0]].grow(kids, p -> [-p[0], 0]).map(_[0]).list())
 
 // sorting by a composite key: first by length, then alphabetically
 words = ["moose", "cat", "ox", "lynx", "fox"]
@@ -1504,9 +1504,9 @@ putln(range(10).part(_ % 3 == 0))
 putln(["ccc", "a", "bb"].min(#_), ["ccc", "a", "bb"].max(#_))
 putln([1, 2, 3].cycle().take(7).list())
 
-// a graph with cycles: expand_once never enters a vertex twice
+// a graph with cycles: grow1 never enters a vertex twice
 nbrs = n -> [n % 5 + 1, (n * 2) % 5 + 1]
-putln([1].expand_once(nbrs).list())
+putln([1].grow1(nbrs).list())
 
 // assignment returns a value
 inc = i -> i += 1

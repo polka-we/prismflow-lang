@@ -8,7 +8,7 @@ gu s =
 confirm acc =
     more = gu(0)
     is #more == 0 -> return acc
-    confirm(acc.concat(more))
+    confirm(acc.cat(more))
 last := 0
 tick.from(0):: i
     r = confirm([])

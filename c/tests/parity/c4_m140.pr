@@ -1,1 +1,1 @@
-putln([].take_while(_ > 2))
+putln([].takew(_ > 2))

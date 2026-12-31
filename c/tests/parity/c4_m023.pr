@@ -1,1 +1,1 @@
-putln(range(5).deepcopy().list())
+putln(range(5).dcopy().list())

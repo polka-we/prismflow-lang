@@ -17,7 +17,7 @@ k = keep[6]
 putln(k == keep[6], #k)
 parts = (keep[11]).split("seed")
 putln(#parts)
-putln(#(keep[3]).replace("seed", "X"))
+putln(#(keep[3]).repl("seed", "X"))
 w := ""
 range(200):: w += "line {_}\n"
 putln(#w.split("\n"), #w)

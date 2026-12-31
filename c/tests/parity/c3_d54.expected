@@ -1,3 +1,3 @@
 RuntimeError (line 2): array has no method .slice
-2 | putln(a.chunks(2), a.take(2), a.skip(4), a.slice(1, 3))
-  |                                           ^
+2 | putln(a.chunk(2), a.take(2), a.skip(4), a.slice(1, 3))
+  |                                          ^

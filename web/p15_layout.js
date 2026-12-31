@@ -143,7 +143,7 @@ function layoutPass(src) {
 
 /* 4. многострочная лямбда внутри скобок: f(x ->⏎    тело⏎) — тело идёт до сдвига влево или до закрывающей скобки */
 // `.map([0])`, `.keep([0] > 2)`, `.map(#)`: ведущий `[` или одинокий `#` в методе, ждущем функцию, относится к элементу
-const FN_METHODS = new Set(['map', 'keep', 'fmap', 'sort', 'by', 'group', 'uniq', 'min', 'max', 'min_by', 'max_by', 'all', 'any', 'take_while', 'skip_while', 'drop_while', 'until', 'index_by', 'map_values', 'filter_values']);
+const FN_METHODS = new Set(['map', 'keep', 'fmap', 'sort', 'by', 'group', 'uniq', 'min', 'max', 'min_by', 'max_by', 'all', 'any', 'takew', 'dropw', 'freq', 'until', 'index_by', 'mapv', 'keepv']);
 function indexHolePass(toks) {
   const op = (t, v) => t && t.t === 'op' && t.v === v;
   for (let i = 0; i + 3 < toks.length; i++) {

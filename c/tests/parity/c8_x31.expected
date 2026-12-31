@@ -1,2 +1,2 @@
 RuntimeError (line 1): operator "=>" is not declared
-1 | putln([0].expand(adj => 1))
+1 | putln([0].grow(adj => 1))

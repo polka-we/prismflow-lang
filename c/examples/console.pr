@@ -5,6 +5,6 @@ putln(`Привет, {name}!`)
 
 putln("Вводите строки (stop или Ctrl+D - конец):")
 request.lines()
-    .take_while(_ != "stop")
+    .takew(_ != "stop")
     ::x -> putln("получено: " + x.upper())
 putln("ввод закончен")

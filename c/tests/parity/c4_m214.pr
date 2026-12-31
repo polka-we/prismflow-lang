@@ -1,1 +1,1 @@
-putln(" 1.5 ".replace("и", "o"))
+putln(" 1.5 ".repl("и", "o"))
