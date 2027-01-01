@@ -310,7 +310,7 @@ user?.name            // none, если user none
 [...old, age: 19]
 [...a, ...b]          // слияние объектов
 s.re_all("\\d+")   // регулярные выражения: re_find, re_sub, re_split…
-xs.cat(ys)         // склейка массивов, вложенные не раскрываются
+xs ++ ys           // склейка массивов, вложенные не раскрываются
 xs[0..9..2]  xs[...-1]    // срез с шагом; "abc".sort() — новая строка
 f.on_error(e -&gt; 0)       // перехват ошибок
 f:(x).on_error(e -&gt; e.message)
@@ -482,7 +482,7 @@ user?.name            // none if user is none
 [...old, age: 19]
 [...a, ...b]          // merge objects
 s.re_all("\\d+")   // regular expressions: re_find, re_sub, re_split...
-xs.cat(ys)         // join arrays, inner ones stay
+xs ++ ys           // join arrays, inner ones stay
 xs[0..9..2]  xs[...-1]    // slice with a step; "abc".sort() is a new string
 f.on_error(e -&gt; 0)       // catch errors
 f:(x).on_error(e -&gt; e.message)

@@ -16,7 +16,7 @@ putln(h(1), h(2))
 k x = x % 7 == 3
 putln(k(10), k(11))
 join2 a b = a + b
-putln(cat([0], [5]), cat([1], [2]))
+putln([0] ++ [5], [1] ++ [2])
 two = 2
 adds x = x + two
 putln(adds(5))

@@ -301,6 +301,7 @@ static int isHeadTok(Tok *t) { return t->t == TK_ID || t->t == TK_INT || t->t ==
 static int headMode(Parser *p) { /* 0 - нет, 1 - paren, 2 - bare */
     Tok *t = peek(p, 0); if (t->t != TK_ID) return 0;
     Tok *n1 = peek(p, 1);
+    if ((id_is(t, "put") || id_is(t, "putln")) && n1->t == TK_ID && op_is(peek(p, 2), "=")) return 0;   /* «putln n=…» — это вывод с присваиванием, а не объявление новой putln */
     if (op_is(n1, "(")) {
         int c = findClose(p, p->pos + 1);
         if (c > 0 && c + 1 < p->n) {
@@ -607,6 +608,51 @@ static int opDeclMode(Parser *p) {
     int e2 = headParamEnd(p, e + 1); if (e2 < 0) return 0;
     return (isOp(p, "=", e2) || isOp(p, "{", e2)) ? 1 : 0;
 }
+/* `f @ a`: если f - функция, а у оператора @ есть префиксная форма, это f(@a), а не a @ b (для переменных - по-прежнему два операнда) */
+static Var *env_find_o(Env *e, Str *name, int *crossed, int own);
+static int opDeclMode(Parser *p);
+static int lineStart(Parser *p, int i) { return i == 0 || p->t[i - 1].t == TK_NL; }
+static int prefixDeclared(Parser *p, Str *sym) {
+    int sv = p->pos, r = 0;
+    for (int i = 0; i < p->n && !r; i++)
+        if (lineStart(p, i) && p->t[i].t == TK_COP && !p->t[i].i && p->t[i].str == sym) { p->pos = i; r = opDeclMode(p) == 2; }
+    p->pos = sv; return r;
+}
+/* объявлен ли в файле свой двуместный `a @ b = ...` */
+static int binDeclared(Parser *p, const char *sym) {
+    int sv = p->pos, r = 0;
+    for (int i = 0; i < p->n && !r; i++) {
+        if (!lineStart(p, i)) continue;
+        p->pos = i;
+        if (opDeclMode(p) != 1) continue;
+        Tok *o = peek(p, headParamEnd(p, 0));
+        r = !strcmp(o->str->s, sym);
+    }
+    p->pos = sv; return r;
+}
+static int isFnName(Parser *p, Str *name) {
+    if (!strcmp(name->s, "put") || !strcmp(name->s, "putln")) return 1;
+    int sv = p->pos, fn = 0, var = 0;
+    for (int i = 0; i < p->n && !fn; i++) {
+        if (!lineStart(p, i) || p->t[i].t != TK_ID || p->t[i].str != name) continue;
+        p->pos = i;
+        if (!opDeclMode(p) && headMode(p)) fn = 1;
+        else if (i + 1 < p->n && (op_is(&p->t[i + 1], "=") || op_is(&p->t[i + 1], ":="))) {
+            int arrow = 0; for (int k = i + 2; k < p->n && p->t[k].t != TK_NL && p->t[k].t != TK_EOF; k++) if (op_is(&p->t[k], "->")) arrow = 1;
+            if (arrow) fn = 1; else var = 1;
+        }
+    }
+    p->pos = sv;
+    if (fn || var) return fn;
+    Var *v = env_find_o(p->vm->globals, name, NULL, 0);
+    return v && (v->v.t == T_FN || v->v.t == T_NAT);
+}
+static int fnPrefixAt(Parser *p, int k) {
+    Tok *nm = peek(p, k - 1), *c = peek(p, k), *x = peek(p, k + 1);
+    if (nm->t != TK_ID || c->t != TK_COP || c->i || !c->sp || x->t == TK_NL || x->t == TK_EOF) return 0;
+    if (x->t == TK_OP && (op_is(x, ")") || op_is(x, "]") || op_is(x, "}") || op_is(x, ","))) return 0;
+    return prefixDeclared(p, c->str) && isFnName(p, nm->str);
+}
 /* ---------------------------------------------------------------- вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
 static int parenArg(Parser *p, int k) {
     int open = p->pos + k;
@@ -623,6 +669,7 @@ static int parenArg(Parser *p, int k) {
 }
 static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
+    if (x->t == TK_COP) return k >= 1 && fnPrefixAt(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
     if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not") || kw_is(x, "await");
@@ -637,13 +684,14 @@ static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
     if (t->t != TK_ID || (id_is(t, "type") && (op_is(peek(p, 1), "[") || (peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "{")))) || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
+    int bind = (id_is(t, "put") || id_is(t, "putln")) && peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "=");   /* putln n=…: аргумент с присваиванием */
     int depth = 0;
     for (int k = 0; ; k++) {
         Tok *x = peek(p, k);
         if (x->t == TK_NL || x->t == TK_EOF) break;
         if (x->t == TK_OP) {
             if (is_open(x)) depth++; else if (is_close(x)) { if (depth == 0) break; depth--; }
-            else if (depth == 0 && (is_assign_op(x) || !strcmp(x->o, "->") || !strcmp(x->o, "::") || !strcmp(x->o, ":"))) return 0;
+            else if (depth == 0 && ((is_assign_op(x) && !(bind && !strcmp(x->o, "="))) || !strcmp(x->o, "->") || !strcmp(x->o, "::") || !strcmp(x->o, ":"))) return 0;
         } else if (x->t == TK_COP && x->i && depth == 0) return 0;
         else if (depth == 0 && x->t == TK_KW && (kw_is(x, "is") || kw_is(x, "match") || kw_is(x, "when") || kw_is(x, "as"))) return 0;
         else if (depth == 0 && x->t == TK_KW && kw_is(x, "else")) break;
@@ -767,6 +815,11 @@ static Node *parseExpr(Parser *p) {
         } else value = parseExpr(p);
         Node *n = mknode(p, N_ASSIGN, line);
         n->a = left; n->b = value;
+        if (op == at && at->t == TK_COP && !strcmp(copName(p, at, 0)->s, "++") && !binDeclared(p, "++")) {   /* xs ++= ys дописывает на месте */
+            Node *m = mknode(p, N_MEMBER, line); m->a = left; m->name = intern(p->vm, "_ext", 4);
+            Node *c = mknode(p, N_CALL, line); c->a = m; c->n = 1;
+            c->list = (Node **)amalloc(p->vm, sizeof(Node *)); c->list[0] = value; return c;
+        }
         if (op == at && at->t == TK_COP) { n->op = 1; n->b = mkOpCall(p, copName(p, at, 0), line, left, value); return n; }
         n->op = !strcmp(op->o, "=") ? 0 : !strcmp(op->o, ":=") ? 1 : !strcmp(op->o, "+=") ? 2 : !strcmp(op->o, "-=") ? 3 : !strcmp(op->o, "*=") ? 4 : 5;
         return n;

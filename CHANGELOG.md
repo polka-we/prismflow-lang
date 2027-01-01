@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.25.0 — 2027-01-01
+
+- New: `a ++ b` joins two arrays (or streams) into a new array; `xs ++= ys` appends in place.
+- Removed: `.cat(...)` (use `++`). A user-declared `a ++ b` takes priority over the built-in one.
+- `rand(a, b)` — random int from `a` to `b` inclusive; other argument counts are errors (before: arguments were silently ignored).
+- `f @ a` in a call without parentheses means `f(@ a)` when `f` is a function and `@` has a prefix form (before: `putln @ 5` printed nothing).
+
+## 0.24.3 — 2027-01-01
+- Fix: `putln n=expr` (without parentheses) silently declared a new function `putln`, so nothing ran. It now prints the value and binds `n`, like `putln(n=expr)`.
+
 ## 0.24.2 — 2026-12-31
 - `map_values` → `mapv`, `filter_values` → `keepv` (old names removed).
 - Fix: `.type`, `.str`, `.put`, `.putln` work on `none` and on error values (before: an error gave a silent `none`, `none` raised an error).

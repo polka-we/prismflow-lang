@@ -1,0 +1,8 @@
+[1, 2, 3] [1, 2, 3]
+6
+8
+[a: [1, 2]] [[1, "s"], [2]]
+3
+const
+++= appends an array, got int; to add one element use xs += x
+++ joins two arrays, got string; to add one element use xs += x

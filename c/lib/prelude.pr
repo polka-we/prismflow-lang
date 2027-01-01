@@ -22,6 +22,12 @@ isqrt n =
         nr x = div(x + div(n, x), 2)
         nr.from(10 ** div(#str(n) + 1, 2)).until(x -> x * x <= n).last()
 
+// ---- массивы ----
+a ++ b =
+    t = a.type
+    is t != "array" and t != "stream" -> error("++ joins two arrays, got " + t)
+    a._cat(b)
+
 // ---- потоки ----
 until s p =
     done := false

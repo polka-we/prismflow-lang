@@ -1,0 +1,8 @@
+x = 5
+putln n=x
+putln n+1
+put a=x, a+2
+putln()
+putln (b=x)==b
+add2 k v = k + v
+add2(1, 2).str.putln

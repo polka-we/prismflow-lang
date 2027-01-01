@@ -223,7 +223,7 @@ putln(name, age, years, first, rest)    // Anna 20 20 1 [2, 3]
 putln([...[1, 2], 3], [...user, city: "Paris"])   // spread: [1, 2, 3] [name: "Anna", ...]
 ```
 
-To glue arrays together, use `.cat(...)`: it takes any number of arrays and returns a new one, and the inner arrays are not opened up: `[1, 2, 3].cat([4, 5, [6, 7]])` is `[1, 2, 3, 4, 5, [6, 7]]`. To merge objects, spread them all: `[...a, ...b]`. If a key repeats, the later one wins. In such a list, every element must be a spread of an object; to add a field, write it with a key: `[...a, key: value]`.
+To glue arrays together, use `a ++ b`: it returns a new array, and the inner arrays are not opened up: `[1, 2, 3] ++ [4, 5, [6, 7]]` is `[1, 2, 3, 4, 5, [6, 7]]`. `xs ++= ys` appends to `xs` in place. `++` is for arrays and streams (strings are joined with `+`); in a chain, use parentheses: `(a ++ b).sum`. If you declare your own `a ++ b`, it takes priority. To merge objects, spread them all: `[...a, ...b]`. If a key repeats, the later one wins. In such a list, every element must be a spread of an object; to add a field, write it with a key: `[...a, key: value]`.
 
 ### Checking and traversing
 
@@ -1066,7 +1066,8 @@ A block is opened by a line that ends with `=` (a function header with parameter
 | `pow`, `gcd`, `divmod`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `log10`, `ord`, `chr` | see "Math and text" |
 | `dec(x)`, `prec(n)` | exact decimal numbers (see "Numbers") |
 | `json(x)` | a value as a JSON string |
-| `rand()` | a number from 0 to 1 |
+| `rand()` | a float from 0 to 1 (1 not included) |
+| `rand(a, b)` | an int from `a` to `b`, both included |
 | `error(text)` | create an error value |
 | `from("module")` | load a module |
 | `req.line`, `req.lines` | read a line / a stream of lines |
@@ -1120,7 +1121,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `sort`, `sort(key)` | ascending; `key` is a function or an array of keys (`sort(-_.age)`, `sort([_.a, -_.b])`); stable, returns a new array |
 | `rev`, `uniq`, `flat`, `enum` | reversed; without repeats; one level flatter; `[index, element]` pairs |
 | `pairs`, `dedup`, `runs` | adjacent pairs `[a, b]`; drop repeats in a row; groups of equal neighbours |
-| `cat(a, b, ...)` | a new array: the elements of the receiver, then of each argument array |
+| `a ++ b`, `xs ++= ys` | join two arrays into a new one; append in place |
 | `zip(other)` | pairs `[a, b]`, as long as the shorter one |
 | `take(n)`, `skip(n)`, `takew(f)`, `dropw(f)` | the beginning / the rest |
 | `chunk(n)`, `wnds(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |
@@ -1245,6 +1246,7 @@ putln([1, 2] <+> [3, 4], ~ 5, [7, 8] <?> 1)
 - An operator is a run of `+ - * / % < > & | ^ ~ ! ? @ $ . :` written **between spaces** (a prefix operator may also follow `(`, `[`, `{` or `,`). Built-in symbols (`+`, `==`, `->`, `..` …) cannot be redefined.
 - Precedence comes from the first character: `*` `/` `%` like multiplication, `+` `-` like addition, `<` `>` between shifts and comparison, `&` `^` `|` like bit operators, `=` `!` like comparison, anything else (`@ ~ ? $ .`) binds tighter than `**`. All are left-associative.
 - A postfix operator is written after its operand and followed by a space, `)`, `,` or the end of the line (`5 !`, `[1, 2 !]`); it binds tighter than any infix operator: `1 + 3 ! * 2` = `1 + (3 !) * 2`.
+- In a call without parentheses, a function followed by an operator that has a prefix form takes it as the argument: `f @ a` is `f(@ a)` (`putln @ 5` prints `@ 5`). With variables, `x @ y` still has two operands.
 - `a @ b` is an ordinary call of the function declared as `a @ b = …`, so it works with the JIT and with patterns.
 - `x @= y` means `x := x @ y`.
 

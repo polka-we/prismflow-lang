@@ -1,0 +1,21 @@
+a @ b = "bin(" + a.str + "," + b.str + ")"
+a @ = "post(" + a.str + ")"
+@ a = "pre(" + a.str + ")"
+putln @ 5 @ 5 @
+putln @ 5
+f x = "f:" + x.str
+putln f @ 5
+r = f @ 7
+putln r
+x = 1
+y = 2
+putln x @ y
+putln 5 @ 5
+putln 5 @
+g = n -> n
+putln g @ 3
+d = rand(1, 6)
+putln d >= 1 & d <= 6, type(d), type(rand()), rand(3, 3)
+seen := [:]
+crange(300):: _ -> seen[str(rand(1, 6))] := 1
+putln #seen

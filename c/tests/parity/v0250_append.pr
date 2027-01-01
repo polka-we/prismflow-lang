@@ -1,0 +1,24 @@
+// ++ склеивает массивы, ++= дописывает на месте
+xs := [1, 2]
+ys := xs
+xs ++= [3]
+putln(xs, ys)
+xs ++= xs
+putln(#xs)
+xs ++= range(7, 9)
+putln(xs.last())
+o := [a: [1]]
+o.a ++= [2]
+m := [[1], [2]]
+m[0] ++= ["s"]
+putln(o, m)
+putln(([1] ++ [2]).sum)
+k = [1]
+bad() = k ++= [2]
+putln(bad:().on_error(e -> "const"))
+num() =
+    q := [1]
+    q ++= 5
+putln(num:().on_error(e -> e.message))
+str() = "ab" ++ "cd"
+putln(str:().on_error(e -> e.message))

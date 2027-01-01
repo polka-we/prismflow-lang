@@ -3,7 +3,7 @@
 []
 [1, 2] [1, 2, 3]
 [1, 2, 3, 9]
-.concat(...) takes arrays, got int; to add one element use xs += x or xs.concat([x])
+++ joins two arrays, got int; to add one element use xs += x
 [x: 1, y: 20, z: 3]
 [y: 2, z: 3, x: 1]
 [x: 1, y: 99, w: 5, z: 3]

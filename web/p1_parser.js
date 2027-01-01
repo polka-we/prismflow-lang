@@ -351,6 +351,7 @@ class Parser {
   headMode() {
     const t = this.peek(); if (t.t !== 'id') return null;
     const n1 = this.peek(1);
+    if ((t.v === 'put' || t.v === 'putln') && n1.t === 'id' && this.peek(2).t === 'op' && this.peek(2).v === '=') return null;   /* «putln n=…» — вывод с присваиванием, а не объявление новой putln */
     if (n1.t === 'op' && n1.v === '(') {
       const c = this.findClose(this.pos + 1), a = this.toks[c + 1];
       if (c > 0 && a && this.isKwTok(a, 'when')) {
@@ -548,6 +549,41 @@ class Parser {
     const e2 = this.headParamEnd(e + 1); if (e2 < 0) return 0;
     return (this.isOp('=', e2) || this.isOp('{', e2)) ? 1 : 0;
   }
+  /* `f @ a`: если f - функция, а у оператора @ есть префиксная форма, это f(@a), а не a @ b (для переменных - по-прежнему два операнда) */
+  lineStart(i) { return i === 0 || this.toks[i - 1].t === 'nl'; }
+  prefixDeclared(sym) {
+    const sv = this.pos; let r = false;
+    for (let i = 0; i < this.toks.length && !r; i++) { const t = this.toks[i]; if (this.lineStart(i) && t.t === 'cop' && !t.comp && t.v === sym) { this.pos = i; r = this.opDeclMode() === 2; } }
+    this.pos = sv; return r;
+  }
+  /* объявлен ли в файле свой двуместный `a @ b = ...` */
+  binDeclared(sym) {
+    const sv = this.pos; let r = false;
+    for (let i = 0; i < this.toks.length && !r; i++) { if (!this.lineStart(i)) continue; this.pos = i; if (this.opDeclMode() === 1) r = this.peek(this.headParamEnd(0)).v === sym; }
+    this.pos = sv; return r;
+  }
+  isFnName(name) {
+    if (name === 'put' || name === 'putln') return true;
+    const sv = this.pos; let fn = false, isVar = false;
+    for (let i = 0; i < this.toks.length && !fn; i++) {
+      const t = this.toks[i]; if (!this.lineStart(i) || t.t !== 'id' || t.v !== name) continue;
+      this.pos = i; const n = this.toks[i + 1];
+      if (!this.opDeclMode() && this.headMode()) fn = true;
+      else if (n && n.t === 'op' && (n.v === '=' || n.v === ':=')) {
+        let arrow = false; for (let k = i + 2; k < this.toks.length && this.toks[k].t !== 'nl' && this.toks[k].t !== 'eof'; k++) if (this.toks[k].v === '->') arrow = true;
+        if (arrow) fn = true; else isVar = true;
+      }
+    }
+    this.pos = sv;
+    if (fn || isVar) return fn;
+    return !!(this.isBuiltin && this.isBuiltin(name));
+  }
+  fnPrefixAt(k) {
+    const nm = this.peek(k - 1), c = this.peek(k), x = this.peek(k + 1);
+    if (nm.t !== 'id' || c.t !== 'cop' || c.comp || !c.sp || x.t === 'nl' || x.t === 'eof') return false;
+    if (x.t === 'op' && (x.v === ')' || x.v === ']' || x.v === '}' || x.v === ',')) return false;
+    return this.prefixDeclared(c.v) && this.isFnName(nm.v);
+  }
   /* вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
   /* put (a).b — скобки после пробела, за которыми выражение продолжается, это аргумент, а не вызов */
   parenArg(k) {
@@ -590,6 +626,7 @@ class Parser {
   }
   cmdOperandStart(k) {
     const x = this.peek(k);
+    if (x.t === 'cop') return k >= 1 && this.fnPrefixAt(k);
     if (x.t === 'num' || x.t === 'str' || x.t === 'istr') return true;
     if (x.t === 'id') return x.v !== 'has';
     if (x.t === 'kw') return x.v === 'true' || x.v === 'false' || x.v === 'none' || x.v === 'not' || x.v === 'await';
@@ -600,6 +637,7 @@ class Parser {
     const t = this.peek();
     if (t.t !== 'id' || (t.v === 'type' && (this.peek(1).v === '[' || (this.peek(1).t === 'id' && this.peek(2).v === '{'))) || t.v === 'test' || /^_\d*$/.test(t.v)) return false;
     if (!this.cmdOperandStart(1)) return false;
+    const bind = (t.v === 'put' || t.v === 'putln') && this.peek(1).t === 'id' && this.peek(2).v === '=';   /* putln n=…: аргумент с присваиванием */
     let depth = 0;
     for (let k = 0; ; k++) {
       const x = this.peek(k);
@@ -607,7 +645,7 @@ class Parser {
       if (x.t === 'op') {
         if ('([{'.includes(x.v)) depth++;
         else if (')]}'.includes(x.v)) { if (depth === 0) break; depth--; }
-        else if (depth === 0 && (ASSIGN_OPS.has(x.v) || x.v === '->' || x.v === '::' || x.v === ':')) return false;
+        else if (depth === 0 && ((ASSIGN_OPS.has(x.v) && !(bind && x.v === '=')) || x.v === '->' || x.v === '::' || x.v === ':')) return false;
       } else if (x.t === 'cop' && x.comp && depth === 0) return false;
       else if (depth === 0 && x.t === 'kw' && (x.v === 'is' || x.v === 'match' || x.v === 'when' || x.v === 'as')) return false;
       else if (depth === 0 && x.t === 'kw' && x.v === 'else') break;
@@ -710,6 +748,8 @@ class Parser {
         if (col.length && up && value.type === 'Ident' && /^_\d+$/.test(value.name)) { for (const nm of col) if (!up.includes(nm)) up.push(nm); } // k = _ : называет параметр охватывающей функции
         else if (col.length) value = this.mkLambda(col, value, false, value.line);
       } else value = this.parseExpr();
+      if (optok.t === 'cop' && this.copName(optok, false) === '++' && !this.binDeclared('++'))   /* xs ++= ys дописывает на месте */
+        return { type: 'Call', callee: { type: 'Member', obj: left, name: '_ext', line }, args: [value], line };
       if (optok.t === 'cop') return { type: 'Assign', target: left, op: ':=', value: this.mkOpCall(this.copName(optok, false), line, left, value), line };
       return { type: 'Assign', target: left, op, value, line };
     }

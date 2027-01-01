@@ -2770,6 +2770,7 @@ static int isHeadTok(Tok *t) { return t->t == TK_ID || t->t == TK_INT || t->t ==
 static int headMode(Parser *p) { /* 0 - нет, 1 - paren, 2 - bare */
     Tok *t = peek(p, 0); if (t->t != TK_ID) return 0;
     Tok *n1 = peek(p, 1);
+    if ((id_is(t, "put") || id_is(t, "putln")) && n1->t == TK_ID && op_is(peek(p, 2), "=")) return 0;   /* «putln n=…» — это вывод с присваиванием, а не объявление новой putln */
     if (op_is(n1, "(")) {
         int c = findClose(p, p->pos + 1);
         if (c > 0 && c + 1 < p->n) {
@@ -3076,6 +3077,51 @@ static int opDeclMode(Parser *p) {
     int e2 = headParamEnd(p, e + 1); if (e2 < 0) return 0;
     return (isOp(p, "=", e2) || isOp(p, "{", e2)) ? 1 : 0;
 }
+/* `f @ a`: если f - функция, а у оператора @ есть префиксная форма, это f(@a), а не a @ b (для переменных - по-прежнему два операнда) */
+static Var *env_find_o(Env *e, Str *name, int *crossed, int own);
+static int opDeclMode(Parser *p);
+static int lineStart(Parser *p, int i) { return i == 0 || p->t[i - 1].t == TK_NL; }
+static int prefixDeclared(Parser *p, Str *sym) {
+    int sv = p->pos, r = 0;
+    for (int i = 0; i < p->n && !r; i++)
+        if (lineStart(p, i) && p->t[i].t == TK_COP && !p->t[i].i && p->t[i].str == sym) { p->pos = i; r = opDeclMode(p) == 2; }
+    p->pos = sv; return r;
+}
+/* объявлен ли в файле свой двуместный `a @ b = ...` */
+static int binDeclared(Parser *p, const char *sym) {
+    int sv = p->pos, r = 0;
+    for (int i = 0; i < p->n && !r; i++) {
+        if (!lineStart(p, i)) continue;
+        p->pos = i;
+        if (opDeclMode(p) != 1) continue;
+        Tok *o = peek(p, headParamEnd(p, 0));
+        r = !strcmp(o->str->s, sym);
+    }
+    p->pos = sv; return r;
+}
+static int isFnName(Parser *p, Str *name) {
+    if (!strcmp(name->s, "put") || !strcmp(name->s, "putln")) return 1;
+    int sv = p->pos, fn = 0, var = 0;
+    for (int i = 0; i < p->n && !fn; i++) {
+        if (!lineStart(p, i) || p->t[i].t != TK_ID || p->t[i].str != name) continue;
+        p->pos = i;
+        if (!opDeclMode(p) && headMode(p)) fn = 1;
+        else if (i + 1 < p->n && (op_is(&p->t[i + 1], "=") || op_is(&p->t[i + 1], ":="))) {
+            int arrow = 0; for (int k = i + 2; k < p->n && p->t[k].t != TK_NL && p->t[k].t != TK_EOF; k++) if (op_is(&p->t[k], "->")) arrow = 1;
+            if (arrow) fn = 1; else var = 1;
+        }
+    }
+    p->pos = sv;
+    if (fn || var) return fn;
+    Var *v = env_find_o(p->vm->globals, name, NULL, 0);
+    return v && (v->v.t == T_FN || v->v.t == T_NAT);
+}
+static int fnPrefixAt(Parser *p, int k) {
+    Tok *nm = peek(p, k - 1), *c = peek(p, k), *x = peek(p, k + 1);
+    if (nm->t != TK_ID || c->t != TK_COP || c->i || !c->sp || x->t == TK_NL || x->t == TK_EOF) return 0;
+    if (x->t == TK_OP && (op_is(x, ")") || op_is(x, "]") || op_is(x, "}") || op_is(x, ","))) return 0;
+    return prefixDeclared(p, c->str) && isFnName(p, nm->str);
+}
 /* ---------------------------------------------------------------- вызов без скобок: `putln a, b`, цепочка `putln max a, b` = putln(max(a, b)) */
 static int parenArg(Parser *p, int k) {
     int open = p->pos + k;
@@ -3092,6 +3138,7 @@ static int parenArg(Parser *p, int k) {
 }
 static int cmdOperandStart(Parser *p, int k) {
     Tok *x = peek(p, k);
+    if (x->t == TK_COP) return k >= 1 && fnPrefixAt(p, k);
     if (x->t == TK_INT || x->t == TK_FLT || x->t == TK_STR || x->t == TK_ISTR) return 1;
     if (x->t == TK_ID) return !id_is(x, "has");
     if (x->t == TK_KW) return kw_is(x, "true") || kw_is(x, "false") || kw_is(x, "none") || kw_is(x, "not") || kw_is(x, "await");
@@ -3106,13 +3153,14 @@ static int cmdAhead(Parser *p) {
     Tok *t = peek(p, 0);
     if (t->t != TK_ID || (id_is(t, "type") && (op_is(peek(p, 1), "[") || (peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "{")))) || id_is(t, "test") || isHoleName(t->str)) return 0;
     if (!cmdOperandStart(p, 1)) return 0;
+    int bind = (id_is(t, "put") || id_is(t, "putln")) && peek(p, 1)->t == TK_ID && op_is(peek(p, 2), "=");   /* putln n=…: аргумент с присваиванием */
     int depth = 0;
     for (int k = 0; ; k++) {
         Tok *x = peek(p, k);
         if (x->t == TK_NL || x->t == TK_EOF) break;
         if (x->t == TK_OP) {
             if (is_open(x)) depth++; else if (is_close(x)) { if (depth == 0) break; depth--; }
-            else if (depth == 0 && (is_assign_op(x) || !strcmp(x->o, "->") || !strcmp(x->o, "::") || !strcmp(x->o, ":"))) return 0;
+            else if (depth == 0 && ((is_assign_op(x) && !(bind && !strcmp(x->o, "="))) || !strcmp(x->o, "->") || !strcmp(x->o, "::") || !strcmp(x->o, ":"))) return 0;
         } else if (x->t == TK_COP && x->i && depth == 0) return 0;
         else if (depth == 0 && x->t == TK_KW && (kw_is(x, "is") || kw_is(x, "match") || kw_is(x, "when") || kw_is(x, "as"))) return 0;
         else if (depth == 0 && x->t == TK_KW && kw_is(x, "else")) break;
@@ -3236,6 +3284,11 @@ static Node *parseExpr(Parser *p) {
         } else value = parseExpr(p);
         Node *n = mknode(p, N_ASSIGN, line);
         n->a = left; n->b = value;
+        if (op == at && at->t == TK_COP && !strcmp(copName(p, at, 0)->s, "++") && !binDeclared(p, "++")) {   /* xs ++= ys дописывает на месте */
+            Node *m = mknode(p, N_MEMBER, line); m->a = left; m->name = intern(p->vm, "_ext", 4);
+            Node *c = mknode(p, N_CALL, line); c->a = m; c->n = 1;
+            c->list = (Node **)amalloc(p->vm, sizeof(Node *)); c->list[0] = value; return c;
+        }
         if (op == at && at->t == TK_COP) { n->op = 1; n->b = mkOpCall(p, copName(p, at, 0), line, left, value); return n; }
         n->op = !strcmp(op->o, "=") ? 0 : !strcmp(op->o, ":=") ? 1 : !strcmp(op->o, "+=") ? 2 : !strcmp(op->o, "-=") ? 3 : !strcmp(op->o, "*=") ? 4 : 5;
         return n;
@@ -10177,6 +10230,12 @@ static const char PRELUDE_SRC[] =
 "        nr x = div(x + div(n, x), 2)\n"
 "        nr.from(10 ** div(#str(n) + 1, 2)).until(x -> x * x <= n).last()\n"
 "\n"
+"// ---- массивы ----\n"
+"a ++ b =\n"
+"    t = a.type\n"
+"    is t != \"array\" and t != \"stream\" -> error(\"++ joins two arrays, got \" + t)\n"
+"    a._cat(b)\n"
+"\n"
 "// ---- потоки ----\n"
 "until s p =\n"
 "    done := false\n"
@@ -10965,9 +11024,20 @@ static Value nat_float(VM *vm, Value *a, int n) {
     rt(vm, 0, "float(): cannot convert %s", type_of(v));
     return V_none();
 }
+static uint64_t rng_next(VM *vm) { uint64_t x = vm->rng; x ^= x << 13; x ^= x >> 7; x ^= x << 17; vm->rng = x; return x; }
 static Value nat_random(VM *vm, Value *a, int n) {
-    (void)a; (void)n;
-    uint64_t x = vm->rng; x ^= x << 13; x ^= x >> 7; x ^= x << 17; vm->rng = x;
+    if (n) {   /* rand(a, b): целое от a до b включительно */
+        if (n != 2) rt(vm, vm->curline, "rand() gives a float from 0 to 1, rand(a, b) an int from a to b");
+        coerce_int(&a[0]); coerce_int(&a[1]);
+        if (a[0].t != T_INT || a[1].t != T_INT) rt(vm, vm->curline, "rand(a, b): a and b must be ints");
+        if (a[0].u.i > a[1].u.i) rt(vm, vm->curline, "rand(a, b): a must not be greater than b");
+        uint64_t span = (uint64_t)a[1].u.i - (uint64_t)a[0].u.i + 1, x;
+        if (!span) return V_int((int64_t)rng_next(vm));
+        uint64_t lim = UINT64_MAX - UINT64_MAX % span;
+        do x = rng_next(vm); while (x >= lim);
+        return V_int((int64_t)((uint64_t)a[0].u.i + x % span));
+    }
+    uint64_t x = rng_next(vm);
     return V_flt((double)(x >> 11) / 9007199254740992.0);
 }
 static int read_line(VM *vm, Str **out) {
@@ -11957,7 +12027,7 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
         for (int i = 0; i < n; i++) {
             if (a[i].t == T_ARR) { for (int j = 0; j < a[i].u.a->n; j++) arr_push(vm, r, arr_at(a[i].u.a, j)); }
             else if (a[i].t == T_STREAM) { Iter *it2 = iter_new(vm, a[i], line); Value y; while (iter_next(vm, it2, &y)) arr_push(vm, r, y); }
-            else rt(vm, line, ".concat(...) takes arrays, got %s; to add one element use xs += x or xs.concat([x])", type_of(a[i]));
+            else rt(vm, line, "++ joins two arrays, got %s; to add one element use xs += x", type_of(a[i]));
         }
         return V_arr(r);
     }
@@ -12031,6 +12101,20 @@ static Value arr_only_method(VM *vm, Arr *arr, Str *nm, Value *a, int n, Node *c
         need_args(vm, n, 1, m, line);
         for (int i = 0; i < N; i++) if (val_eq(v[i], a[0])) { memmove(v + i, v + i + 1, sizeof(Value) * (size_t)(N - i - 1)); arr->n--; return V_bool(1); }
         return V_bool(0);
+    }
+    if (MEQ(m, "_ext")) {   /* xs ++= ys */
+        if (fromStream) rt(vm, line, "++= requires an array stored in a variable");
+        require_mutable(vm, callee ? callee->a : NULL, env, line);
+        need_args(vm, n, 1, m, line);
+        if (a[0].t == T_STREAM) a[0] = V_arr(stream_to_arr(vm, a[0]));
+        if (a[0].t != T_ARR) rt(vm, line, "++= appends an array, got %s; to add one element use xs += x", type_of(a[0]));
+        int k = a[0].u.a->n;   /* длина берётся заранее: xs ++= xs */
+        for (int j = 0; j < k; j++) {
+            Value x = arr_at(a[0].u.a, j);
+            if (vm->nmk && is_ptr_val(x)) esc_container(vm, arr);
+            arr_push(vm, arr, x);
+        }
+        return V_none();
     }
     if (MEQ(m, "remove") || MEQ(m, "insert")) {
         if (fromStream) rt(vm, line, ".%s requires an array stored in a variable", m);
@@ -12447,7 +12531,7 @@ static Value ufcs_call(VM *vm, Value recv, Str *name, Value *a, int n, Node *cal
 /* подсказка для убранного имени метода: чем его заменить сейчас */
 static int is_universal(const char *s) { return !strcmp(s, "type") || !strcmp(s, "str") || !strcmp(s, "put") || !strcmp(s, "putln"); }
 static const char *now_named(const char *old) {
-    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".wnds(n)"}, {"windows", ".wnds(n)"}, {"with_old", ".oldv()"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}, {"expand", ".grow(f)"}, {"expand_once", ".grow1(f)"}, {"expand_bfs", ".bfs(f)"}, {"expand_bfs_once", ".bfs1(f)"}, {"take_while", ".takew(f)"}, {"skip_while", ".dropw(f)"}, {"drop_while", ".dropw(f)"}, {"count", ".cnt(x)"}, {"count_by", ".freq(f)"}, {"interpret", ".interp()"}, {"is_alpha", ".alpha()"}, {"is_digit", ".digit()"}, {"replace", ".repl(a, b)"}, {"concat", ".cat(ys)"}, {"base64", ".b64()"}, {"chunks", ".chunk(n)"}, {"deepcopy", ".dcopy()"}, {"changes", ".diffs"}};
+    static const char *const T[][2] = {{"filter", ".keep(condition)"}, {"cat", "a ++ b"}, {"concat", "a ++ b"}, {"where", ".keep(condition)"}, {"select", ".map(f)"}, {"reduce", ".fold(init, f)"}, {"flat_map", ".fmap(f)"}, {"contains", ".has(x)"}, {"catch_error", ".on_error(h)"}, {"reverse", ".rev()"}, {"unique", ".uniq()"}, {"enumerate", ".enum()"}, {"group_by", ".by(f)"}, {"to_list", ".list()"}, {"insert", ".ins(i, x)"}, {"index_of", ".pos(x)"}, {"last_index_of", ".rpos(x)"}, {"partition", ".part(condition)"}, {"window", ".wnds(n)"}, {"windows", ".wnds(n)"}, {"with_old", ".oldv()"}, {"pad_left", ".padl(n)"}, {"pad_right", ".padr(n)"}, {"capitalize", ".cap()"}, {"starts_with", ".starts(s)"}, {"ends_with", ".ends(s)"}, {"strip_prefix", ".unpref(s)"}, {"strip_suffix", ".unsuf(s)"}, {"split_once", ".cut(sep)"}, {"to_string", "str(x)"}, {"to_int", "int(x)"}, {"to_float", "float(x)"}, {"to_number", "num(x)"}, {"len", "#x"}, {"expand", ".grow(f)"}, {"expand_once", ".grow1(f)"}, {"expand_bfs", ".bfs(f)"}, {"expand_bfs_once", ".bfs1(f)"}, {"take_while", ".takew(f)"}, {"skip_while", ".dropw(f)"}, {"drop_while", ".dropw(f)"}, {"count", ".cnt(x)"}, {"count_by", ".freq(f)"}, {"interpret", ".interp()"}, {"is_alpha", ".alpha()"}, {"is_digit", ".digit()"}, {"replace", ".repl(a, b)"}, {"concat", ".cat(ys)"}, {"base64", ".b64()"}, {"chunks", ".chunk(n)"}, {"deepcopy", ".dcopy()"}, {"changes", ".diffs"}};
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
     return NULL;
 }
@@ -12461,7 +12545,7 @@ static void no_method(VM *vm, int line, const char *what, const char *name, cons
     if (sg) rt(vm, line, "%s has no method .%s. Did you mean: .%s?", what, name, sg);
     rt(vm, line, "%s has no method .%s", what, name);
 }
-static const char *const METHOD_ALIAS[][2] = {{"rev", "reverse"}, {"cnt", "count"}, {"rem", "remove"}, {"rem_val", "remove_value"}, {"ins", "insert"}, {"idx", "index_of"}, {"last_idx", "last_index_of"}, {"has", "contains"}, {"starts", "starts_with"}, {"ends", "ends_with"}, {"repl", "replace"}, {"cap", "capitalize"}, {"padl", "pad_left"}, {"padr", "pad_right"}, {"enum", "enumerate"}, {"group", "group_by"}, {"fmap", "flat_map"}, {"uniq", "unique"}, {"cat", "concat"}, {"list", "to_list"}, {"obj", "to_obj"}};   /* короткие имена методов; функция пользователя с таким именем главнее */
+static const char *const METHOD_ALIAS[][2] = {{"rev", "reverse"}, {"cnt", "count"}, {"rem", "remove"}, {"rem_val", "remove_value"}, {"ins", "insert"}, {"idx", "index_of"}, {"last_idx", "last_index_of"}, {"has", "contains"}, {"starts", "starts_with"}, {"ends", "ends_with"}, {"repl", "replace"}, {"cap", "capitalize"}, {"padl", "pad_left"}, {"padr", "pad_right"}, {"enum", "enumerate"}, {"group", "group_by"}, {"fmap", "flat_map"}, {"uniq", "unique"}, {"list", "to_list"}, {"obj", "to_obj"}};   /* короткие имена методов; функция пользователя с таким именем главнее */
 static unsigned short alias_lens[256];   /* для первой буквы — битовая маска длин коротких имён: большинство вызовов методов не доходит до сравнения строк */
 static int alias_lens_init(void) { for (size_t i = 0; i < sizeof METHOD_ALIAS / sizeof METHOD_ALIAS[0]; i++) alias_lens[(unsigned char)METHOD_ALIAS[i][0][0]] |= (unsigned short)(1u << strlen(METHOD_ALIAS[i][0])); return 1; }
 static int alias_ready = 0;
@@ -12480,9 +12564,10 @@ static const RenDef REN_DEFS[] = {
     {"re_full", "matches_re", 2}, {"re_has", "contains_re", 2}, {"re_find", "find_re", 2}, {"re_all", "find_all_re", 2},
     {"re_sub", "replace_re", 2}, {"re_split", "split_re", 2}, {"discard", "remove_value", 1}, 
     {"del", "remove", 2}, {"on_error", "catch_error", 15}, {"unjson", "json", 2}, 
-    {"grow", "expand", 3}, {"grow1", "expand_once", 3}, {"bfs", "expand_bfs", 3}, {"bfs1", "expand_bfs_once", 3}, {"takew", "take_while", 3}, {"dropw", "skip_while", 3}, {"cnt", "count", 3}, {"interp", "interpret", 2}, {"alpha", "is_alpha", 2}, {"digit", "is_digit", 2}, {"repl", "replace", 2}, {"cat", "concat", 3}, {"b64", "base64", 8}, {"freq", "_freq", 3},
+    {"grow", "expand", 3}, {"grow1", "expand_once", 3}, {"bfs", "expand_bfs", 3}, {"bfs1", "expand_bfs_once", 3}, {"takew", "take_while", 3}, {"dropw", "skip_while", 3}, {"cnt", "count", 3}, {"interp", "interpret", 2}, {"alpha", "is_alpha", 2}, {"digit", "is_digit", 2}, {"repl", "replace", 2}, {"_cat", "concat", 3}, {"b64", "base64", 8}, {"freq", "_freq", 3},
 };
 static const RenDef GONE_DEFS[] = {
+    {"cat", 0, 1},
     {"filter", 0, 3}, {"select", 0, 3}, {"sel", 0, 3}, {"where", 0, 3}, {"wh", 0, 3}, {"whr", 0, 3}, {"reverse", 0, 3}, {"unique", 0, 3},
     {"enumerate", 0, 3}, {"window", 0, 3}, {"group_by", 0, 3}, {"group", 0, 3}, {"to_list", 0, 3}, {"to_obj", 0, 3},
     {"insert", 0, 3}, {"pad_left", 0, 2}, {"pad_right", 0, 2}, {"capitalize", 0, 2}, {"split_once", 0, 2}, {"starts_with", 0, 2},

@@ -1,0 +1,10 @@
+pre(bin(5,post(5)))
+pre(5)
+f:pre(5)
+f:pre(7)
+bin(1,2)
+bin(5,5)
+post(5)
+pre(3)
+true int float 3
+6
