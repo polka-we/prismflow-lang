@@ -1,0 +1,13 @@
+7
+5 ["Add", "Num", "Mul", "Num", "Num"]
+[1, 2, 3]
+610   7
+[op: "x"]
+["*", "x", "num"]
+[["a", "b"]] ["a"] [1]
+5 6
+[] 3
+sum   other
+type Add has no field "left"
+nodes: the tree is too deep or refers to itself
+5   3

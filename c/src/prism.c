@@ -2836,12 +2836,43 @@ static Value tok_int(Parser *p, Tok *t) { return t->gen ? big_parse(p->vm, t->st
 static Pat *newPat(Parser *p, int k, int line) { Pat *x = (Pat *)amalloc(p->vm, sizeof(Pat)); x->k = k; x->line = line; return x; }
 static Pat *litPat(Parser *p, Node *e) { Pat *x = newPat(p, P_LIT, e->line); x->expr = e; return x; }
 
+static int is_typename(const char *s);
+/* `Add [l, r]`: имена в скобках после типа - это поля (по имени), а не элементы массива */
+static Pat *typedFields(Parser *p, Str *type, Pat *x, Tok *at) {
+    if (x->k != P_ARR || is_typename(type->s)) return x;
+    Pat *o = newPat(p, P_OBJ, x->line); o->n = 0;
+    o->keys = (Str **)amalloc(p->vm, sizeof(Str *) * (size_t)(x->n + 1));
+    o->items = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(x->n + 1));
+    if (x->rest) pfail(p, at, "in %s [...] list field names: %s [a, b] or %s [a:, b: 0]", type->s, type->s, type->s);
+    for (int i = 0; i < x->n; i++) {
+        Pat *e = x->items[i];
+        if (e->k != P_ID) pfail(p, at, "in %s [...] list field names: %s [a, b] or %s [a:, b: 0]", type->s, type->s, type->s);
+        if (!strcmp(e->name->s, "_")) continue;
+        o->keys[o->n] = e->name; o->items[o->n] = e; o->n++;
+    }
+    return o;
+}
+/* `is Add [l, r]` - шаблон с типом, а не обращение по индексу */
+static int typedArmAhead(Parser *p) {
+    Tok *t = peek(p, 0), *o = peek(p, 1);
+    if (t->t != TK_ID || !(t->str->s[0] >= 'A' && t->str->s[0] <= 'Z') || !(op_is(o, "[") || op_is(o, "{"))) return 0;
+    for (int i = 0; i + 1 < p->n; i++)
+        if (p->t[i].t == TK_ID && id_is(&p->t[i], "type") && p->t[i + 1].t == TK_ID && p->t[i + 1].str == t->str) return 1;
+    int c = findClose(p, p->pos + 1), d = 0;
+    for (int i = p->pos + 1; c >= 0 && i <= c; i++) {
+        Tok *k = &p->t[i];
+        if (op_is(k, "(") || op_is(k, "[") || op_is(k, "{")) d++;
+        else if (op_is(k, ")") || op_is(k, "]") || op_is(k, "}")) d--;
+        else if (d == 1 && (op_is(k, ",") || op_is(k, ":"))) return 1;
+    }
+    return 0;
+}
 static Pat *headParam(Parser *p, int inParens) {
     Tok *t = peek(p, 0);
     if (t->t == TK_ID && inParens) {
         Tok *nx = peek(p, 1);
         if (nx->t == TK_ID) { next(p); next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = mkIdPat(p, nx->str, t->line); return x; }
-        if (nx->t == TK_OP && (!strcmp(nx->o, "{") || !strcmp(nx->o, "["))) { next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = parsePat(p, 1); return x; }
+        if (nx->t == TK_OP && (!strcmp(nx->o, "{") || !strcmp(nx->o, "["))) { next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; Tok *at = peek(p, 0); x->sub = typedFields(p, t->str, parsePat(p, 1), at); return x; }
     }
     if (t->t == TK_ID && !inParens && isImplicitOp(peek(p, 1))) {   /* n<0: имя с условием */
         next(p);
@@ -3876,6 +3907,10 @@ static Node *parseMatch(Parser *p, Node *subject) {
             next(p); skipNl(p); Tok *c = peek(p, 0);
             int sv = p->noArrow; p->noArrow = 1;
             if (c->t == TK_OP && (!strcmp(c->o, "{") || !strcmp(c->o, "["))) { arm->op = 1; arm->pat = parsePat(p, 1); }
+            else if (typedArmAhead(p)) {
+                next(p); Pat *x = newPat(p, P_TYPED, c->line); x->type = c->str; Tok *at = peek(p, 0);
+                x->sub = typedFields(p, c->str, parsePat(p, 1), at); arm->op = 1; arm->pat = x;
+            }
             else if (isImplicitOp(c)) {
                 Node *left = mknode(p, N_IDENT, c->line); left->name = pi(p, "$subject");
                 arm->op = 0; arm->a = parseBinaryFrom(p, left, 0);
@@ -4490,6 +4525,9 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
             if (b && b->v.t == T_TYPE) ok = has_type(v, b->v.u.td);
             else if (is_typename(p->type->s)) ok = match_typename(p->type->s, v);
             else rt(vm, line, "unknown type \"%s\" in function header", p->type->s);
+            if (ok && v.t == T_OBJ && v.u.o->type && p->sub->k == P_OBJ)   /* опечатка в имени поля не должна молча не совпадать */
+                for (int i = 0; i < p->sub->n; i++)
+                    if (obj_find(v.u.o, p->sub->keys[i]) < 0) rt(vm, line, "type %s has no field \"%s\"", p->type->s, p->sub->keys[i]->s);
             return ok && match_pat(vm, p->sub, v, env, line);
         }
         case P_LIT: return val_eq(ev(vm, p->expr, env), v);
@@ -5659,7 +5697,7 @@ static Value auto_nat(VM *vm, Value v, int line) {
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
     if (__builtin_expect(n->name->len == 5 && !memcmp(n->name->s, "diffs", 5), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
-    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : V_none(); }
+    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : get_member(vm, o, n->name, n, env); }
     if (n->flag && o.t == T_NONE) return V_none();
     return get_member(vm, o, n->name, n, env);
 }
@@ -11645,6 +11683,8 @@ static Value stream_slice(VM *vm, Value src, int skip, int take, int line) {
 static int stream_stateful(Value v) { return v.t == T_STREAM && v.u.sm->stateful; }
 static int stream_arrchain(Value v) { return v.t == T_STREAM && v.u.sm->arrchain; }
 
+static Value nat_walk(VM *vm, Value *a, int n);
+static Value nat_rewrite(VM *vm, Value *a, int n);
 static Arr *stream_to_arr(VM *vm, Value v);
 static Iter *iter_new(VM *vm, Value v, int line) {
     Iter *it = (Iter *)amalloc(vm, sizeof(Iter));
@@ -11989,7 +12029,12 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     if (MEQ(m, "enumerate")) return chain(vm, src, SK_ENUM, V_none(), 0, line);
     if (MEQ(m, "flat")) return chain(vm, src, SK_FLAT, V_none(), 0, line);
     if (MEQ(m, "unique")) return chain(vm, src, SK_UNIQUE, V_none(), 0, line);
-    if (MEQ(m, "zip")) { need_args(vm, n, 1, m, line); Value r = chain(vm, src, SK_ZIP, V_none(), 0, line); r.u.sm->other = a[0]; return r; }
+    if (MEQ(m, "zip")) {   /* zip(b) — пары; zip(b, f) — то же, что zip(b).map(f) */
+        need_args(vm, n, 1, m, line);
+        if (n > 2 || (n == 2 && !is_callable(a[1]))) rt(vm, line, ".zip takes another array and an optional function: a.zip(b) or a.zip(b, f)");
+        Value r = chain(vm, src, SK_ZIP, V_none(), 0, line); r.u.sm->other = a[0];
+        return n == 2 ? chain(vm, r, SK_MAP, a[1], 0, line) : r;
+    }
     if (MEQ(m, "chunk")) { int64_t k = cnt_arg(vm, a, n, "chunk", line); if (k < 1) rt(vm, line, "chunk(n): n must be >= 1"); return chain(vm, src, SK_CHUNK, V_none(), k, line); }
     if (MEQ(m, "window")) { int64_t k = cnt_arg(vm, a, n, "window", line); if (k < 1) rt(vm, line, "window(n): n must be >= 1"); return chain(vm, src, SK_WINDOW, V_none(), k, line); }
     if (MEQ(m, "par")) {
@@ -12022,6 +12067,11 @@ static Value iter_method(VM *vm, Value src, Str *nm, Value *a, int n, int line, 
     if (MEQ(m, "count")) { int64_t c = 0; ITER(); while (iter_next(vm, it, &x)) if (!n || (is_callable(a[0]) ? pred(vm, a[0], x, line) : val_eq(x, a[0]))) c++; return V_int(c); }
     if (MEQ(m, "first")) { ITER(); return iter_next(vm, it, &x) ? x : V_none(); }
     if (MEQ(m, "to_list")) { Arr *r = arr_new(vm, 8); ITER(); int first = 1; while (iter_next(vm, it, &x)) { if (first) { first = 0; int k = ak_of(x); if (k && vm->wid == 0) r = arr_new_k(vm, 8, k); } arr_push(vm, r, x); } return V_arr(r); }
+    if (MEQ(m, "nodes") || MEQ(m, "rewrite")) {
+        Arr *all = arr_new(vm, 8); ITER(); while (iter_next(vm, it, &x)) arr_push(vm, all, x);
+        Value y[2]; y[0] = V_arr(all); if (n > 0) y[1] = a[0];
+        return m[0] == 'n' ? nat_walk(vm, y, 1) : nat_rewrite(vm, y, n + 1);
+    }
     if (MEQ(m, "concat")) {   /* новый массив: элементы получателя, затем элементы каждого аргумента-массива; вложенные не раскрываются */
         Arr *r = arr_new(vm, 8); ITER(); while (iter_next(vm, it, &x)) arr_push(vm, r, x);
         for (int i = 0; i < n; i++) {
@@ -12492,6 +12542,38 @@ static Value str_method(VM *vm, Str *s, Str *nm, Value *a, int n, Env *env, int 
     *found = 0; return V_none();
 }
 
+/* x.nodes - все объекты дерева в порядке обхода в глубину; x.rewrite(f) - новое дерево, f применяется снизу вверх */
+#define TREE_DEPTH 2000
+static void walk_rec(VM *vm, Value v, Arr *out, int d) {
+    if (v.t != T_OBJ && v.t != T_ARR) return;
+    if (d > TREE_DEPTH) rt(vm, 0, "nodes: the tree is too deep or refers to itself");
+    if (v.t == T_ARR) { for (int i = 0; i < v.u.a->n; i++) walk_rec(vm, arr_at(v.u.a, i), out, d + 1); return; }
+    arr_push(vm, out, v); obj_norm(v.u.o);
+    for (int i = 0; i < v.u.o->n; i++) walk_rec(vm, v.u.o->v[i], out, d + 1);
+}
+static Value nat_walk(VM *vm, Value *a, int n) {
+    Arr *out = arr_new(vm, 8);
+    if (n) walk_rec(vm, a[0], out, 0);
+    return V_arr(out);
+}
+static Value call1(VM *vm, Value f, Value x, int line);
+static Value rewrite_rec(VM *vm, Value v, Value f, int d) {
+    if (v.t != T_OBJ && v.t != T_ARR) return v;
+    if (d > TREE_DEPTH) rt(vm, 0, "rewrite: the tree is too deep or refers to itself");
+    if (v.t == T_ARR) {
+        Arr *r = arr_new(vm, v.u.a->n);
+        for (int i = 0; i < v.u.a->n; i++) arr_push(vm, r, rewrite_rec(vm, arr_at(v.u.a, i), f, d + 1));
+        return V_arr(r);
+    }
+    obj_norm(v.u.o);
+    Obj *o = obj_new(vm); o->type = v.u.o->type;
+    for (int i = 0; i < v.u.o->n; i++) obj_set(vm, o, v.u.o->k[i], rewrite_rec(vm, v.u.o->v[i], f, d + 1));
+    return call1(vm, f, V_obj(o), 0);
+}
+static Value nat_rewrite(VM *vm, Value *a, int n) {
+    if (n != 2 || !is_callable(a[1])) rt(vm, 0, "x.rewrite(f) needs one function");
+    return rewrite_rec(vm, a[0], a[1], 0);
+}
 static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
     const char *m = nm->s; *found = 1;
     if (MEQ(m, "keys") || MEQ(m, "values")) obj_norm(o);
@@ -12503,6 +12585,10 @@ static Value obj_method(VM *vm, Obj *o, Str *nm, Value *a, int n, int *found) {
         obj_norm(o); Obj *r = obj_new(vm); int mp = m[0] == 'm';
         for (int i = 0; i < o->n; i++) { Value x = o->v[i]; if (mp) obj_set(vm, r, o->k[i], call1(vm, a[0], x, 0)); else if (pred(vm, a[0], x, 0)) obj_set(vm, r, o->k[i], x); }
         return V_obj(r);
+    }
+    if (MEQ(m, "nodes") || MEQ(m, "rewrite")) {
+        Value x[2]; x[0] = V_obj(o); if (n > 0) x[1] = a[0];
+        return m[0] == 'n' ? nat_walk(vm, x, 1) : nat_rewrite(vm, x, n + 1);
     }
     if (MEQ(m, "has")) { if (n < 1) return V_bool(0); return V_bool(obj_find(o, key_str(vm, a[0])) >= 0); }
     if (MEQ(m, "copy")) return shallow_copy(vm, V_obj(o));
@@ -12535,7 +12621,7 @@ static const char *now_named(const char *old) {
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], old)) return T[i][1];
     return NULL;
 }
-static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "to_obj", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
+static const char *const ARR_METHODS[] = { "all", "any", "avg", "chunk", "count", "concat", "cycle", "enumerate", "expand", "expand_bfs", "expand_bfs_once", "expand_once", "filter", "find", "first", "flat", "flat_map", "group_by", "map", "max_by", "min_by", "nodes", "rewrite", "par", "partition", "reduce", "repeat", "scan", "skip", "skip_while", "sort", "sum", "take", "take_while", "to_list", "to_obj", "unique", "window", "zip", "contains", "copy", "dcopy", "index_of", "insert", "join", "last", "len", "max", "min", "pop", "remove", "reverse", NULL };
 static const char *const STR_METHODS[] = { "sort", "contains_re", "find_all_re", "find_re", "matches_re", "replace_re", "split_re", "capitalize", "center", "chars", "contains", "count", "ends_with", "first", "index_of", "insert", "interpret", "is_alpha", "is_digit", "json", "last", "last_index_of", "len", "lines", "lower", "pad_left", "pad_right", "remove", "repeat", "replace", "reverse", "skip", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "take", "to_float", "to_int", "to_number", "trim", "upper", NULL };
 static const char *const NUM_METHODS[] = { "to_string", "to_int", "to_float", NULL };
 static void no_method(VM *vm, int line, const char *what, const char *name, const char *const *list, Env *env) {
@@ -12814,7 +12900,12 @@ static Value get_member(VM *vm, Value o, Str *name, Node *n, Env *env) {
     int gc = n ? n->col : -1;
     if ((o.t == T_NONE || (o.t == T_ERR && !(err_ex(o) && obj_find(err_ex(o), name) >= 0))) && is_universal(name->s)) { int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found); if (found) return r; }
     if (o.t == T_NONE) rtc(vm, gc, line, "cannot access \".%s\" of none", name->s);
-    if (o.t == T_OBJ) { int j = obj_find(o.u.o, name); return j >= 0 ? o.u.o->v[j] : V_none(); }
+    if (o.t == T_OBJ) {
+        int j = obj_find(o.u.o, name); if (j >= 0) return o.u.o->v[j];
+        static const char *const Z[] = { "keys", "values", "items", "paths", "nodes" };   /* o.paths без скобок: поля нет - это метод */
+        for (int i = 0; i < 5; i++) if (!strcmp(name->s, Z[i])) { int found = 0; Value r = call_method_vis(vm, o, name, NULL, 0, n, env, line, &found); if (found) return r; }
+        return V_none();
+    }
     if (o.t == T_ERR) {
         if (!strcmp(name->s, "message")) return V_str(o.u.s);
         Obj *ex = err_ex(o); if (ex) { int j = obj_find(ex, name); if (j >= 0) return ex->v[j]; }

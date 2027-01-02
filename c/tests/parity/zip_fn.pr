@@ -1,0 +1,9 @@
+a = [1, 2, 3]
+b = [4, 5, 6]
+putln(a.zip(b, sum))
+putln(a.zip(b, (x, y) -> x * y))
+putln(zip(a, b, max))
+putln(range(1, 4).zip(b, sum).sum)
+putln(a.zip(b))
+bad() = a.zip(b, 5)
+putln(bad:().on_error(e -> e.message))

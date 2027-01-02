@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0 — 2027-01-02
+
+- New: `t.nodes` (every object of a tree, depth-first) and `t.rewrite(f)` (rebuild a tree bottom-up).
+- New: `is Add [l, r]` in `match`; `(Add [l, r])` in function headers now matches fields by name (before: never matched).
+- Fix: `o.keys`, `o.values`, `o.items`, `o.paths` without parentheses on an object call the method when there is no such field (before: `none` in C, a function in JS).
+- `a.zip(b, f)` applies `f` to each pair (before: `f` was silently ignored); other extra arguments are an error.
+
 ## 0.25.0 — 2027-01-01
 
 - New: `a ++ b` joins two arrays (or streams) into a new array; `xs ++= ys` appends in place.

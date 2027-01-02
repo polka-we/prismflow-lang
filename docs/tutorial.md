@@ -1122,7 +1122,7 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 | `rev`, `uniq`, `flat`, `enum` | reversed; without repeats; one level flatter; `[index, element]` pairs |
 | `pairs`, `dedup`, `runs` | adjacent pairs `[a, b]`; drop repeats in a row; groups of equal neighbours |
 | `a ++ b`, `xs ++= ys` | join two arrays into a new one; append in place |
-| `zip(other)` | pairs `[a, b]`, as long as the shorter one |
+| `zip(other)`, `zip(other, f)` | pairs `[a, b]`, as long as the shorter one; with `f` — `f(a, b)` for each pair: `a.zip(b, sum)` |
 | `take(n)`, `skip(n)`, `takew(f)`, `dropw(f)` | the beginning / the rest |
 | `chunk(n)`, `wnds(n)` | pieces of `n` / sliding windows of `n` (`n` ≥ 1) |
 | `by(f)`, `tally`, `index_by(f)` | an object: key → array of elements; key → count; key → element |
@@ -1140,6 +1140,24 @@ An argument in `[brackets]` may be left out. Methods work on arrays, strings, ob
 **Paths** (arrays and objects nested in each other): `x.at(path)` reads (`none` if the path is missing), `x.set(path, v)` returns a changed copy, `x.upd(path, f)` applies `f` to the value, `x.paths` lists every path to a leaf. A path is an array of keys and indexes: `cfg.at(["db", "hosts", 0])`.
 
 **Text:** `s.nums` — all integers in the text; `s.parse("move {n} from {a} to {b}")` — an object with the fields (numbers become `int`) or `none` if the text does not fit.
+
+**Trees** (ASTs, JSON, any nested objects and types): `t.nodes` is every object of the tree in depth-first order (arrays are traversed through), `t.rewrite(f)` is a new tree with `f` applied to each object bottom-up. In `match` and function headers a type can be written with its fields: `is Add [l, r]`.
+
+```
+type Num [v]
+type Add [l, r]
+ev x = x match
+    is Num [v] -> v
+    is Add [l, r] -> ev(l) + ev(r)
+    else -> error("unknown node")
+t = Add(Num(1), Add(Num(2), Num(3)))
+putln(ev(t))                                    // 6
+putln(t.nodes.keep(type(_) == "Num").map(_.v))  // [1, 2, 3]
+dbl n = n match
+    is Num [v] -> Num(v * 10)
+    else -> n
+putln(ev(t.rewrite(dbl)))                       // 60
+```
 
 **Grids** (an array of strings or of arrays): `g.cells` — `[row, col, value]` triples, `g.find_all(v)` — positions, `g.near(p)` / `g.near8(p)` — neighbours inside the grid, `g.walk(p, dir)` — positions in a straight line, `a.dist(b)` — the Manhattan distance.
 

@@ -417,12 +417,33 @@ class Parser {
     }
     return null;
   }
+  /* `Add [l, r]`: имена в скобках после типа - это поля (по имени), а не элементы массива */
+  typedFields(type, x, at) {
+    if (x.k !== 'arr' || TYPENAMES.has(type)) return x;
+    const bad = () => this.fail('in ' + type + ' [...] list field names: ' + type + ' [a, b] or ' + type + ' [a:, b: 0]', at);
+    if (x.rest) bad();
+    return { k: 'obj', props: x.items.filter(e => { if (e.k !== 'id') bad(); return e.name !== '_'; }).map(e => ({ key: e.name, pat: e })) };
+  }
+  /* `is Add [l, r]` - шаблон с типом, а не обращение по индексу */
+  typedArmAhead() {
+    const t = this.peek(), o = this.peek(1);
+    if (t.t !== 'id' || !/^[A-Z]/.test(t.v) || !(o.t === 'op' && (o.v === '[' || o.v === '{'))) return false;
+    for (let i = 0; i + 1 < this.toks.length; i++) if (this.toks[i].t === 'id' && this.toks[i].v === 'type' && this.toks[i + 1].v === t.v) return true;
+    const c = this.findClose(this.pos + 1); let d = 0;
+    for (let i = this.pos + 1; c >= 0 && i <= c; i++) {
+      const k = this.toks[i]; if (k.t !== 'op') continue;
+      if (k.v === '(' || k.v === '[' || k.v === '{') d++;
+      else if (k.v === ')' || k.v === ']' || k.v === '}') d--;
+      else if (d === 1 && (k.v === ',' || k.v === ':')) return true;
+    }
+    return false;
+  }
   headParam(inParens) {
     const t = this.peek();
     if (t.t === 'id' && inParens) { /* Point p  /  Rect {w, h} : параметр с типом */
       const nx = this.peek(1);
       if (nx.t === 'id') { this.next(); this.next(); return { k: 'typed', type: t.v, pat: { k: 'id', name: nx.v } }; }
-      if (nx.t === 'op' && (nx.v === '{' || nx.v === '[')) { this.next(); return { k: 'typed', type: t.v, pat: this.parsePat(true) }; }
+      if (nx.t === 'op' && (nx.v === '{' || nx.v === '[')) { this.next(); const at = this.peek(); return { k: 'typed', type: t.v, pat: this.typedFields(t.v, this.parsePat(true), at) }; }
     }
     if (t.t === 'id' && !inParens && this.peek(1).t === 'op' && IMPLICIT_OPS.has(this.peek(1).v)) {   /* n<0: имя с условием */
       this.next(); const s = this.noArrow; this.noArrow = true;
@@ -1267,6 +1288,7 @@ class Parser {
         const s = this.noArrow; this.noArrow = true;
         try {
           if (c.t === 'op' && (c.v === '{' || c.v === '[')) arm = { kind: 'pat', pat: this.parsePat(true) };
+          else if (this.typedArmAhead()) { this.next(); const at = this.peek(); arm = { kind: 'pat', pat: { k: 'typed', type: c.v, pat: this.typedFields(c.v, this.parsePat(true), at) } }; }
           else if (c.t === 'op' && IMPLICIT_OPS.has(c.v)) arm = { kind: 'cond', expr: this.parseBinaryFrom({ type: 'Ident', name: '$subject', line: c.line }, 0) };
           else arm = { kind: 'cond', expr: this.parseBinary(0) };
         } finally { this.noArrow = s; }

@@ -1,0 +1,42 @@
+// nodes, rewrite, `is Add [l, r]`, o.paths
+type Num [v]
+type Add [l, r]
+type Mul [l, r]
+t = Add(Num(1), Mul(Num(2), Num(3)))
+ev x = x match
+    is Num [v] -> v
+    is Add [l, r] -> ev(l) + ev(r)
+    is Mul [l:, r:] -> ev(l) * ev(r)
+    else -> error("?")
+putln(ev(t))
+putln(#t.nodes, t.nodes.map(type(_)))
+putln(t.nodes.keep(type(_) == "Num").map(_.v))
+dbl n = n match
+    is Num [v] -> Num(v * 10)
+    else -> n
+u = t.rewrite(dbl)
+putln(ev(u), " ", ev(t))
+j = [op: "*", l: [op: "x"], r: [op: "num", v: 1]]
+simp n = n match
+    is [op: "*", r: [v: 1], l] -> l
+    else -> n
+putln(j.rewrite(simp))
+putln(j.nodes.map(_.op))
+putln([a: [b: 1]].paths, [a: 1].keys, [a: 1].values)
+o = [paths: 5, nodes: 6]
+putln(o.paths, o.nodes)
+putln([1, [2]].nodes, [[k: 1], [items: [[k: 2]]]].nodes.cnt())
+s (Add [l, r]) = "sum"
+s x = "other"
+putln(s(t), " ", s(Num(1)))
+bad x = x match
+    is Add [left] -> 1
+    else -> 0
+putln(bad:(t).on_error(e -> e.message))
+cyc() =
+    a := [n: none]
+    a.n := a
+    a.nodes
+putln(cyc:().on_error(e -> e.message))
+nodes = t.nodes
+putln(#nodes, " ", #Add(Num(1), Num(2)).nodes)

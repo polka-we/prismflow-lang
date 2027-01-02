@@ -1,4 +1,4 @@
-const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints', 'req.int', 'req.word']);   /* функции модулей без аргументов: x = req.line */
+const AUTO_NATS = new Set(['time.program', 'time.time', 'time.world', 'time.now', 'time.date', 'line', 'lines', 'words', 'ints', 'req.int', 'req.word', 'keys', 'values', 'items', 'paths', 'nodes']);   /* функции модулей без аргументов: x = req.line */
 /* ===== Prism: значения и ядро интерпретатора ===== */
 const REPR2 = { on: false }; /* в синтаксисе v2 объекты печатаются как [k: v] */
 const TYPENAMES = new Set(['number', 'int', 'float', 'string', 'bool', 'none', 'array', 'object', 'function', 'error', 'stream', 'bytes']);
@@ -363,6 +363,8 @@ class Interp {
         if (b && b.v instanceof TypeDef) ok = hasType(v, b.v);
         else if (TYPENAMES.has(p.type)) ok = matchTypeName(p.type, v);
         else throw this.err('unknown type "' + p.type + '" in function header', n);
+        if (ok && isPlain(v) && b && b.v instanceof TypeDef && p.pat.k === 'obj')   /* опечатка в имени поля не должна молча не совпадать */
+          for (const q of p.pat.props) if (!Object.prototype.hasOwnProperty.call(v, q.key)) throw this.err('type ' + p.type + ' has no field "' + q.key + '"', n);
         return ok && this.matchPat(p.pat, v, env, n);
       }
       case 'lit': return eq(this.ev(p.expr, env), v);

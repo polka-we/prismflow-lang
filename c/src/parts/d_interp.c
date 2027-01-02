@@ -485,6 +485,9 @@ static int match_pat(VM *vm, Pat *p, Value v, Env *env, int line) {
             if (b && b->v.t == T_TYPE) ok = has_type(v, b->v.u.td);
             else if (is_typename(p->type->s)) ok = match_typename(p->type->s, v);
             else rt(vm, line, "unknown type \"%s\" in function header", p->type->s);
+            if (ok && v.t == T_OBJ && v.u.o->type && p->sub->k == P_OBJ)   /* опечатка в имени поля не должна молча не совпадать */
+                for (int i = 0; i < p->sub->n; i++)
+                    if (obj_find(v.u.o, p->sub->keys[i]) < 0) rt(vm, line, "type %s has no field \"%s\"", p->type->s, p->sub->keys[i]->s);
             return ok && match_pat(vm, p->sub, v, env, line);
         }
         case P_LIT: return val_eq(ev(vm, p->expr, env), v);
@@ -1654,7 +1657,7 @@ static Value auto_nat(VM *vm, Value v, int line) {
 static Value ev_mem(VM *vm, Node *n, Env *env) {   /* o.name: поле объекта без вызова get_member */
     if (__builtin_expect(n->name->len == 5 && !memcmp(n->name->s, "diffs", 5), 0)) { Value wv; if (watch_changes(vm, n, env, &wv)) return wv; }
     Value o = evq(vm, n->a, env);
-    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : V_none(); }
+    if (o.t == T_OBJ) { int j = obj_find(o.u.o, n->name); return j >= 0 ? auto_nat(vm, o.u.o->v[j], n->line) : get_member(vm, o, n->name, n, env); }
     if (n->flag && o.t == T_NONE) return V_none();
     return get_member(vm, o, n->name, n, env);
 }

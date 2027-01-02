@@ -7,7 +7,32 @@ const isUniversal = (o, name) => (o === null || (o instanceof PError && !(o.ex &
 const REN_DEFS = {keep: ['filter', 3], fmap: ['flat_map', 3], part: ['partition', 3], fold: ['reduce', 3], has: ['contains', 3], pos: ['index_of', 3], rpos: ['last_index_of', 3], rev: ['reverse', 3], uniq: ['unique', 3], enum: ['enumerate', 3], wnds: ['window', 3], by: ['group_by', 3], list: ['to_list', 3], obj: ['to_obj', 1], ins: ['insert', 3], padl: ['pad_left', 2], padr: ['pad_right', 2], cap: ['capitalize', 2], cut: ['split_once', 2], starts: ['starts_with', 2], ends: ['ends_with', 2], unpref: ['strip_prefix', 2], unsuf: ['strip_suffix', 2], re_full: ['matches_re', 2], re_has: ['contains_re', 2], re_find: ['find_re', 2], re_all: ['find_all_re', 2], re_sub: ['replace_re', 2], re_split: ['split_re', 2], discard: ['remove_value', 1], del: ['remove', 2], on_error: ['catch_error', 15], unjson: ['json', 2], grow: ['expand', 3], grow1: ['expand_once', 3], bfs: ['expand_bfs', 3], bfs1: ['expand_bfs_once', 3], takew: ['take_while', 3], dropw: ['skip_while', 3], cnt: ['count', 3], interp: ['interpret', 2], alpha: ['is_alpha', 2], digit: ['is_digit', 2], repl: ['replace', 2], _cat: ['concat', 3], b64: ['base64', 8], freq: ['_freq', 3]};   // новое имя → [внутреннее имя, маски получателей: 1 массив/поток, 2 строка, 4 объект, 8 прочее]
 const GONE_DEFS = {cat: 1, filter: 3, select: 3, sel: 3, where: 3, wh: 3, whr: 3, reverse: 3, unique: 3, enumerate: 3, window: 3, group_by: 3, group: 3, to_list: 3, to_obj: 3, insert: 3, pad_left: 2, pad_right: 2, capitalize: 2, split_once: 2, starts_with: 2, ends_with: 2, strip_prefix: 2, strip_suffix: 2, matches_re: 2, contains_re: 2, find_re: 2, find_all_re: 2, replace_re: 2, split_re: 2, remove_value: 3, rem_val: 3, contains: 3, index_of: 3, last_index_of: 3, flat_map: 3, partition: 3, reduce: 3, min_by: 3, max_by: 3, repeat: 3, len: 3, idx: 3, last_idx: 3, rem: 7, remove: 3, to_int: 15, to_float: 15, to_string: 15, to_number: 15, json: 2, catch_error: 15, expand: 3, expand_once: 3, expand_bfs: 3, expand_bfs_once: 3, take_while: 3, skip_while: 3, drop_while: 3, count: 3, count_by: 3, interpret: 2, is_alpha: 2, is_digit: 2, replace: 2, concat: 3, base64: 8, chunks: 3, deepcopy: 15, changes: 15, windows: 3};   // старые имена, убранные из языка (остаются функции пользователя и глобальные функции)
 const GONE_ONLY = new Set(Object.keys(GONE_DEFS).filter(k => !Object.prototype.hasOwnProperty.call(REN_DEFS, k)));
-const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
+/* x.nodes - все объекты дерева в порядке обхода в глубину; x.rewrite(f) - новое дерево, f применяется снизу вверх */
+const treeDeep = (d, what) => { if (d > 2000) throw new PrismError(what + ': the tree is too deep or refers to itself'); };
+function treeNodes(root) {
+  const out = [];
+  const rec = (v, d) => {
+    if (!Array.isArray(v) && !isPlain(v)) return;
+    treeDeep(d, 'nodes');
+    if (!Array.isArray(v)) out.push(v);
+    for (const x of Object.values(v)) rec(x, d + 1);
+  };
+  rec(root, 0);
+  return out;
+}
+function treeRewrite(self, root, a, n) {
+  if (a.length !== 1 || !(a[0] instanceof Closure || a[0] instanceof Native || a[0] instanceof TypeDef)) throw self.err('x.rewrite(f) needs one function', n);
+  const g = self.fn1(a[0], n);
+  const rec = (v, d) => {
+    if (!Array.isArray(v) && !isPlain(v)) return v;
+    treeDeep(d, 'rewrite');
+    if (Array.isArray(v)) return v.map(x => rec(x, d + 1));
+    const o = {}; for (const k of Object.keys(v)) o[k] = rec(v[k], d + 1);
+    return g(tagLike(v, o));
+  };
+  return rec(root, 0);
+}
+const ARR_METHODS = ['all', 'any', 'avg', 'chunk', 'count', 'concat', 'cycle', 'enumerate', 'expand', 'expand_bfs', 'expand_bfs_once', 'expand_once', 'filter', 'find', 'first', 'flat', 'flat_map', 'group_by', 'map', 'max_by', 'min_by', 'nodes', 'rewrite', 'par', 'partition', 'reduce', 'repeat', 'scan', 'skip', 'skip_while', 'sort', 'sum', 'take', 'take_while', 'to_list', 'to_obj', 'unique', 'window', 'zip', 'contains', 'copy', 'dcopy', 'index_of', 'insert', 'join', 'last', 'len', 'max', 'min', 'pop', 'remove', 'remove_value', 'reverse'];
 const STR_METHODS = ['sort', 'contains_re', 'find_all_re', 'find_re', 'matches_re', 'replace_re', 'split_re', 'capitalize', 'center', 'chars', 'contains', 'count', 'ends_with', 'first', 'index_of', 'insert', 'interpret', 'is_alpha', 'is_digit', 'json', 'last', 'last_index_of', 'len', 'lines', 'lower', 'pad_left', 'pad_right', 'remove', 'repeat', 'replace', 'reverse', 'skip', 'split', 'split_once', 'starts_with', 'strip_prefix', 'strip_suffix', 'take', 'to_float', 'to_int', 'to_number', 'trim', 'upper'];
 const NUM_METHODS = ['to_string', 'to_int', 'to_float'];
 const METHOD_NAMES = new Set([...ARR_METHODS, ...STR_METHODS, ...Object.keys(REN_DEFS)].filter(k => !GONE_ONLY.has(k)));
@@ -621,7 +646,7 @@ Object.assign(Interp.prototype, {
       const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
       const osn = isNode ? ({ linux: 'linux', darwin: 'macos', win32: 'windows' })[process.platform] || 'unknown' : 'browser';
       g.vars.set('system', { v: {
-        version: '0.25.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
+        version: '0.26.0', engine: 'js', os: osn, sandbox: false, testing: !!self.opts.test,
         env: nat('env', a => { if (a.length !== 1 || typeof a[0] !== 'string') throw new PrismError('system.env(name) needs a string'); const x = isNode ? process.env[a[0]] : undefined; return x === undefined ? null : x; })
       }, mut: false });
     }
@@ -860,6 +885,8 @@ Object.assign(Interp.prototype, {
     if (Object.prototype.hasOwnProperty.call(o, name)) return o[name];
     if (o instanceof TypeDef) throw this.err('type ' + o.name + ' has no member .' + name, n);
     switch (name) {
+      case 'nodes': return nat(name, () => treeNodes(o));
+      case 'rewrite': return nat(name, a => treeRewrite(this, o, a, n));
       case 'keys': return nat(name, () => Object.keys(o));
       case 'values': return nat(name, () => Object.values(o));
       case 'items': return nat(name, () => Object.entries(o).map(([k, v]) => [k, v]));
@@ -957,10 +984,15 @@ Object.assign(Interp.prototype, {
       case 'skip_while': return nat(name, a => wrap(function* () { let go = false; for (const x of src) { if (!go && !self.pred(a[0], x, n)) go = true; if (go) yield x; } }));
       case 'enumerate': return nat(name, () => wrap(function* () { let i = 0n; for (const x of src) yield [i++, x]; }));
       case 'flat': return nat(name, () => wrap(function* () { for (const x of src) { if (Array.isArray(x)) yield* x; else yield x; } }));
-      case 'zip': return nat(name, a => wrap(function* () {
-        const other = self.iterOf(a[0], n)[Symbol.iterator](); const mine = src[Symbol.iterator]();
-        for (;;) { const p = mine.next(); if (p.done) return; const q = other.next(); if (q.done) return; yield [p.value, q.value]; }
-      }));
+      case 'zip': return nat(name, a => {   /* zip(b) — пары; zip(b, f) — то же, что zip(b).map(f) */
+        const fn = a[1] instanceof Closure || a[1] instanceof Native || a[1] instanceof TypeDef;
+        if (a.length > 2 || (a.length === 2 && !fn)) throw self.err('.zip takes another array and an optional function: a.zip(b) or a.zip(b, f)', n);
+        const g = a.length === 2 ? self.fn1(a[1], n) : null;
+        return wrap(function* () {
+          const other = self.iterOf(a[0], n)[Symbol.iterator](); const mine = src[Symbol.iterator]();
+          for (;;) { const p = mine.next(); if (p.done) return; const q = other.next(); if (q.done) return; const pair = [p.value, q.value]; yield g ? g(pair) : pair; }
+        });
+      });
       case 'par': return nat(name, () => {
         if (st) throw self.err('.par() cannot be used on a stateful stream', n);
         return wrap(function* () { yield* src; }); // в песочнице выполняется последовательно
@@ -971,6 +1003,8 @@ Object.assign(Interp.prototype, {
       case 'count': return nat(name, a => { let c = 0n; const fn = a[0] instanceof Closure || a[0] instanceof Native || a[0] instanceof TypeDef; for (const x of src) if (!a.length || (fn ? self.pred(a[0], x, n) : eq(x, a[0]))) c++; return c; });
       case 'first': return nat(name, () => { for (const x of src) return x; return null; });
       case 'to_list': return nat(name, () => Array.from(src));
+      case 'nodes': return nat(name, () => treeNodes(Array.from(src)));
+      case 'rewrite': return nat(name, a => treeRewrite(self, Array.from(src), a, n));
       case 'concat': return nat(name, a => {
         const out = Array.from(src);
         for (const x of a) {

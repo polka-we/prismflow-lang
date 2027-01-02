@@ -367,12 +367,43 @@ static Value tok_int(Parser *p, Tok *t) { return t->gen ? big_parse(p->vm, t->st
 static Pat *newPat(Parser *p, int k, int line) { Pat *x = (Pat *)amalloc(p->vm, sizeof(Pat)); x->k = k; x->line = line; return x; }
 static Pat *litPat(Parser *p, Node *e) { Pat *x = newPat(p, P_LIT, e->line); x->expr = e; return x; }
 
+static int is_typename(const char *s);
+/* `Add [l, r]`: имена в скобках после типа - это поля (по имени), а не элементы массива */
+static Pat *typedFields(Parser *p, Str *type, Pat *x, Tok *at) {
+    if (x->k != P_ARR || is_typename(type->s)) return x;
+    Pat *o = newPat(p, P_OBJ, x->line); o->n = 0;
+    o->keys = (Str **)amalloc(p->vm, sizeof(Str *) * (size_t)(x->n + 1));
+    o->items = (Pat **)amalloc(p->vm, sizeof(Pat *) * (size_t)(x->n + 1));
+    if (x->rest) pfail(p, at, "in %s [...] list field names: %s [a, b] or %s [a:, b: 0]", type->s, type->s, type->s);
+    for (int i = 0; i < x->n; i++) {
+        Pat *e = x->items[i];
+        if (e->k != P_ID) pfail(p, at, "in %s [...] list field names: %s [a, b] or %s [a:, b: 0]", type->s, type->s, type->s);
+        if (!strcmp(e->name->s, "_")) continue;
+        o->keys[o->n] = e->name; o->items[o->n] = e; o->n++;
+    }
+    return o;
+}
+/* `is Add [l, r]` - шаблон с типом, а не обращение по индексу */
+static int typedArmAhead(Parser *p) {
+    Tok *t = peek(p, 0), *o = peek(p, 1);
+    if (t->t != TK_ID || !(t->str->s[0] >= 'A' && t->str->s[0] <= 'Z') || !(op_is(o, "[") || op_is(o, "{"))) return 0;
+    for (int i = 0; i + 1 < p->n; i++)
+        if (p->t[i].t == TK_ID && id_is(&p->t[i], "type") && p->t[i + 1].t == TK_ID && p->t[i + 1].str == t->str) return 1;
+    int c = findClose(p, p->pos + 1), d = 0;
+    for (int i = p->pos + 1; c >= 0 && i <= c; i++) {
+        Tok *k = &p->t[i];
+        if (op_is(k, "(") || op_is(k, "[") || op_is(k, "{")) d++;
+        else if (op_is(k, ")") || op_is(k, "]") || op_is(k, "}")) d--;
+        else if (d == 1 && (op_is(k, ",") || op_is(k, ":"))) return 1;
+    }
+    return 0;
+}
 static Pat *headParam(Parser *p, int inParens) {
     Tok *t = peek(p, 0);
     if (t->t == TK_ID && inParens) {
         Tok *nx = peek(p, 1);
         if (nx->t == TK_ID) { next(p); next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = mkIdPat(p, nx->str, t->line); return x; }
-        if (nx->t == TK_OP && (!strcmp(nx->o, "{") || !strcmp(nx->o, "["))) { next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; x->sub = parsePat(p, 1); return x; }
+        if (nx->t == TK_OP && (!strcmp(nx->o, "{") || !strcmp(nx->o, "["))) { next(p); Pat *x = newPat(p, P_TYPED, t->line); x->type = t->str; Tok *at = peek(p, 0); x->sub = typedFields(p, t->str, parsePat(p, 1), at); return x; }
     }
     if (t->t == TK_ID && !inParens && isImplicitOp(peek(p, 1))) {   /* n<0: имя с условием */
         next(p);
@@ -1407,6 +1438,10 @@ static Node *parseMatch(Parser *p, Node *subject) {
             next(p); skipNl(p); Tok *c = peek(p, 0);
             int sv = p->noArrow; p->noArrow = 1;
             if (c->t == TK_OP && (!strcmp(c->o, "{") || !strcmp(c->o, "["))) { arm->op = 1; arm->pat = parsePat(p, 1); }
+            else if (typedArmAhead(p)) {
+                next(p); Pat *x = newPat(p, P_TYPED, c->line); x->type = c->str; Tok *at = peek(p, 0);
+                x->sub = typedFields(p, c->str, parsePat(p, 1), at); arm->op = 1; arm->pat = x;
+            }
             else if (isImplicitOp(c)) {
                 Node *left = mknode(p, N_IDENT, c->line); left->name = pi(p, "$subject");
                 arm->op = 0; arm->a = parseBinaryFrom(p, left, 0);
