@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.1 — 2027-01-02
+
+- Fix (C engine): a loop running inside an awaited task (`await bot.run()`) never released the memory of its iterations, so long-running bots ended with "out of memory".
+
 ## 0.26.0 — 2027-01-02
 
 - New: `t.nodes` (every object of a tree, depth-first) and `t.rewrite(f)` (rebuild a tree bottom-up).

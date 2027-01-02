@@ -9246,6 +9246,7 @@ static void task_resume(VM *vm, Task *t) {
 }
 /* вызывается в потоке задачи: отдать управление тому, кто её запустил */
 static void task_yield(VM *vm, Task *t) {
+    esc_all(vm);   /* пока задача спит, другие выделяют память: начатые итерации циклов не откатываются */
     int sd = vm->depth, sm = vm->maxdepth, sl = vm->curline, sfi = vm->fn_iter, sit = vm->iter;
     pthread_mutex_lock(&SCHED_MX);
     t->co.go = 0;
@@ -9264,11 +9265,17 @@ static void task_resume(VM *vm, Task *t) {
 static void task_yield(VM *vm, Task *t) { (void)vm; (void)t; }
 #endif
 
-/* цикл с await в теле можно откатывать по итерациям, только если кроме текущей задачи живых задач нет:
-   иначе другая задача, работающая во время ожидания, выделяла бы память внутри чужой итерации.
-   Новая задача при создании помечает все отметки как «утекшие» (spawn_task → esc_all), так что это безопасно */
+/* цикл с await в теле можно откатывать по итерациям, только если во время итерации никто другой не может выполняться.
+   Не в счёт задачи, которые ждут текущую (прямо или по цепочке), и те, что запустили её и ещё не получили управление обратно
+   (running): они продолжатся не раньше, чем текущая уснёт, а task_yield и spawn_task помечают все отметки как «утекшие» */
 static int only_task(VM *vm) {
-    for (int i = 0; i < vm->ntasks; i++) { Task *t = vm->tasks[i]; if (!t->done && t != vm->curtask) return 0; }
+    for (int i = 0; i < vm->ntasks; i++) {
+        Task *t = vm->tasks[i];
+        if (t->done || t == vm->curtask || (vm->curtask && t->running)) continue;
+        Task *w = t->waitFor;
+        for (int k = 0; w && w != vm->curtask && k < vm->ntasks; k++) w = w->waitFor;
+        if (!vm->curtask || w != vm->curtask) return 0;
+    }
     return 1;
 }
 static Task *task_new(VM *vm, Clause *c, Env *env, int line) {

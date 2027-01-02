@@ -1,0 +1,29 @@
+// циклы в нескольких задачах сразу: данные не должны портиться
+log := []
+worker name =
+    range(200):: i
+        s = json([n: name, i: i]).unjson()
+        log += s.i
+        time.wait(0)
+        t = `{s.n}:{s.i}`
+        is s.n != name or s.i != i -> putln("BROKEN ", t)
+a = worker("a")
+b = worker("b")
+await a
+await b
+outer() =
+    keep = [x: "outer-data"]
+    range(300):: i
+        v = json([i: i]).unjson()
+        is i % 50 == 0 -> time.wait(1)
+        is v.i != i -> putln("BROKEN")
+    keep.x
+bg() =
+    range(100):: i
+        z = [i, `{i}`]
+        time.wait(0)
+        is z[0] != i or z[1] != str(i) -> putln("BROKEN bg")
+c = bg()
+r = await outer()
+await c
+putln(#log, " ", log.sum, " ", r)
